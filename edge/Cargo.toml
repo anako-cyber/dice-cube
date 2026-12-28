@@ -1,0 +1,17 @@
+[package]
+name = "rung-edge"
+version = "8.0.0"
+edition = "2021"
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rand = "0.8"
+getrandom = { version = "0.2", features = ["custom"] }
+base64 = "0.22"
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

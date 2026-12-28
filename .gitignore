@@ -1,0 +1,6 @@
+target/
+dist/
+.env
+.env.*
+*.log
+edge/.openai/hosting.json

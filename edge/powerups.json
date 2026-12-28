@@ -1,0 +1,153 @@
+{
+  "version": 2,
+  "powerUpsModeOnly": true,
+  "baseLuckyChance": 0.15,
+  "minLuckyChance": 0.05,
+  "maxLuckyChance": 0.35,
+  "missIncrement": 0.015,
+  "successReduction": 0.05,
+  "lockedMultiplier": 0.35,
+  "boardBoxes": 5,
+  "maxPlayers": 6,
+  "minPlayers": 2,
+  "defaultPlayers": 4,
+  "inventorySlots": 3,
+  "items": [
+    {
+      "id": "friendly-fire",
+      "weight": 6,
+      "type": "global",
+      "durationTurns": [
+        5,
+        16
+      ]
+    },
+    {
+      "id": "shield",
+      "weight": 8,
+      "type": "personal-turn",
+      "durationTurns": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "shield-trap",
+      "weight": 7,
+      "type": "personal-turn",
+      "durationTurns": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "swap-place",
+      "weight": 5,
+      "lockedWeight": 0.5,
+      "type": "instant-movement"
+    },
+    {
+      "id": "teleport",
+      "weight": 6,
+      "lockedWeight": 0.5,
+      "type": "instant-movement",
+      "maxForward": 30,
+      "maxBackward": 50,
+      "maxDirectPosition": 90
+    },
+    {
+      "id": "freeze",
+      "weight": 8,
+      "type": "self-debuff-or-trap",
+      "skipPerActivation": 1
+    },
+    {
+      "id": "break-ladders",
+      "weight": 6,
+      "type": "personal-roll",
+      "durationRolls": 2
+    },
+    {
+      "id": "gravity",
+      "weight": 7,
+      "type": "instant-movement",
+      "maxBackward": 35,
+      "maxForward": 35,
+      "maxTarget": 94,
+      "direction": "random_on_use",
+      "upChancePercentRange": [
+        0,
+        100
+      ]
+    },
+    {
+      "id": "reverse-dice",
+      "weight": 7,
+      "type": "personal-roll",
+      "durationRolls": 2
+    },
+    {
+      "id": "double-dice",
+      "weight": 6,
+      "type": "extra-roll",
+      "extraRolls": 1
+    },
+    {
+      "id": "land-mine",
+      "weight": 7,
+      "type": "trap",
+      "backward": 10,
+      "maxDurability": 100
+    },
+    {
+      "id": "dash",
+      "weight": 6,
+      "lockedWeight": 0,
+      "type": "instant-movement",
+      "minForward": 3,
+      "maxForward": 8,
+      "maxDirectPosition": 94
+    },
+    {
+      "id": "anchor",
+      "weight": 4,
+      "type": "personal-buff",
+      "expiry": "next-owner-turn-start",
+      "blocks": [
+        "swap-target"
+      ]
+    },
+    {
+      "id": "lucky-charm",
+      "weight": 6,
+      "type": "personal-roll",
+      "durationRolls": 2,
+      "luckyBoost": 0.1
+    },
+    {
+      "id": "heavy-dice",
+      "weight": 6,
+      "type": "personal-roll",
+      "durationRolls": 1,
+      "diceWeights": [
+        3,
+        3,
+        3,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "id": "cleanse",
+      "weight": 5,
+      "type": "instant-utility",
+      "clears": [
+        "reverse-dice",
+        "break-ladders",
+        "heavy-dice"
+      ],
+      "pendingFreezeReducedBy": 1
+    }
+  ]
+}

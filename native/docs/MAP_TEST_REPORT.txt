@@ -1,0 +1,5 @@
+Emerald Meadow: 8 ladders, 8 snakes; 101/101 reach exact 100; 3000 simulations completed; mean 34.6, median 32, P95 62 rolls
+Jungle Ruins: 10 ladders, 10 snakes; 101/101 reach exact 100; 3000 simulations completed; mean 47.1, median 39, P95 105 rolls
+Frozen Peaks: 9 ladders, 9 snakes; 101/101 reach exact 100; 3000 simulations completed; mean 39.2, median 33, P95 88 rolls
+Neon District: 7 ladders, 7 snakes; 101/101 reach exact 100; 3000 simulations completed; mean 32.1, median 30, P95 56 rolls
+Volcanic Forge: 7 ladders, 8 snakes; 101/101 reach exact 100; 3000 simulations completed; mean 45.5, median 40, P95 90 rolls

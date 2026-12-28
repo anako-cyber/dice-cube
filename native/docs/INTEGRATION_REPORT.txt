@@ -1,0 +1,3 @@
+Sample state JSON bytes: 5364 vs unchanged response: 31
+PASS: Random preview/room parity, reroll variation, tempo deadlines, traps only Power Ups, forged custom trap fields stripped.
+PASS: authoritative motion frames, unchanged-state delta, 6 independent HTTP sessions, capacity + reconnect, exact server roll, idempotency, stale/out-of-turn/forged requests rejected, room isolation, private sessions, GIF/WebP round-trip, invalid media rejection, chat, replay, custom map and 2-player practice.

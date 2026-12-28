@@ -1,0 +1,241 @@
+//! Server-authoritative difficulty and bounded, finishable arena layouts.
+use crate::engine::{maps, random_token, Map};
+use rand::{rngs::OsRng, seq::SliceRandom};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Difficulty {
+    Easy,
+    #[default]
+    Medium,
+    Hard,
+    VeryHard,
+    Extreme,
+}
+impl Difficulty {
+    pub const ALL: [Self; 5] = [
+        Self::Easy,
+        Self::Medium,
+        Self::Hard,
+        Self::VeryHard,
+        Self::Extreme,
+    ];
+    pub const fn multiplier(self) -> usize {
+        match self {
+            Self::Easy => 1,
+            Self::Medium => 2,
+            Self::Hard => 3,
+            Self::VeryHard => 4,
+            Self::Extreme => 5,
+        }
+    }
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Easy => "easy",
+            Self::Medium => "medium",
+            Self::Hard => "hard",
+            Self::VeryHard => "very_hard",
+            Self::Extreme => "extreme",
+        }
+    }
+    pub const fn snakes(self) -> usize {
+        3 * self.multiplier()
+    }
+    pub const fn mines(self) -> usize {
+        2 * self.multiplier()
+    }
+    pub const fn freezes(self) -> usize {
+        self.multiplier()
+    }
+}
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArenaRequest {
+    pub difficulty: Difficulty,
+    pub theme_id: Option<String>,
+}
+
+fn board_col(p: u8) -> u8 {
+    let row = (p - 1) / 10;
+    let col = (p - 1) % 10;
+    if row % 2 == 0 {
+        col
+    } else {
+        9 - col
+    }
+}
+pub(crate) fn readable_portal(a: u8, b: u8, max_horizontal: u8) -> bool {
+    (a - 1) / 10 != (b - 1) / 10 && board_col(a).abs_diff(board_col(b)) <= max_horizontal
+}
+
+// Unique triggers AND endpoints keep random layouts readable and prevent portal chains.
+pub fn random_arena(request: &ArenaRequest) -> Result<Map, String> {
+    let catalog = maps();
+    let theme = match &request.theme_id {
+        Some(id) => catalog
+            .iter()
+            .find(|m| &m.id == id)
+            .ok_or("Tema arena tidak dikenal")?, // lint:allow contextual lookup
+        None => catalog.choose(&mut OsRng).ok_or("Katalog map kosong")?, // lint:allow contextual lookup
+    };
+    let level = request.difficulty;
+    for _ in 0..96 {
+        let mut used = HashSet::new();
+        let mut ladders = BTreeMap::new();
+        let mut snakes = BTreeMap::new();
+        for _ in 0..8 {
+            let pairs: Vec<(u8, u8)> = (2u8..=88)
+                .filter(|a| !used.contains(a))
+                .flat_map(|a| ((a + 6)..=a.saturating_add(34).min(99)).map(move |b| (a, b)))
+                .filter(|(a, b)| !used.contains(b) && readable_portal(*a, *b, 3))
+                .collect();
+            if let Some(&(a, b)) = pairs.choose(&mut OsRng) {
+                ladders.insert(a, b);
+                used.extend([a, b]);
+            }
+        }
+        for _ in 0..level.snakes() {
+            let pairs: Vec<(u8, u8)> = (12u8..=99)
+                .filter(|a| !used.contains(a))
+                .flat_map(|a| (a.saturating_sub(42).max(1)..=a - 5).map(move |b| (a, b)))
+                .filter(|(a, b)| !used.contains(b) && readable_portal(*a, *b, 5))
+                .collect();
+            if let Some(&(a, b)) = pairs.choose(&mut OsRng) {
+                snakes.insert(a, b);
+                used.extend([a, b]);
+            }
+        }
+        if ladders.len() != 8 || snakes.len() != level.snakes() {
+            continue;
+        }
+        let mut cells: Vec<u8> = (2..=98).filter(|p| !used.contains(p)).collect();
+        cells.shuffle(&mut OsRng);
+        let mines = level.mines();
+        let freezes = level.freezes();
+        if cells.len() < mines + freezes {
+            continue;
+        }
+        let map = Map {
+            id: format!("random-{}-{}", theme.id, &random_token()[..12]),
+            name: format!("Random · {}", theme.name),
+            difficulty: level.key().into(),
+            theme: theme.theme.clone(),
+            palette: theme.palette.clone(),
+            ladders,
+            snakes,
+            starting_mines: cells[..mines].to_vec(),
+            starting_freeze_traps: cells[mines..mines + freezes].to_vec(),
+        };
+        if map.validate().is_ok() {
+            return Ok(map);
+        }
+    }
+    Err("Belum menemukan layout yang valid; klik acak lagi".into())
+}
+
+// Map Lab has a free manual mode and five exact-count templates. Never accept
+// client-supplied hazard coordinates; derive them from validated geometry.
+pub fn prepare_custom_map(map: &mut Map) -> Result<(), String> {
+    map.starting_mines.clear();
+    map.starting_freeze_traps.clear();
+    let level = Difficulty::ALL
+        .into_iter()
+        .find(|d| map.difficulty == format!("custom-{}", d.key()));
+    map.difficulty = level
+        .map(|d| format!("custom-{}", d.key()))
+        .unwrap_or_else(|| "custom".into());
+    map.validate()
+        .map_err(|e| format!("Map tidak valid: {e}"))?; // lint:allow contextual validation
+    if let Some(level) = level {
+        if map.snakes.len() != level.snakes() {
+            return Err(format!(
+                "Level {} membutuhkan tepat {} ular. Gunakan template atau mode Manual.",
+                level.key(),
+                level.snakes()
+            ));
+        }
+        let used: HashSet<u8> = map
+            .ladders
+            .iter()
+            .chain(map.snakes.iter())
+            .flat_map(|(&a, &b)| [a, b])
+            .collect();
+        let mut cells: Vec<u8> = (2..=98).filter(|p| !used.contains(p)).collect();
+        if cells.len() < level.mines() + level.freezes() {
+            return Err("Tidak cukup petak bebas untuk jebakan level ini".into());
+        }
+        // Stable layout fingerprint, independent of generated ID/name and input trap lists.
+        let mut seed = 0xcbf29ce484222325u64;
+        for (tag, portals) in [(1u8, &map.ladders), (2u8, &map.snakes)] {
+            for (&a, &b) in portals {
+                for n in [tag, a, b] {
+                    seed = (seed ^ u64::from(n)).wrapping_mul(0x100000001b3);
+                }
+            }
+        }
+        cells.sort_by_key(|p| {
+            let mut x = seed ^ u64::from(*p).wrapping_mul(0x9e3779b97f4a7c15);
+            x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+            x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+            x ^ (x >> 31)
+        });
+        map.starting_mines = cells[..level.mines()].to_vec();
+        map.starting_freeze_traps = cells[level.mines()..level.mines() + level.freezes()].to_vec();
+    }
+    map.validate()
+        .map_err(|e| format!("Jebakan arena tidak valid: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn all_levels_are_exact_and_varied() {
+        let mut signatures = HashSet::new();
+        for difficulty in Difficulty::ALL {
+            for _ in 0..40 {
+                let m = random_arena(&ArenaRequest {
+                    difficulty,
+                    theme_id: None,
+                })
+                .expect("valid arena");
+                m.validate().unwrap();
+                assert_eq!(m.snakes.len(), difficulty.snakes());
+                assert_eq!(m.ladders.len(), 8);
+                assert_eq!(m.starting_mines.len(), difficulty.mines());
+                assert_eq!(m.starting_freeze_traps.len(), difficulty.freezes());
+                assert!(m.ladders.iter().all(|(&a, &b)| readable_portal(a, b, 3)));
+                assert!(m.snakes.iter().all(|(&a, &b)| readable_portal(a, b, 5)));
+                assert!(signatures.insert(format!(
+                    "{:?}:{:?}:{:?}:{:?}",
+                    m.ladders, m.snakes, m.starting_mines, m.starting_freeze_traps
+                )));
+            }
+        }
+    }
+    #[test]
+    fn custom_level_ignores_forged_hazards_and_is_repeatable() {
+        let mut m = random_arena(&ArenaRequest {
+            difficulty: Difficulty::Extreme,
+            theme_id: Some("frozen-peaks".into()),
+        })
+        .unwrap();
+        m.difficulty = "custom-extreme".into();
+        m.starting_mines = vec![100, 100];
+        prepare_custom_map(&mut m).unwrap();
+        let expected = m.starting_mines.clone();
+        assert_eq!(expected.len(), 10);
+        assert_eq!(m.starting_freeze_traps.len(), 5);
+        m.starting_mines = vec![1];
+        m.name = "Saved custom".into();
+        prepare_custom_map(&mut m).unwrap();
+        assert_eq!(m.starting_mines, expected);
+        m.difficulty = "custom-easy".into();
+        assert!(prepare_custom_map(&mut m).is_err());
+        m.difficulty = "custom".into();
+        prepare_custom_map(&mut m).unwrap();
+        assert!(m.starting_mines.is_empty());
+    }
+}

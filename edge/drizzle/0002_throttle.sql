@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS throttle (kind TEXT NOT NULL, bucket INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(kind,bucket));

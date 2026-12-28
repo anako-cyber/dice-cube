@@ -1,0 +1,37 @@
+# DICE-CUBE
+
+Game ular tangga multiplayer web 2–6 pemain. Rust server authoritative, lima tema arena, lima tingkat kesulitan, animasi Frog Hop, Mystery Box rahasia, inventory, GIF/WebP chat, practice bots dan Map Lab.
+
+**Public beta:** https://dice-cube-beta.bos-bobi-8370.chatgpt.site (sementara, link aktif selama jendela uji coba).
+
+## Mulai bermain
+1. Buat profil dan pilih Classic atau Power Ups, 2–6 pemain, tema dan level.
+2. Klik Buat Room; teman masuk dengan kode room yang sama. Tambahkan bot untuk bermain sendiri.
+3. Pemain lain klik Ready lalu host Mulai Game. Roll saat giliran dan capai petak 100 tepat.
+4. Mystery Box menutupi isi sebelum keputusan. Use Now membuka + memakai; Keep membuka + menyimpan; Discard membuang tanpa mengetahui isi. Inventori bisa memakai satu item, tetapi menghapus item hanya dengan Clear All. Gravity menyembunyikan arah sampai digunakan: peluang naik 0–100% diacak setiap aktivasi, jarak maksimal 35, tidak langsung mencapai 100.
+5. Buka tab Panduan untuk aturan, level dan FAQ.
+
+## Struktur
+- `native/`: Rust/Axum executable dan frontend, Windows/Linux/macOS atau Docker. Jalankan `cd native && cargo run --release --locked`; buka localhost:8080. Windows: `native/start-windows.bat`.
+- `edge/`: server-authoritative Rust/Wasm Cloudflare Worker, D1 untuk shared room state, R2 untuk media chat. Ikuti `edge/README.md` untuk build dan deploy; isi manifest sesuai akun hosting.
+- Native mempertahankan replay 20.000 event; hosted beta 1.200 untuk batas data D1. Room, token, dan gambar tidak ada di repository ini.
+- Semua media/emote aset original dan source tersedia; tidak memerlukan GitHub token untuk menjalankan game.
+
+## Verifikasi
+```sh
+cd native
+cargo test --locked
+cargo build --locked
+python tests/integration.py
+node --check web/app.js
+```
+```sh
+cd edge
+rustup target add wasm32-unknown-unknown
+cargo test --locked
+cargo build --release --target wasm32-unknown-unknown --locked
+cp .openai/hosting.example.json .openai/hosting.json
+node scripts/build.mjs
+node scripts/test-edge.mjs
+```
+19 unit tests native & edge, 200 random maps; 25 theme/level combos, private sessions and inventory, blind gift, Clear All only, bidirectional gravity, media validation, and multiplayer HTTP/Worker integration tests.

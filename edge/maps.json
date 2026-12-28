@@ -1,0 +1,165 @@
+{
+  "boardSize": 100,
+  "columns": 10,
+  "rows": 10,
+  "newMaps": [
+    {
+      "id": "emerald-meadow",
+      "name": "Emerald Meadow",
+      "difficulty": "easy",
+      "theme": "Rumput hijau, bunga, langit biru",
+      "palette": [
+        "#ECFDF5",
+        "#A7F3D0",
+        "#047857"
+      ],
+      "ladders": {
+        "3": 21,
+        "8": 30,
+        "15": 36,
+        "23": 45,
+        "38": 57,
+        "49": 68,
+        "62": 81,
+        "71": 91
+      },
+      "snakes": {
+        "17": 6,
+        "29": 12,
+        "41": 24,
+        "54": 34,
+        "66": 48,
+        "79": 60,
+        "93": 72,
+        "98": 85
+      }
+    },
+    {
+      "id": "jungle-ruins",
+      "name": "Jungle Ruins",
+      "difficulty": "hard",
+      "theme": "Hutan tropis, batu candi, akar, kabut",
+      "palette": [
+        "#E8F5D5",
+        "#6D9B55",
+        "#4D4B2A"
+      ],
+      "ladders": {
+        "2": 18,
+        "7": 27,
+        "13": 33,
+        "20": 42,
+        "31": 56,
+        "37": 63,
+        "46": 70,
+        "58": 78,
+        "69": 88,
+        "83": 95
+      },
+      "snakes": {
+        "16": 5,
+        "25": 9,
+        "35": 14,
+        "44": 22,
+        "52": 26,
+        "61": 40,
+        "73": 50,
+        "82": 59,
+        "94": 67,
+        "99": 76
+      }
+    },
+    {
+      "id": "frozen-peaks",
+      "name": "Frozen Peaks",
+      "difficulty": "normal",
+      "theme": "Puncak salju, es kristal, aurora",
+      "palette": [
+        "#EFF6FF",
+        "#93C5FD",
+        "#312E81"
+      ],
+      "ladders": {
+        "4": 23,
+        "10": 37,
+        "19": 45,
+        "28": 51,
+        "39": 64,
+        "53": 74,
+        "66": 86,
+        "77": 92,
+        "88": 100
+      },
+      "snakes": {
+        "15": 2,
+        "26": 7,
+        "35": 12,
+        "48": 24,
+        "59": 31,
+        "72": 43,
+        "81": 50,
+        "95": 65,
+        "99": 69
+      }
+    },
+    {
+      "id": "neon-district",
+      "name": "Neon District",
+      "difficulty": "easy-fast",
+      "theme": "Kota cyberpunk malam, jalan neon, portal",
+      "palette": [
+        "#111827",
+        "#22D3EE",
+        "#F472B6"
+      ],
+      "ladders": {
+        "5": 25,
+        "12": 32,
+        "24": 47,
+        "36": 58,
+        "46": 67,
+        "61": 83,
+        "75": 96
+      },
+      "snakes": {
+        "18": 3,
+        "33": 11,
+        "49": 30,
+        "65": 41,
+        "78": 55,
+        "90": 69,
+        "97": 80
+      }
+    },
+    {
+      "id": "volcanic-forge",
+      "name": "Volcanic Forge",
+      "difficulty": "hard",
+      "theme": "Lava, batu basalt, dan api",
+      "palette": [
+        "#c92d0d",
+        "#2c252b",
+        "#ffab32"
+      ],
+      "ladders": {
+        "3": 20,
+        "17": 36,
+        "27": 47,
+        "40": 60,
+        "55": 73,
+        "68": 85,
+        "80": 94
+      },
+      "snakes": {
+        "24": 7,
+        "39": 19,
+        "51": 29,
+        "65": 46,
+        "77": 57,
+        "91": 70,
+        "97": 82,
+        "99": 88
+      }
+    }
+  ]
+}

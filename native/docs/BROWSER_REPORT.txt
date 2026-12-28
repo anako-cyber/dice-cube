@@ -1,0 +1,11 @@
+Browser QA (cloud Chromium, desktop preview of Rust server):
+PASS — home renders map and four map presets, 16-item Codex.
+PASS — Map Lab validates and saves a custom map; map appears in room selection.
+PASS — six-player practice lobby (1 human + 5 bots) and saved room preset.
+PASS — start match, bot turns, roll control and synchronized board/log.
+PASS — quick chat text and built-in animated GIF emote.
+PASS — Match Replay opens, frame count and first event shown.
+PASS — paste GIF data URI into chat composer, preview, send and rendered image loaded.
+PASS — custom quick chat saved and displayed in game.
+HTTP integration tests independently covered six human sessions and actual GIF/WebP file round-trip, rejection of forged dice/position and stale/repeated/out-of-turn actions.
+Not tested: actual Windows binary compilation, physical mobile device, long-running public production deployment, media clipboard file conversion by OS/browser, public internet latency.
