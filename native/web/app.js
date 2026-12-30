@@ -531,6 +531,29 @@ function showMotionFx(record,label,point=null){
  if(!label||gameMotionReduced()||document.hidden||!record.layer.isConnected)return;record.fx.replaceChildren();const badge=E('div','motion-fx',label);if(point){const p=pixel(record,point);badge.style.left=Math.max(55,Math.min(record.layer.clientWidth-55,p.x))+'px';badge.style.top=Math.max(24,Math.min(record.layer.clientHeight-20,p.y-30))+'px';badge.classList.add('near-token')}record.fx.append(badge);
  animateOnce(record,badge,[{opacity:0,transform:'translate(-50%,5px) scale(.96)'},{opacity:1,transform:'translate(-50%,-5px) scale(1)',offset:.2},{opacity:1,transform:'translate(-50%,-10px)',offset:.78},{opacity:0,transform:'translate(-50%,-17px)'}],{duration:Math.min(1150,650*(record.tempoFactor||1.75)),easing:'ease-out'}).then(()=>badge.remove());
 }
+// A tiny deterministic burst follows the shared Land Mine timing. No
+// particle library, per-frame JS, or extra delay is added to the server clock.
+function showMineBurst(record,event,timing,visualDuration){
+ if(gameMotionReduced()||document.hidden)return;
+ const duration=Math.min(440,visualDuration*.5);
+ if(timing&&motionElapsed(timing)>=duration)return;
+ const point=pixel(record,posPoint(event.from)),radius=Math.max(11,Math.min(27,record.layer.clientWidth*.038));
+ const burst=E('div','mine-burst');burst.setAttribute('aria-hidden','true');
+ burst.style.left=point.x+'px';burst.style.top=point.y+'px';burst.style.setProperty('--burst-size',radius*2+'px');
+ const ring=E('span','mine-burst-ring');burst.append(ring);record.fx.append(burst);
+ const animations=[animateOnce(record,ring,[{transform:'scale(.28)',opacity:.95},{transform:'scale(1.05)',opacity:.8,offset:.35},{transform:'scale(1.4)',opacity:0}],{duration,easing:'cubic-bezier(.23,1,.32,1)'},timing)];
+ for(let i=0;i<6;i++){
+  const angle=(i*60-20)*Math.PI/180,dx=Math.cos(angle)*radius,dy=Math.sin(angle)*radius;
+  const spark=E('span','mine-spark');burst.append(spark);
+  animations.push(animateOnce(record,spark,[{transform:'translate(0,0) scale(.6)',opacity:1},{transform:'translate('+dx*.55+'px,'+dy*.55+'px) scale(1)',opacity:1,offset:.35},{transform:'translate('+dx+'px,'+dy+'px) scale(.3)',opacity:0}],{duration,easing:'ease-out'},timing));
+ }
+ Promise.all(animations).then(()=>burst.remove());
+}
+function mineBounceFrames(record,points,transfer,toStart){
+ const a=points[0],b=points.at(-1),arc=Math.min(100,Math.max(52,Math.hypot(b.x-a.x,b.y-a.y)*.32)),endScale=toStart?transfer.scale:1;
+ const frame=(offset,u,lift,sx=1,sy=1)=>{const scale=1+(endScale-1)*u;return{offset,transform:transformAt(record,{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u-lift},sx*scale,sy*scale),opacity:1}};
+ return [frame(0,0,0),frame(.10,0,0,1.12,.86),frame(.26,.18,arc*.8,.91,1.08),frame(.49,.53,arc),frame(.72,.9,arc*.34),frame(.83,1,0,1.17,.83),frame(.91,1,Math.min(14,arc*.18),.96,1.03),frame(1,1,0)];
+}
 async function moveToken(record,event,speed,generation,timing=null){
  const t=record.tokens.get(event.playerId);if(!t)return;
  const isBoard=record.layer.parentElement?.id==='game-board',fromStart=isBoard&&event.from===0,toStart=isBoard&&event.to===0;
@@ -546,10 +569,12 @@ async function moveToken(record,event,speed,generation,timing=null){
  // now does the queue close its gap. Remaining podiums hop forward.
  if(fromStart)syncStartTokens(record,true);
  const fx=['Ular','Tangga'].includes(event.source)?motionLabels[event.source]:null;if(fx)showMotionFx(record,fx,points[0]);
+ if(event.source==='Land Mine')showMineBurst(record,event,timing,visualDuration);
  let keyframes;
  if(teleport){keyframes=[{transform:transformAt(record,points[0],fromStart?transfer.scale:1),opacity:1},{transform:transformAt(record,points[0],.78),opacity:0,offset:.38},{transform:transformAt(record,points[1],.78),opacity:0,offset:.42},{transform:transformAt(record,points[1],toStart?transfer.scale:1),opacity:1}]}
  else if(event.source==='dice'){keyframes=hopFrames(record,event,transfer)}
  else if(event.source==='Ular'){keyframes=pathFrames(record,points)}
+ else if(event.source==='Land Mine'){keyframes=mineBounceFrames(record,points,transfer,toStart)}
  else{keyframes=points.map((p,i)=>({transform:transformAt(record,p,i===0&&fromStart||i===points.length-1&&toStart?transfer.scale:1),offset:i/Math.max(1,points.length-1),opacity:1}))}
  // Keep a moving name inside the board, including the bottom row and edge columns.
  const plate=t.el.querySelector('.pawn-plate');let raf=0,tracking=true;
@@ -562,7 +587,7 @@ async function moveToken(record,event,speed,generation,timing=null){
   raf=requestAnimationFrame(follow);
  };
  follow();
- try{await animateOnce(record,t.el,keyframes,{duration:visualDuration,easing:event.source==='dice'?'linear':event.source==='Ular'?'cubic-bezier(.38,.08,.65,.98)':'cubic-bezier(.32,.05,.25,1)',fill:'none'},timing)}
+ try{await animateOnce(record,t.el,keyframes,{duration:visualDuration,easing:['dice','Land Mine'].includes(event.source)?'linear':event.source==='Ular'?'cubic-bezier(.38,.08,.65,.98)':'cubic-bezier(.32,.05,.25,1)',fill:'none'},timing)}
  finally{tracking=false;cancelAnimationFrame(raf);t.el.style.removeProperty('--moving-tag-x');t.el.style.removeProperty('--moving-tag-y')}
  if(generation!==record.generation)return;record.startTransfers.delete(event.playerId);if(!record.startTransfers.size)record.layer.parentElement.classList.remove('start-flight');record.visual.set(event.playerId,event.to);t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource;t.el.style.opacity='1';positionAll(record);
 }
@@ -669,8 +694,10 @@ async function showSharedNotice(record,event){
  const [icon,title,detail]=event.notice;
  const copy=E('div','motion-notice-copy');copy.append(E('b',null,title),E('small',null,detail));
  notice.replaceChildren(E('span','motion-notice-icon',icon),copy);notice.classList.remove('hidden');
- try{await animateOnce(record,notice,[{opacity:0,transform:'translateY(-3px)'},{opacity:1,transform:'translateY(0)',offset:.13},{opacity:1,transform:'translateY(0)',offset:.87},{opacity:0,transform:'translateY(-2px)'}],{duration,easing:'linear'},event.motion)}
- finally{if(generation===record.generation)notice.classList.add('hidden')}
+ const list=[animateOnce(record,notice,[{opacity:0,transform:'translateY(-3px)'},{opacity:1,transform:'translateY(0)',offset:.13},{opacity:1,transform:'translateY(0)',offset:.87},{opacity:0,transform:'translateY(-2px)'}],{duration,easing:'linear'},event.motion)];
+ const bomb=event.minePosition?record.cells[event.minePosition]?.querySelector('.bomb[data-armed="true"] .board-item-symbol'):null;
+ if(bomb)list.push(animateOnce(record,bomb,[{opacity:1,transform:'scale(1)'},{opacity:.42,transform:'scale(.92)',offset:.25},{opacity:1,transform:'scale(1.12)',offset:.5},{opacity:.5,transform:'scale(.94)',offset:.75},{opacity:1,transform:'scale(1.08)'}],{duration,easing:'linear'},event.motion));
+ try{await Promise.all(list)}finally{if(generation===record.generation)notice.classList.add('hidden')}
 }
 async function runMotion(record){
  if(record.running||!record.queue.length)return;record.running=true;record.layer.parentElement?.setAttribute('data-motion-running','true');const generation=record.generation;
@@ -704,7 +731,7 @@ function receiveMotion(record,game){
  for(const f of frames){if(f.seq<=record.lastSeq)continue;record.lastSeq=f.seq;
   if(f.rollNumber>record.lastRoll&&f.dice!=null){record.lastRoll=f.rollNumber;record.queue.push({type:'dice',value:f.dice,rollNumber:f.rollNumber,turn:f.turn,currentId:f.currentId,motion:f.motion})}
   if(f.movement)record.queue.push({type:'move',movement:f.movement,turn:f.turn,currentId:f.currentId,motion:f.motion});
-  else {const notice=sharedNotice(f.text);if(notice)record.queue.push({type:'fx',notice,motion:f.motion});}
+  else {const notice=sharedNotice(f.text);if(notice){const minePosition=/^Land Mine meledak di petak (\d+)$/.exec(f.text)?.[1];record.queue.push({type:'fx',notice,motion:f.motion,minePosition});}}
  }
  if(record.queue.length>MOTION.maxQueue){cancelMotion(record,false);record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(latestDice);return}
  if(record.queue.length)runMotion(record);else if(!record.running)snapMotion(record);

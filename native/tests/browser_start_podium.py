@@ -30,6 +30,8 @@ with sync_playwright() as pw:
           window.startTrace=[];const original=Element.prototype.animate;
           Element.prototype.animate=function(frames,opts){
             const r=original.call(this,frames,opts);
+            if(this.classList.contains('mine-burst-ring'))window.startTrace.push({kind:'burst',at:Date.now()});
+            if(this.closest('.bomb')&&this.classList.contains('board-item-symbol'))window.startTrace.push({kind:'blink',at:Date.now()});
             if(this.classList.contains('start-pawn')||this.classList.contains('motion-token'))window.startTrace.push({kind:this.classList.contains('start-pawn')?'rail':'pawn',id:this.dataset.playerId,at:Date.now(),first:frames[0]?.transform,mid:frames[1]?.transform});
             return r;
           }
@@ -64,23 +66,33 @@ with sync_playwright() as pw:
         assert p.locator('#start-tokens .start-pawn').count()==5
         assert p.locator('#game-board.start-flight').count()==0
         assert p.evaluate("document.querySelector('#game-board .motion-token[data-player-id=\"'+middle+'\"]').dataset.position==='1'")
-        # Friendly Fire return travels to the same queue rather than blinking out.
+        # A mine at tile 1 announces/blinks, bursts, then sends the pawn
+        # to its own podium. The trap remains visible until motion ends.
         p.evaluate("""()=>{
+          const prior=structuredClone(state);prior.bombs={1:{armed:true,remainingHits:1,ownerId:'other'}};prior.version++;applyState(prior);
           const n=structuredClone(state),record=boardCache.get($('game-board')),actor=n.players.find(x=>x.id===middle),start=serverNowMs()+200;
-          actor.position=0;n.version++;n.motionUntilMs=start+650;
-          n.recentFrames=[...n.recentFrames,{seq:record.lastSeq+1,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'P3: 1 → 0 (Friendly Fire)',movement:{playerId:actor.id,from:1,to:0,source:'Friendly Fire'},motion:{startAtMs:start,durationMs:650}}].slice(-48);
+          actor.position=0;delete n.bombs[1];n.version++;n.motionUntilMs=start+1550;
+          n.recentFrames=[...n.recentFrames,{seq:record.lastSeq+1,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'Land Mine meledak di petak 1',motion:{startAtMs:start,durationMs:900}},{seq:record.lastSeq+2,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'P3: 1 → 0 (Land Mine)',movement:{playerId:actor.id,from:1,to:0,source:'Land Mine'},motion:{startAtMs:start+900,durationMs:650}}].slice(-48);
           applyState(n)
         }""")
-        wait(p,"!!document.querySelector('#start-tokens .start-flight-placeholder')")
+        wait(p,"startTrace.some(x=>x.kind==='blink')")
+        assert p.locator('#game-board .cell[data-pos="1"] .bomb').count()==1
+        assert p.locator('#start-tokens .start-flight-placeholder').count()==0
+        wait(p,"startTrace.some(x=>x.kind==='burst')")
+        assert p.locator('#start-tokens .start-flight-placeholder').count()==1
         assert p.locator('#start-tokens .start-pawn').count()==6
+        trace=p.evaluate("startTrace.filter(x=>['blink','burst'].includes(x.kind))")
+        assert trace[1]['at']-trace[0]['at']>=825,trace
         wait(p,"!sharedMotionLocked()&&!boardCache.get($('game-board'))?.running")
         assert p.locator('#start-tokens .start-flight-placeholder').count()==0
         assert p.locator('#start-tokens .start-pawn').count()==6
+        assert p.locator('#game-board .mine-burst').count()==0
+        assert p.locator('#game-board .cell[data-pos="1"] .bomb').count()==0
         assert p.evaluate("Array.from($('start-tokens').querySelectorAll('.start-pawn')).map(x=>x.dataset.playerId).join(',')===railBefore.join(',')")
         if width in (1440,390):
             folder=pathlib.Path(os.environ.get('QA_OUTPUT','/tmp'));folder.mkdir(exist_ok=True,parents=True)
             p.locator('#start-tokens').screenshot(path=str(folder/f'podium-{width}.png'))
         assert not errors,errors
-        print(f'PASS {width}px: middle locked queue, from real podium coordinate, neighboring hop, mid-flight chat preserved DOM, return-to-zero podium restored',flush=True)
+        print(f'PASS {width}px: middle locked queue, from real podium coordinate, neighboring hop, mid-flight chat preserved DOM, mine blink→burst→bounce and return-to-zero podium restored',flush=True)
         p.close()
     browser.close()
