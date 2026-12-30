@@ -13,7 +13,8 @@
   elapsed timeline. Returning to 0 reserves the player's own queue slot
   until the pawn lands, then reveals its podium. No fake shared state.
 - On a successful server decision (Use/Keep/Discard), the resolved reward
-  dialog is force-hidden before the receipt can paint; the next genuine
+  dialog is force-hidden before the in-map effect (Use) or private receipt
+  toast (Keep/Discard) can paint; the next genuine
   reward or inventory dialog removes that presentation-only class.
   No reward is optimistically claimed. Server validation remains unchanged.
 

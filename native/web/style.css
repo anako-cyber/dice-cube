@@ -971,14 +971,13 @@ body.in-room #latest-log .latest-highlight{color:var(--event-accent);font-weight
  body.in-room #latest-log div:not(:last-child){display:block}
 }
 
-/* Timed effect announcement replaces only the live-event strip. The board never shifts. */
-body.in-room .latest-events{position:relative}
-body.in-room .motion-notice{position:absolute;inset:0;display:flex;align-items:center;gap:8px;padding:5px 9px;background:linear-gradient(140deg,var(--arena-cream),var(--arena-cream2));color:#3b3026;border-left:3px solid #95600e;z-index:1}
+/* One compact, actor-anchored action balloon inside the board.
+   The Live Events strip remains a history feed, not a duplicate toast. */
+body.in-room .motion-notice{position:absolute;display:inline-flex;align-items:center;gap:4px;max-width:calc(100% - 12px);padding:4px 8px;border-radius:12px;background:#271f1df2;color:#fff0ce;border:1px solid #ffdf9170;box-shadow:0 3px 8px #0005;pointer-events:none;z-index:9;white-space:nowrap;transform-origin:50% 100%}
 body.in-room .motion-notice.hidden{display:none}
-.motion-notice-icon{font-size:1.25rem;line-height:1;flex:none}
-.motion-notice-copy{display:grid;gap:2px;min-width:0;line-height:1.08}
-.motion-notice-copy b{font-size:.8rem;color:#3b3026}
-.motion-notice-copy small{font-size:.68rem;color:#665949;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.motion-notice-icon{font-size:clamp(10px,1.25vw,13px);line-height:1;flex:none}
+.motion-notice-title{font-size:clamp(9px,1vw,12px);font-weight:900;overflow:hidden;text-overflow:ellipsis;line-height:1.1}
+
 
 /* Icon and copy form a compact, aligned row on every viewport. */
 body.in-room .history-entry:has(.history-icon){display:flex;align-items:baseline;gap:6px}

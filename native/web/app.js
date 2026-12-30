@@ -9,7 +9,7 @@ const names={
  'teleport':['🌀','Teleport','Maju maksimal 30 atau mundur maksimal 50; tujuan langsung maksimum 90.'],
  'freeze':['🧊','Freeze','50:50 acak setelah dipakai: Self Freeze (skip 1 giliran) atau pasang Freeze Trap. Jika petak tidak sah, Self Freeze.'],
  'break-ladders':['🪜','Break Ladders','Tidak dapat naik tangga selama dua roll berikutnya.'],
- 'gravity':['🪨','Gravity','Arah tersembunyi; saat dipakai, efek dan jarak diacak hingga 35 petak.'],
+ 'gravity':['↕️','Gravity','Arah tersembunyi; saat dipakai, efek dan jarak diacak hingga 35 petak.'],
  'reverse-dice':['↩️','Reverse Dice','Dadu bergerak mundur selama 2 roll.'],
  'double-dice':['🎲','Double Dice','Dapat satu roll tambahan terpisah; masing-masing bisa memicu Lucky Box.'],
  'land-mine':['💣','Land Mine','Pasang bom di petak saat ini; aktif setelah ditinggalkan, korban mundur 10.'],
@@ -21,7 +21,7 @@ const names={
 };
 const readLocal=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const writeLocal=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{toast('Penyimpanan lokal penuh',true)}};
-let rewardFeedbackTimer=null,inventoryDetail=null,entryBusy=false,resultShown=null,memberNoticeTimer=null,inviteCode=null,inviteStatus="checking",inviteCheckId=0,invitePending=false,invitePreviewKey="";
+let staticNoticeTimer=null,rewardFeedbackTimer=null,inventoryDetail=null,entryBusy=false,resultShown=null,memberNoticeTimer=null,inviteCode=null,inviteStatus="checking",inviteCheckId=0,invitePending=false,invitePreviewKey="";
 let config,randomMap=null,customMaps=readLocal('rung-maps',[]),presets=readLocal('rung-presets',[]),profile=readLocal('rung-profile',null),roomMode='powerups',session=readLocal('rung-session',null),state=null,busy=false,polling=false,lastChat=-1,attachment=null,replay=null,replayTimer=null,toastTimer=null,mediaUrls=new Map(),selectedTab='play';
 function toast(msg,error=false){const el=$('toast');el.textContent=msg;el.classList.toggle('error',error);el.classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.add('hidden'),3500)}
 // A single clipped, centered loader for every pending button. Preserve the
@@ -477,7 +477,7 @@ function positionAll(record){
  layoutPawnNames(record,visible);syncStartTokens(record,record.running);
 }
 function snapMotion(record){record.visual=new Map(record.authoritative);positionAll(record)}
-function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();if(record.layer.parentElement?.id==='game-board')$('motion-notice').classList.add('hidden');if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
+function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();if(record.layer.parentElement?.id==='game-board')hideMapNotice();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
 function animateOnce(record,element,keyframes,options,timing=null){
  if(!element.animate||gameMotionReduced()||document.hidden)return Promise.resolve();
  const elapsed=motionElapsed(timing);if(elapsed>=options.duration)return Promise.resolve();
@@ -688,13 +688,37 @@ function sharedNotice(text){
  if(text.startsWith('Heavy Dice aktif'))return ['🧱','Heavy Dice',text];
  return null;
 }
+function noticeEvent(record,frame){
+ const notice=sharedNotice(frame.text);if(!notice)return null;
+ const used=frame.text.lastIndexOf(' menggunakan '),actor=used>=0?record.players.find(p=>profileText(p)===frame.text.slice(0,used)):null;
+ return {type:'fx',notice,motion:frame.motion,playerId:actor?.id||frame.currentId,itemUse:used>=0&&Object.hasOwn(names,frame.text.slice(used+13)),minePosition:/^Land Mine meledak di petak (\d+)$/.exec(frame.text)?.[1]};
+}
+function hideMapNotice(){clearTimeout(staticNoticeTimer);staticNoticeTimer=null;$('motion-notice').classList.add('hidden')}
+function paintMapNotice(record,event){
+ clearTimeout(staticNoticeTimer);staticNoticeTimer=null;
+ const notice=$('motion-notice'),[icon,title,detail]=event.notice;
+ const copy=E('b','motion-notice-title',title);notice.replaceChildren(E('span','motion-notice-icon',icon),copy);
+ notice.title=detail;notice.setAttribute('aria-label',title+' · '+detail);notice.classList.remove('hidden');
+ const board=record.layer.getBoundingClientRect(),shell=notice.parentElement.getBoundingClientRect();
+ const position=Number(event.minePosition)||(record.visual.get(event.playerId)??0);
+ const point=posPoint(position),w=notice.offsetWidth,h=notice.offsetHeight;
+ // Follow the actor's presented tile, never the final position from a future
+ // snapshot. Clamp the small balloon inside the map, including edge rows.
+ const x=board.left-shell.left+point.x*board.width/1000,y=board.top-shell.top+point.y*board.height/1000;
+ const margin=4,top=board.top-shell.top+margin,bottom=board.bottom-shell.top-h-margin,left=board.left-shell.left+margin,right=board.right-shell.left-w-margin;
+ const preferred=y-h-13;
+ notice.style.left=Math.max(left,Math.min(right,x-w/2))+'px';
+ notice.style.top=Math.max(top,Math.min(bottom,preferred>=top?preferred:y+13))+'px';
+ return notice;
+}
+function showStaticNotice(record,event){
+ const notice=paintMapNotice(record,event);staticNoticeTimer=setTimeout(()=>notice.classList.add('hidden'),1300);
+}
 async function showSharedNotice(record,event){
- const notice=$('motion-notice'),duration=event.motion?.durationMs||900,generation=record.generation;
+ const duration=event.motion?.durationMs||900,generation=record.generation;
  if(event.motion&&motionElapsed(event.motion)>=duration)return;
- const [icon,title,detail]=event.notice;
- const copy=E('div','motion-notice-copy');copy.append(E('b',null,title),E('small',null,detail));
- notice.replaceChildren(E('span','motion-notice-icon',icon),copy);notice.classList.remove('hidden');
- const list=[animateOnce(record,notice,[{opacity:0,transform:'translateY(-3px)'},{opacity:1,transform:'translateY(0)',offset:.13},{opacity:1,transform:'translateY(0)',offset:.87},{opacity:0,transform:'translateY(-2px)'}],{duration,easing:'linear'},event.motion)];
+ const notice=paintMapNotice(record,event);
+ const list=[animateOnce(record,notice,[{opacity:0,transform:'translateY(4px) scale(.96)'},{opacity:1,transform:'translateY(0) scale(1)',offset:.13},{opacity:1,transform:'translateY(0) scale(1)',offset:.87},{opacity:0,transform:'translateY(-3px) scale(1)'}],{duration,easing:'linear'},event.motion)];
  const bomb=event.minePosition?record.cells[event.minePosition]?.querySelector('.bomb[data-armed="true"] .board-item-symbol'):null;
  if(bomb)list.push(animateOnce(record,bomb,[{opacity:1,transform:'scale(1)'},{opacity:.42,transform:'scale(.92)',offset:.25},{opacity:1,transform:'scale(1.12)',offset:.5},{opacity:.5,transform:'scale(.94)',offset:.75},{opacity:1,transform:'scale(1.08)'}],{duration,easing:'linear'},event.motion));
  try{await Promise.all(list)}finally{if(generation===record.generation)notice.classList.add('hidden')}
@@ -726,12 +750,15 @@ function receiveMotion(record,game){
   cancelMotion(record,false);record.matchId=game.matchId;record.lastSeq=lastFrame?.seq||0;record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(game.phase==='lobby'?null:latestDice);return;
  }
  if(gameMotionReduced()||document.hidden||selectedTab!=='play'||(frames.length===48&&record.lastSeq<frames[0].seq-1)){
-  cancelMotion(record,false);record.lastSeq=lastFrame?.seq||record.lastSeq;record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(latestDice);return;
+  const fresh=frames.filter(f=>f.seq>record.lastSeq&&!f.movement).map(f=>noticeEvent(record,f)).filter(Boolean);
+  if(record.running||record.queue.length||document.hidden||selectedTab!=='play')cancelMotion(record,false);
+  record.lastSeq=lastFrame?.seq||record.lastSeq;record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(latestDice);
+  if(fresh.length&&!document.hidden&&selectedTab==='play')showStaticNotice(record,[...fresh].reverse().find(event=>event.itemUse)||fresh.at(-1));return;
  }
  for(const f of frames){if(f.seq<=record.lastSeq)continue;record.lastSeq=f.seq;
   if(f.rollNumber>record.lastRoll&&f.dice!=null){record.lastRoll=f.rollNumber;record.queue.push({type:'dice',value:f.dice,rollNumber:f.rollNumber,turn:f.turn,currentId:f.currentId,motion:f.motion})}
   if(f.movement)record.queue.push({type:'move',movement:f.movement,turn:f.turn,currentId:f.currentId,motion:f.motion});
-  else {const notice=sharedNotice(f.text);if(notice){const minePosition=/^Land Mine meledak di petak (\d+)$/.exec(f.text)?.[1];record.queue.push({type:'fx',notice,motion:f.motion,minePosition});}}
+  else {const event=noticeEvent(record,f);if(event)record.queue.push(event);}
  }
  if(record.queue.length>MOTION.maxQueue){cancelMotion(record,false);record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(latestDice);return}
  if(record.queue.length)runMotion(record);else if(!record.running)snapMotion(record);
@@ -1019,7 +1046,7 @@ function historyReader(feed){
 function historyEvent(text,live=false,latest=false){
  const roll=/^(.*?) roll ([1-6])$/.exec(text),move=/^(.+?): (\d+) (→) (\d+) \((.+)\)$/.exec(text);
  const used=text.lastIndexOf(' menggunakan '),item=used>=0&&Object.hasOwn(names,text.slice(used+13))?names[text.slice(used+13)]:null;
- const movements={dice:['🎲','roll','Dadu'],Ular:['🐍','danger','Ular'],Tangga:['🪜','success','Tangga'],'Land Mine':['💥','danger','Land Mine'],Teleport:['🌀','reward','Teleport'],Swap:['🔀','reward','Swap'],Dash:['⚡','success','Dash'],Gravity:['🪨','reward','Gravity'],'Friendly Fire':['🔥','danger','Friendly Fire']};
+ const movements={dice:['🎲','roll','Dadu'],Ular:['🐍','danger','Ular'],Tangga:['🪜','success','Tangga'],'Land Mine':['💥','danger','Land Mine'],Teleport:['🌀','reward','Teleport'],Swap:['🔀','reward','Swap'],Dash:['⚡','success','Dash'],Gravity:['↕️','reward','Gravity'],'Friendly Fire':['🔥','danger','Friendly Fire']};
  let icon='',kind='neutral',source;
  if(roll){icon='🎲';kind='roll'}
  else if(move){source=movements[move[5]];[icon,kind]=source||['↔️','neutral']}
@@ -1032,7 +1059,7 @@ function historyEvent(text,live=false,latest=false){
  else if(/double dice/i.test(text)){icon='🎲';kind='reward'}
  else if(/heavy dice/i.test(text)){icon='🧱';kind='reward'}
  else if(/swap/i.test(text)){icon='🔀';kind='reward'}
- else if(/gravity/i.test(text)){icon='🪨';kind='reward'}
+ else if(/gravity/i.test(text)){icon='↕️';kind='reward'}
  else if(/teleport/i.test(text)){icon='🌀';kind='reward'}
  else if(/mystery box|hadiah|inventory|gift|reward|menyimpan item|membuang item/i.test(text)){icon='🎁';kind='reward'}
  else if(/ular|snake|mundur|overshoot/i.test(text)){icon='🐍';kind='danger'}
@@ -1407,6 +1434,7 @@ function placeRewardFeedback(){
  if(card.parentElement!==destination)destination.append(card);
 }
 function showRewardFeedback(receipt){
+ if(receipt?.outcome==='used')return;
  const kept=receipt?.outcome==='kept',info=kept?['🎁','Hadiah tersimpan']:names[receipt?.item];if(!info)return;
  const card=$('reward-feedback');clearTimeout(rewardFeedbackTimer);
  card.dataset.outcome=receipt.outcome;
@@ -1431,7 +1459,10 @@ function beginRewardReceipt(receipt){
  // Successful server acknowledgement: remove the resolved box before any toast or next box.
  for(const id of ['reward-dialog','item-dialog']){const dialog=$(id);if(dialog.open){dialog.close();dialog.classList.add('receipt-resolved')}}
  gate.showTimer=setTimeout(()=>{
-  if(rewardReceiptTransition!==gate||session!==current)return
+  if(rewardReceiptTransition!==gate||session!==current)return;
+  // A Use is already announced by the canonical in-map effect. No second
+  // private popup and no extra hold; motion gating still prevents early boxes.
+  if(receipt.outcome==='used'){rewardReceiptTransition=null;refreshMotionControls();updateRewardTimeout();return}
   const show=()=>{
   if(rewardReceiptTransition!==gate||session!==current)return;
   showRewardFeedback(receipt);
@@ -1447,8 +1478,7 @@ function beginRewardReceipt(receipt){
   };
   if(hold>0)gate.nextTimer=setTimeout(finish,hold);else finish();
   };
-  const wait=receipt.outcome==='used'?Math.max(0,(state?.motionUntilMs||0)-serverNowMs()):0;
-  if(wait>0)gate.showTimer=setTimeout(show,wait+30);else show();
+  show();
  },reducedMotion()?0:32);
 }
 function updateRewardTimeout(){

@@ -18,8 +18,8 @@
 
 ## Power-up presentation
 - Each of all 16 power-up activations inserts a 900ms synchronized effect
-  introduction in the shared server event timeline. A timed notice in the
-  fixed Live Events strip appears first, without covering the board.
+  introduction in the shared server event timeline. A compact timed balloon anchored near the actor in the map appears first.
+  The Live Events strip remains a chronological log.
 - The movement animation for Swap, Gravity, Teleport and Dash starts only
   after the introduction; simultaneous Swap still schedules both pawns
   together. Land Mine and Friendly Fire triggers also announce before
@@ -28,9 +28,11 @@
   the affected roll. Freeze, shield blocks, Break Ladders blocks, extra
   roll and Mystery Box notifications are readable timed events. Skipped
   motion respects client preference; the server still gates actions.
-- The private Use receipt (which may contain the outcome or final position)
-  is displayed after the shared effect finishes. Keep/Discard receipts remain
-  responsive and sealed-inventory rules are unchanged.
+- A successful Use is announced only by the in-map effect balloon; the
+  server receipt still acknowledges the action, but is not duplicated as
+  an external toast. Result position and duration remain in history and
+  map status. Keep/Discard alone show private receipt toasts after the
+  resolved card is gone. Reduced-motion clients receive a static map balloon.
 - History and Live Events use semantic emoji and bold names, positions and
   readable item names, with raw event text retained for correct scroll
   deduplication. No markup from chat or names is interpreted.

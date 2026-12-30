@@ -1,4 +1,4 @@
-"""Two real clients see a server-scheduled effect introduction before consequences."""
+"""Two real clients see one actor-anchored in-map notice, no duplicate Use toast."""
 import os,sys,time
 from playwright.sync_api import sync_playwright
 base=sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:8783'
@@ -34,10 +34,12 @@ with sync_playwright() as pw:
         old=a.evaluate('state.rollNumber');actor.evaluate('requestRoll()');wait(a,f'state.rollNumber>{old}')
     else:raise AssertionError('No mystery box in bounded rolls')
     owner=next(p for p in pages if p.evaluate('state.pending?.playerId===session.playerId'))
+    observer=next(p for p in pages if p is not owner)
     wait(owner,"$('reward-dialog').open")
     for p in pages:
         p.evaluate("""()=>{
-          motionPreference='full';syncMotionPreference();window.effectTrace=[];
+          motionPreference='full';syncMotionPreference();window.effectTrace=[];window.duplicateUseToast=false;
+          new MutationObserver(()=>{if(!$('reward-feedback').classList.contains('hidden')&&$('reward-feedback').dataset.outcome==='used')window.duplicateUseToast=true}).observe($('reward-feedback'),{attributes:true,attributeFilter:['class','data-outcome']});
           const animate=Element.prototype.animate;
           Element.prototype.animate=function(frames,options){
             const a=animate.call(this,frames,options),kind=this.id==='motion-notice'?'notice':this.classList.contains('motion-token')?'move':null;
@@ -46,7 +48,9 @@ with sync_playwright() as pw:
           }
         }""")
     owner.locator('#reward-actions [data-choice=use]').click()
-    for p in pages:wait(p,"window.effectTrace.some(e=>e.kind==='notice')")
+    for p in pages:
+        wait(p,"window.effectTrace.some(e=>e.kind==='notice')")
+        assert p.evaluate("""()=>{const n=$('motion-notice'),b=$('game-board'),r=n.getBoundingClientRect(),v=b.getBoundingClientRect();return n.parentElement===b.parentElement&&r.left>=v.left-1&&r.right<=v.right+1&&r.top>=v.top-1&&r.bottom<=v.bottom+1}""")
     for p in pages:wait(p,"!sharedMotionLocked()&&!boardCache.get($('game-board'))?.running")
     traces=[p.evaluate('window.effectTrace') for p in pages];notices=[next(e for e in t if e['kind']=='notice') for t in traces]
     assert notices[0]['title']==notices[1]['title'] and abs(notices[0]['end']-notices[1]['end'])<200,traces
@@ -54,8 +58,23 @@ with sync_playwright() as pw:
         first=next(e for e in t if e['kind']=='notice')
         for move in [e for e in t if e['kind']=='move']:
             assert move['at']>=first['end']-70,t
-    wait(owner,"!$('reward-feedback').classList.contains('hidden')")
-    assert owner.evaluate("$('motion-notice').classList.contains('hidden')&&!$('reward-dialog').open")
+    assert owner.evaluate("$('motion-notice').classList.contains('hidden')&&!$('reward-dialog').open&&$('reward-feedback').classList.contains('hidden')&&!window.duplicateUseToast")
+    assert observer.evaluate("$('reward-feedback').classList.contains('hidden')")
+    # Reduced-motion snapshot fixture: action appears once as a static balloon.
+    # An unrelated chat snapshot must not cancel it. Use cannot show a top toast.
+    owner.evaluate("""()=>{
+      busy=true;stopLive();motionPreference='reduced';syncMotionPreference();
+      const n=structuredClone(state),me=n.players.find(x=>x.id===session.playerId),record=boardCache.get($('game-board'));
+      n.phase='pre_roll';n.pending=null;n.motionUntilMs=0;n.version++;
+      n.recentFrames=[...n.recentFrames,{seq:record.lastSeq+1,turn:n.turn,currentId:me.id,rollNumber:n.rollNumber,text:me.profile.nickname+' menggunakan gravity',motion:{startAtMs:serverNowMs(),durationMs:900}}].slice(-48);
+      applyState(n);showRewardFeedback({outcome:'used',item:'gravity',detail:'Test'});
+      const newer=structuredClone(state);newer.version++;applyState(newer);
+    }""")
+    assert owner.evaluate("!$('motion-notice').classList.contains('hidden')&&$('motion-notice').textContent.includes('Gravity')&&$('reward-feedback').classList.contains('hidden')")
+    wait(owner,"$('motion-notice').classList.contains('hidden')")
+    # Keep/Discard deliberately remain private receipts.
+    owner.evaluate("showRewardFeedback({outcome:'discarded',item:'gravity',detail:'Hadiah dibuang.'})")
+    assert owner.evaluate("!$('reward-feedback').classList.contains('hidden')&&$('reward-feedback').dataset.outcome==='discarded'")
     assert not errors,errors
-    print('PASS actual reward effect, both clients same notice/end, movement after notice if applicable, private receipt after effect:',notices,traces,flush=True)
+    print('PASS actual reward effect, both clients same on-map notice/end, no duplicate Use toast, static reduced-motion notice, Discard receipt preserved:',notices,traces,flush=True)
     browser.close()
