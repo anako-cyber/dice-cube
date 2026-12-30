@@ -58,7 +58,7 @@ try:
  assert motion and motion[0]['playerId']==current['playerId'] and motion[0]['from']==0
  assert motion[0]['source']=='dice' and 1<=motion[0]['to']<=6
  assert len(after['recentFrames'])<=48
- assert after['deadline']>=int(time.time())+61, 'Animation should not consume the next human clock'
+ assert after['deadline']>=int(time.time())+31, 'Animation should not consume the next human clock'
  quiet=http('/api/state/'+code+'?since='+str(after['version']),token=current['token'])
  assert quiet['unchanged'] is True and quiet['version']==after['version']
  print('Sample state JSON bytes:',len(json.dumps(after,ensure_ascii=False,separators=(',',':')).encode()),'vs unchanged response:',len(json.dumps(quiet,separators=(',',':')).encode()))
@@ -117,7 +117,7 @@ try:
  assert all(t['armed'] for t in rs['bombs'].values())
  currentp=next(p for p in rs['players'] if p['id']==rs['currentId'])
  remaining=rs['deadline']-int(time.time())
- assert (4<=remaining<=6) if currentp['bot'] else (58<=remaining<=60)
+ assert (4<=remaining<=6) if currentp['bot'] else (28<=remaining<=30)
  rc=create(profile(1,'Random Classic'),2,'classic',1,map_id=rand2['id'],tempo='fast')
  cs=act(rc,{'type':'start'})['state'];assert not cs['bombs'] and not cs['freezeTraps'] and not cs['boxes']
  assert cs['settings']['tempo']=='fast'

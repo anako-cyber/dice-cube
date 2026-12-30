@@ -34,6 +34,12 @@ pub fn now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
 pub fn random_token() -> String {
     format!("{:032x}", OsRng.r#gen::<u128>())
 }
@@ -162,8 +168,8 @@ impl Tempo {
             (Self::Relaxed, true) => 6,
             (Self::Normal, true) => 4,
             (Self::Fast, true) => 2,
-            (Self::Relaxed, false) => 60,
-            (Self::Normal, false) => 45,
+            (Self::Relaxed, false) => 30,
+            (Self::Normal, false) => 30,
             (Self::Fast, false) => 30,
         }
     }
@@ -217,11 +223,14 @@ pub struct Profile {
 impl Profile {
     pub fn validate(&mut self) -> Result<(), String> {
         self.nickname = self.nickname.trim().to_string();
+        self.color = self.color.to_ascii_lowercase();
         if self.nickname.is_empty()
             || self.nickname.chars().count() > 20
             || self.nickname.chars().any(|c| c.is_control())
             || !AVATARS.contains(&self.avatar.as_str())
-            || !COLORS.contains(&self.color.as_str())
+            || self.color.len() != 7
+            || !self.color.starts_with('#')
+            || !self.color[1..].bytes().all(|b| b.is_ascii_hexdigit())
             || !SHAPES.contains(&self.shape.as_str())
         {
             return Err("Profil tidak valid".into());
@@ -240,6 +249,10 @@ pub struct Player {
     pub locked: bool,
     pub winner: bool,
     pub forfeited: bool,
+    pub departed: bool,
+    pub continuing: bool,
+    pub wins: u32,
+    pub join_order: u64,
     pub inventory: Vec<String>,
     pub shield: u8,
     pub trap_shield: u8,
@@ -250,6 +263,7 @@ pub struct Player {
     pub anchor: bool,
     pub charm: u8,
     pub heavy: u8,
+    #[serde(skip)]
     pub lucky_chance: f64,
     pub rolls: u32,
     pub turns: u32,
@@ -261,6 +275,8 @@ pub struct Player {
     pub skipped: u32,
     #[serde(skip)]
     pub token: String,
+    #[serde(skip)]
+    pub browser_id: String,
     #[serde(skip)]
     pub last_seen: u64,
     #[serde(skip)]
@@ -287,6 +303,10 @@ impl Player {
             locked: false,
             winner: false,
             forfeited: false,
+            departed: false,
+            continuing: false,
+            wins: 0,
+            join_order: 0,
             inventory: vec![],
             shield: 0,
             trap_shield: 0,
@@ -307,6 +327,7 @@ impl Player {
             traps: 0,
             skipped: 0,
             token: random_token(),
+            browser_id: String::new(),
             last_seen: now(),
             missed_turns: 0,
             shield_birth: None,
@@ -316,8 +337,11 @@ impl Player {
             rate: VecDeque::new(),
         }
     }
+    pub fn member(&self) -> bool {
+        !self.forfeited && !self.departed
+    }
     pub fn active(&self) -> bool {
-        !self.winner && !self.forfeited
+        !self.winner && self.member()
     }
 }
 #[derive(Clone, Debug, Serialize)]
@@ -371,11 +395,25 @@ pub struct Pending {
     pub player_id: String,
     pub item: String,
     pub kind: String,
+    pub source: String,
+    pub number: u32,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewardReceipt {
+    pub outcome: String,
+    pub item: String,
+    pub source: String,
+    pub number: u32,
+    pub remaining: usize,
+    pub detail: String,
 }
 #[derive(Clone, Debug)]
 struct Reward {
     player: usize,
     item: String,
+    source: String,
+    number: u32,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -401,6 +439,12 @@ pub struct Room {
     pub deadline: u64,
     pub version: u64,
     pub match_id: String,
+    pub continue_deadline: u64,
+    pub continued_session: bool,
+    #[serde(skip)]
+    original_host_id: String,
+    #[serde(skip)]
+    previous_participants: HashSet<String>,
     #[serde(skip)]
     pub current: usize,
     #[serde(skip)]
@@ -429,6 +473,7 @@ impl Room {
             code,
             settings,
             map,
+            original_host_id: host_id.clone(),
             host_id,
             players: vec![host],
             phase: "lobby".into(),
@@ -447,6 +492,9 @@ impl Room {
             deadline: 0,
             version: 1,
             match_id: random_token(),
+            continue_deadline: 0,
+            continued_session: false,
+            previous_participants: HashSet::new(),
             current: 0,
             replay: vec![],
             recent_frames: VecDeque::with_capacity(48),
@@ -487,31 +535,100 @@ impl Room {
         COLORS
             .iter()
             .zip(SHAPES)
-            .find(|(c, s)| {
+            .find(|(c, _)| {
                 !self
                     .players
                     .iter()
-                    .any(|p| p.profile.color == **c && p.profile.shape == *s)
+                    .any(|p| p.member() && p.profile.color == **c)
             })
             .map(|(c, s)| (c.to_string(), s.to_string()))
     }
-    pub fn join(&mut self, player: Player) -> Result<(), String> {
-        if self.phase != "lobby" || self.players.len() >= self.settings.max_players as usize {
-            return Err("Room penuh atau match sudah dimulai".into());
+    pub fn human_members(&self) -> usize {
+        self.players.iter().filter(|p| p.member() && !p.bot).count()
+    }
+    pub fn occupied(&self) -> usize {
+        self.players.iter().filter(|p| p.member()).count()
+    }
+    pub fn admission_status(&self) -> &'static str {
+        if self.phase == "game_over" {
+            return "ended";
         }
-        self.check_profile(&player.profile, None)?;
+        if self.occupied() >= self.settings.max_players as usize {
+            return "full";
+        }
+        if self.players.len() >= 12 {
+            return "rotation_limit";
+        }
+        if self.continued_session {
+            let creator = self.players.iter().any(|p| {
+                p.member()
+                    && !p.bot
+                    && p.id == self.original_host_id
+                    && self.previous_participants.contains(&p.id)
+            });
+            let old_humans = self
+                .players
+                .iter()
+                .filter(|p| p.member() && !p.bot && self.previous_participants.contains(&p.id))
+                .count();
+            if !creator || old_humans < 2 {
+                return "continued";
+            }
+        }
+        if self.phase == "lobby" {
+            "lobby"
+        } else {
+            "playing"
+        }
+    }
+    pub fn join(&mut self, mut player: Player) -> Result<(), String> {
+        match self.admission_status() {
+            "lobby" | "playing" => {}
+            "rotation_limit" => {
+                return Err("Batas pergantian pemain tercapai; tunggu match berikutnya".into())
+            }
+            "continued" => {
+                return Err(
+                    "Continue hanya terbuka jika creator dan dua pemain lama masih aktif".into(),
+                )
+            }
+            _ => return Err("Room penuh atau match sudah berakhir".into()),
+        }
+        self.assign_profile(&mut player.profile, None)?;
+        player.join_order = self.version;
+        if self.phase != "lobby" {
+            player.ready = true;
+            player.locked = self.settings.hardcore;
+        }
         let name = player.profile.nickname.clone();
         self.players.push(player);
         self.note(format!("{name} bergabung"));
         Ok(())
     }
-    pub fn check_profile(&self, p: &Profile, except: Option<usize>) -> Result<(), String> {
+    pub fn assign_profile(
+        &self,
+        profile: &mut Profile,
+        except: Option<usize>,
+    ) -> Result<(), String> {
         if self.players.iter().enumerate().any(|(i, x)| {
             Some(i) != except
-                && (x.profile.nickname.eq_ignore_ascii_case(&p.nickname)
-                    || (x.profile.color == p.color && x.profile.shape == p.shape))
+                && x.member()
+                && x.profile.nickname.eq_ignore_ascii_case(&profile.nickname)
         }) {
-            return Err("Nickname atau kombinasi warna/bentuk sudah digunakan".into());
+            return Err("Nickname sudah digunakan".into());
+        }
+        let taken = |c: &str| {
+            self.players
+                .iter()
+                .enumerate()
+                .any(|(i, x)| Some(i) != except && x.member() && x.profile.color == c)
+        };
+        if taken(&profile.color) {
+            profile.color = COLORS
+                .iter()
+                .find(|c| !taken(c))
+                .ok_or("Warna pion penuh")?
+                .to_string();
         }
         Ok(())
     }
@@ -522,7 +639,9 @@ impl Room {
         if token.len() != 32 {
             return None;
         }
-        self.players.iter().position(|p| !p.bot && p.token == token)
+        self.players
+            .iter()
+            .position(|p| !p.bot && !p.departed && p.token == token)
     }
     pub fn current_id(&self) -> Option<String> {
         if self.phase == "lobby" || self.phase == "game_over" {
@@ -533,6 +652,7 @@ impl Room {
     }
     pub fn snapshot_for(&self, viewer: &str) -> serde_json::Value {
         let mut v = serde_json::to_value(self).unwrap();
+        v["serverTimeMs"] = serde_json::json!(now_ms());
         v["currentId"] = serde_json::json!(self.current_id());
         v["replayCount"] = serde_json::json!(self.replay.len());
         v["recentFrames"] = serde_json::json!(self.recent_frames);
@@ -542,17 +662,30 @@ impl Room {
                     serde_json::json!(p["inventory"].as_array().map(|a| a.len()).unwrap_or(0));
                 if p["id"].as_str() != Some(viewer) {
                     p["inventory"] = serde_json::json!([]);
-                    p["luckyChance"] = serde_json::Value::Null;
+                } else if self.phase != "pre_roll"
+                    || self.current_id().as_deref() != Some(viewer)
+                    || self.pending.is_some()
+                {
+                    p["inventory"] = serde_json::json!(vec![
+                        "sealed";
+                        p["inventoryCount"].as_u64().unwrap_or(0)
+                            as usize
+                    ]);
                 }
             }
         }
-        // A Mystery Box is blind even for its owner. Reveal only after Keep/Use.
-        // Freeze's second-stage choice is already an activated effect.
-        if v["pending"].is_object()
-            && (v["pending"]["kind"].as_str() == Some("reward")
-                || v["pending"]["playerId"].as_str() != Some(viewer))
-        {
+        if let Some(pending) = &self.pending {
             v["pending"]["item"] = serde_json::Value::Null;
+            if pending.player_id == viewer {
+                v["pending"]["remaining"] = serde_json::json!(self
+                    .queue
+                    .iter()
+                    .filter(|r| self.players.get(r.player).is_some_and(|p| p.id == viewer))
+                    .count());
+            } else {
+                v["pending"]["number"] = serde_json::Value::Null;
+                v["pending"]["source"] = serde_json::Value::Null;
+            }
         }
         v
     }
@@ -604,6 +737,7 @@ impl Room {
         {
             return Err("Minimal dua pemain dan semua non-host harus ready dan terhubung".into());
         }
+        self.players.retain(|p| p.member());
         self.players.shuffle(&mut OsRng);
         self.match_id = random_token();
         self.turn = 1;
@@ -621,12 +755,18 @@ impl Room {
         self.recent_frames.clear();
         self.queue.clear();
         self.pending = None;
+        self.continue_deadline = 0;
         for p in &mut self.players {
             p.position = 0;
             p.locked = self.settings.hardcore;
             p.winner = false;
             p.forfeited = false;
-            p.inventory.clear();
+            p.departed = false;
+            p.continuing = false;
+            if !self.continued_session {
+                p.inventory.clear();
+                p.wins = 0;
+            }
             p.shield = 0;
             p.trap_shield = 0;
             p.reverse = 0;
@@ -723,11 +863,44 @@ impl Room {
                 .tempo
                 .turn_seconds(self.players[self.current].bot);
     }
+    fn finish_if_last(&mut self) -> bool {
+        if self.phase == "lobby" || self.phase == "game_over" {
+            return self.phase == "game_over";
+        }
+        let mut active = self.players.iter().filter(|p| p.active());
+        let first = active.next().map(|p| p.id.clone());
+        if active.next().is_some() {
+            return false;
+        }
+        if let Some(id) = first {
+            if self.rankings.is_empty() {
+                if let Some(i) = self.idx(&id) {
+                    self.players[i].wins += 1;
+                }
+            }
+            if !self.rankings.contains(&id) {
+                self.rankings.push(id);
+            }
+        }
+        self.phase = "game_over".into();
+        self.deadline = 0;
+        self.pending = None;
+        self.queue.clear();
+        self.continue_deadline = now() + 60;
+        self.previous_participants = self
+            .players
+            .iter()
+            .filter(|p| p.member() && !p.bot)
+            .map(|p| p.id.clone())
+            .collect();
+        for p in &mut self.players {
+            p.continuing = p.bot && p.member();
+        }
+        self.note("Pertandingan selesai!".into());
+        true
+    }
     fn prepare_turn(&mut self) {
-        if self.players.iter().all(|p| !p.active()) {
-            self.phase = "game_over".into();
-            self.deadline = 0;
-            self.note("Pertandingan selesai!".into());
+        if self.finish_if_last() {
             return;
         }
         self.acted = false;
@@ -782,11 +955,7 @@ impl Room {
         self.friendly_fire = self.friendly_fire.saturating_sub(1);
         self.turn += 1;
         self.respawn();
-        if self.players.iter().all(|x| !x.active()) {
-            self.phase = "game_over".into();
-            self.deadline = 0;
-            self.pending = None;
-            self.note("Pertandingan selesai!".into());
+        if self.finish_if_last() {
             return;
         }
         for _ in 0..self.players.len() {
@@ -829,6 +998,9 @@ impl Room {
         self.players[i].winner = true;
         self.players[i].locked = false;
         self.players[i].extra = 0;
+        if self.rankings.is_empty() {
+            self.players[i].wins += 1;
+        }
         self.rankings.push(self.players[i].id.clone());
         self.note(format!(
             "🏆 {} finis #{}",
@@ -945,7 +1117,12 @@ impl Room {
             "{} memperoleh {} Mystery Box",
             self.players[i].profile.nickname, source
         ));
-        self.queue.push_back(Reward { player: i, item })
+        self.queue.push_back(Reward {
+            player: i,
+            item,
+            source: source.into(),
+            number: self.players[i].boxes,
+        })
     }
     // A completed authoritative action can contain several visual moves. Give
     // the next turn/decision its full clock after a bounded animation allowance.
@@ -1030,6 +1207,10 @@ impl Room {
         if locked {
             if d == 1 {
                 self.players[i].locked = false;
+                self.note(format!(
+                    "{} membuka Hardcore Lock",
+                    self.players[i].profile.nickname
+                ));
                 self.move_to(i, 1, "dice")
             } else {
                 self.note("Hardcore: perlu angka 1".into())
@@ -1077,6 +1258,8 @@ impl Room {
                         player_id: self.players[r.player].id.clone(),
                         item: r.item,
                         kind: "reward".into(),
+                        source: r.source,
+                        number: r.number,
                     });
                     self.phase = "decision".into();
                     self.deadline = now() + self.settings.tempo.decision_seconds();
@@ -1106,7 +1289,10 @@ impl Room {
         if self.pending.is_some() {
             return;
         }
-        if self.players[self.current].winner || self.players[self.current].forfeited {
+        if self.finish_if_last() {
+            return;
+        }
+        if !self.players[self.current].active() {
             self.end_turn();
             return;
         }
@@ -1125,49 +1311,85 @@ impl Room {
             self.skip_if_frozen();
         }
     }
-    pub fn decide(&mut self, i: usize, choice: &str) -> Result<(), String> {
+    fn remaining_rewards(&self, i: usize) -> usize {
+        let id = &self.players[i].id;
+        self.queue.iter().filter(|r| r.player == i).count()
+            + usize::from(self.pending.as_ref().is_some_and(|p| &p.player_id == id))
+    }
+    pub fn decide(&mut self, i: usize, choice: &str) -> Result<RewardReceipt, String> {
         let p = self.pending.clone().ok_or("Tidak ada keputusan pending")?;
         if p.player_id != self.players[i].id {
             return Err("Bukan keputusan milikmu".into());
         }
-        if p.kind == "reward" && !["use", "keep", "discard"].contains(&choice) {
+        if p.kind != "reward" || !["use", "keep", "discard"].contains(&choice) {
             return Err("Pilihan reward salah".into());
-        }
-        if p.kind == "freeze" && !["self", "trap"].contains(&choice) {
-            return Err("Pilihan Freeze salah".into());
         }
         let before = self.version;
         self.pending = None;
         self.phase = "resolving".into();
-        if p.kind == "freeze" {
-            self.resolve_freeze(i, choice);
-        } else {
-            match choice {
-                "keep" => {
-                    if self.players[i].inventory.len() < 3 {
-                        self.players[i].inventory.push(p.item.clone());
-                        self.note(format!(
-                            "{} menyimpan item",
-                            self.players[i].profile.nickname
-                        ));
-                    } else {
-                        self.note("Inventory penuh; item baru hilang".into());
-                    }
-                }
-                "use" => self.apply_item(i, &p.item, None),
-                _ => self.note(format!(
+        let (outcome, item, detail) = match choice {
+            "keep" if self.players[i].inventory.len() < 3 => {
+                self.players[i].inventory.push(p.item.clone());
+                self.note(format!(
+                    "{} menyimpan item",
+                    self.players[i].profile.nickname
+                ));
+                (
+                    "kept",
+                    "sealed".to_string(),
+                    format!("Inventory {}/3 terisi", self.players[i].inventory.len()),
+                )
+            }
+            "use" => {
+                self.apply_item(i, &p.item, None);
+                ("used", p.item.clone(), self.effect_detail(i, &p.item))
+            }
+            _ => {
+                self.note(format!(
                     "{} membuang item",
                     self.players[i].profile.nickname
-                )),
+                ));
+                ("discarded", p.item.clone(), "Hadiah dibuang.".into())
             }
-        }
+        };
         if self.pending.is_none() {
-            self.process_queue()
+            self.process_queue();
         }
         self.extend_motion_deadline(before, false);
-        Ok(())
+        Ok(RewardReceipt {
+            outcome: outcome.into(),
+            item,
+            source: p.source,
+            number: p.number,
+            remaining: self.remaining_rewards(i),
+            detail,
+        })
     }
-    pub fn use_inventory(&mut self, i: usize, slot: usize) -> Result<(), String> {
+    fn effect_detail(&self, i: usize, item: &str) -> String {
+        let p = &self.players[i];
+        match item {
+            "shield" => format!("Perlindungan ular aktif · {} personal turn", p.shield),
+            "shield-trap" => format!(
+                "Perlindungan jebakan aktif · {} personal turn",
+                p.trap_shield
+            ),
+            "gravity" | "teleport" | "swap-place" | "dash" => {
+                format!("Posisi akhir: petak {}", p.position)
+            }
+            "freeze" => {
+                if p.freeze > 0 {
+                    "Self Freeze · satu kesempatan roll hilang".into()
+                } else {
+                    "Efek Freeze diselesaikan server".into()
+                }
+            }
+            "land-mine" => format!("Land Mine · petak {}", p.position),
+            "reverse-dice" | "break-ladders" | "heavy-dice" | "lucky-charm" | "friendly-fire"
+            | "double-dice" | "anchor" | "cleanse" => "Efek item diterapkan.".into(),
+            _ => "Item dipakai.".into(),
+        }
+    }
+    pub fn use_inventory(&mut self, i: usize, slot: usize) -> Result<RewardReceipt, String> {
         if !self.settings.tactical_inventory
             || !self.can_roll(i)
             || slot >= self.players[i].inventory.len()
@@ -1181,11 +1403,19 @@ impl Room {
         self.phase = "resolving".into();
         self.resume_roll = false;
         self.apply_item(i, &item, None);
+        let detail = self.effect_detail(i, &item);
         if self.pending.is_none() {
-            self.process_queue()
+            self.process_queue();
         }
         self.extend_motion_deadline(before, false);
-        Ok(())
+        Ok(RewardReceipt {
+            outcome: "used".into(),
+            item,
+            source: "Inventory".into(),
+            number: 0,
+            remaining: self.remaining_rewards(i),
+            detail,
+        })
     }
     pub fn clear_inventory(&mut self, i: usize) -> Result<(), String> {
         if !self.settings.tactical_inventory || !self.can_roll(i) {
@@ -1283,20 +1513,10 @@ impl Room {
                 }
             }
             "freeze" => {
-                if let Some(c) = freeze_choice {
-                    self.resolve_freeze(i, c)
-                } else if self.settings.tactical_inventory && !self.players[i].bot {
-                    self.pending = Some(Pending {
-                        player_id: self.players[i].id.clone(),
-                        item: item.into(),
-                        kind: "freeze".into(),
-                    });
-                    self.phase = "decision".into();
-                    self.deadline = now() + self.settings.tempo.decision_seconds();
-                    self.version += 1;
-                } else {
-                    self.resolve_freeze(i, "self")
-                }
+                let choice =
+                    freeze_choice
+                        .unwrap_or_else(|| if OsRng.gen_bool(0.5) { "trap" } else { "self" });
+                self.resolve_freeze(i, choice);
             }
             "break-ladders" => self.players[i].break_ladder = self.players[i].break_ladder.max(2),
             "gravity" => {
@@ -1381,7 +1601,8 @@ impl Room {
         if choice == "trap" {
             let p = self.players[i].position;
             if p == 0 || p == 100 || self.freeze_traps.contains_key(&p) {
-                self.note("Freeze Trap: posisi tidak sah".into())
+                self.players[i].freeze = self.players[i].freeze.saturating_add(1);
+                self.note("Freeze Trap: posisi tidak sah; Self Freeze".into())
             } else {
                 self.freeze_traps.insert(
                     p,
@@ -1396,52 +1617,131 @@ impl Room {
             }
         } else {
             self.players[i].freeze = self.players[i].freeze.saturating_add(1);
+            self.note("Self Freeze: kehilangan satu roll".into());
+        }
+    }
+    fn migrate_host(&mut self) {
+        if self
+            .players
+            .iter()
+            .any(|p| p.id == self.host_id && p.member() && !p.bot)
+        {
+            return;
+        }
+        if let Some(p) = self
+            .players
+            .iter()
+            .filter(|p| p.member() && !p.bot)
+            .min_by_key(|p| p.join_order)
+        {
+            self.host_id = p.id.clone();
+            self.note("Host bermigrasi".into());
         }
     }
     pub fn leave(&mut self, i: usize) {
+        if i >= self.players.len() || self.players[i].departed {
+            return;
+        }
         if self.phase == "lobby" {
+            let name = self.players[i].profile.nickname.clone();
             self.players.remove(i);
-            if !self.players.iter().any(|p| p.id == self.host_id) {
-                if let Some(p) = self.players.iter().find(|p| !p.bot) {
-                    self.host_id = p.id.clone()
-                }
-            }
-            self.note("Pemain keluar lobby".into());
-        } else if self.players[i].active() {
+            self.migrate_host();
+            self.note(format!("{name} keluar lobby"));
+            return;
+        }
+        let id = self.players[i].id.clone();
+        let was_active = self.players[i].active();
+        self.players[i].departed = true;
+        self.players[i].continuing = false;
+        if was_active && self.phase != "game_over" {
             self.players[i].forfeited = true;
-            self.forfeit_rank.push(self.players[i].id.clone());
-            self.note(format!("{} forfeited", self.players[i].profile.nickname));
-            if self
-                .pending
-                .as_ref()
-                .is_some_and(|p| p.player_id == self.players[i].id)
-            {
-                self.pending = None;
-                self.process_queue()
-            } else if i == self.current && self.pending.is_none() {
-                self.end_turn()
-            } else if self.players.iter().all(|x| !x.active()) {
-                self.phase = "game_over".into();
-                self.note("Pertandingan selesai".into());
+            if !self.forfeit_rank.contains(&id) {
+                self.forfeit_rank.push(id.clone())
             }
+        }
+        self.note(format!("{} keluar room", self.players[i].profile.nickname));
+        if self.phase == "game_over" {
+            self.try_continue(false);
+            return;
+        }
+        if self.finish_if_last() {
+            return;
+        }
+        self.migrate_host();
+        self.queue.retain(|x| x.player != i);
+        if self.pending.as_ref().is_some_and(|p| p.player_id == id) {
+            self.pending = None;
+            self.process_queue();
+        } else if i == self.current && self.pending.is_none() {
+            self.end_turn();
         }
     }
-    pub fn rematch(&mut self, i: usize) -> Result<(), String> {
-        if self.players[i].id != self.host_id || self.phase != "game_over" {
-            return Err("Rematch hanya host setelah selesai".into());
+    pub fn continue_match(&mut self, i: usize) -> Result<(), String> {
+        if self.phase != "game_over"
+            || self.continue_deadline == 0
+            || !self.players[i].member()
+            || self.players[i].bot
+        {
+            return Err("Continue hanya untuk pemain ronde sebelumnya".into());
         }
-        self.phase = "lobby".into();
-        self.players.retain(|p| !p.forfeited);
-        for p in &mut self.players {
-            p.ready = p.bot;
-            p.position = 0;
+        if !self.players[i].continuing {
+            self.players[i].continuing = true;
+            self.note(format!(
+                "{} memilih Continue",
+                self.players[i].profile.nickname
+            ));
         }
-        self.pending = None;
-        self.deadline = 0;
-        self.note("Lobby rematch siap".into());
+        self.try_continue(false);
         Ok(())
     }
+    pub fn rematch(&mut self, i: usize) -> Result<(), String> {
+        self.continue_match(i)
+    }
+    fn try_continue(&mut self, expired: bool) {
+        if self.phase != "game_over" || self.continue_deadline == 0 {
+            return;
+        }
+        if !expired && self.players.iter().any(|p| p.member() && !p.continuing) {
+            return;
+        }
+        self.players.retain(|p| p.member() && p.continuing);
+        if self.human_members() == 0 || self.players.len() < 2 {
+            for p in &mut self.players {
+                p.departed = true;
+                p.continuing = false;
+            }
+            self.continue_deadline = 0;
+            self.note("Room selesai; minimal dua pemain untuk Continue".into());
+            return;
+        }
+        self.phase = "lobby".into();
+        self.continued_session = true;
+        self.continue_deadline = 0;
+        self.deadline = 0;
+        self.pending = None;
+        self.current = 0;
+        self.queue.clear();
+        self.rankings.clear();
+        self.forfeit_rank.clear();
+        for p in &mut self.players {
+            p.ready = true;
+            p.position = 0;
+            p.winner = false;
+            p.forfeited = false;
+            p.departed = false;
+            p.continuing = false;
+            p.locked = self.settings.hardcore;
+        }
+        self.migrate_host();
+        self.note("Lobby berikutnya siap · inventory dibawa".into());
+    }
     pub fn tick(&mut self, t: u64) {
+        if self.phase == "game_over" {
+            if self.continue_deadline > 0 && t >= self.continue_deadline {
+                self.try_continue(true);
+            }
+            return;
+        }
         if !self
             .players
             .iter()
@@ -1704,6 +2004,8 @@ mod tests {
         r.queue.push_back(Reward {
             player: i,
             item: "shield".into(),
+            source: "Board".into(),
+            number: 1,
         });
         r.phase = "resolving".into();
         r.resume_roll = false;
@@ -1732,6 +2034,8 @@ mod tests {
         r.queue.push_back(Reward {
             player: i,
             item: "teleport".into(),
+            source: "Board".into(),
+            number: 1,
         });
         r.phase = "resolving".into();
         r.resume_roll = false;
@@ -1744,6 +2048,8 @@ mod tests {
         r.queue.push_back(Reward {
             player: i,
             item: "shield".into(),
+            source: "Board".into(),
+            number: 1,
         });
         r.phase = "resolving".into();
         r.resume_roll = false;
@@ -1900,7 +2206,7 @@ mod tests {
             }
         }
         assert_eq!(Tempo::Relaxed.turn_seconds(true), 6);
-        assert_eq!(Tempo::Relaxed.turn_seconds(false), 60);
+        assert_eq!(Tempo::Relaxed.turn_seconds(false), 30);
         assert!(Tempo::Relaxed.decision_seconds() > Tempo::Fast.decision_seconds());
     }
     #[test]
@@ -1914,5 +2220,155 @@ mod tests {
             }
             assert_eq!(r.rankings.len(), 2);
         }
+    }
+    #[test]
+    fn recovery_continue_carries_identity_inventory_and_wins() {
+        let mut r = room(true, false);
+        let host = r.host_id.clone();
+        let a = r.players[0].id.clone();
+        let b = r.players[1].id.clone();
+        r.players[0].inventory.push("shield".into());
+        r.players[1].inventory.push("dash".into());
+        let match_before = r.match_id.clone();
+        let winner = r.current;
+        r.win(winner);
+        assert!(r.finish_if_last());
+        assert_eq!(r.phase, "game_over");
+        assert_eq!(r.rankings.len(), 2);
+        assert_eq!(r.players[winner].wins, 1);
+        r.continue_match(r.idx(&a).unwrap()).unwrap();
+        assert_eq!(r.phase, "game_over");
+        r.continue_match(r.idx(&b).unwrap()).unwrap();
+        assert_eq!(r.phase, "lobby");
+        assert!(r.continued_session);
+        assert_eq!(r.match_id, match_before);
+        assert!(r.players.iter().all(|p| p.ready && p.inventory.len() == 1));
+        r.start(r.idx(&host).unwrap()).unwrap();
+        assert_ne!(r.match_id, match_before);
+        assert_eq!(r.players.iter().map(|p| p.wins).sum::<u32>(), 1);
+        assert!(r.players.iter().all(|p| p.inventory.len() == 1));
+    }
+    #[test]
+    fn recovery_creator_gate_and_unique_colors() {
+        let mut r = Room::new(
+            "AABBCC".into(),
+            Settings {
+                mode: "classic".into(),
+                max_players: 4,
+                hardcore: false,
+                tactical_inventory: false,
+                bomb_landing: false,
+                bomb_landing_limit: 20,
+                bots: 0,
+                tempo: Tempo::Fast,
+            },
+            maps()[0].clone(),
+            Player::new(profile(0), false),
+        );
+        let mut another = profile(1);
+        another.color = r.players[0].profile.color.clone();
+        r.join(Player::new(another, false)).unwrap();
+        r.join(Player::new(profile(2), false)).unwrap();
+        assert_ne!(r.players[0].profile.color, r.players[1].profile.color);
+        r.continued_session = true;
+        r.previous_participants = r.players.iter().map(|p| p.id.clone()).collect();
+        assert_eq!(r.admission_status(), "lobby");
+        r.leave(r.idx(&r.original_host_id).unwrap());
+        assert_eq!(r.human_members(), 2);
+        assert_eq!(r.admission_status(), "continued");
+        assert!(r.join(Player::new(profile(3), false)).is_err());
+    }
+    #[test]
+    fn recovery_reward_sealed_outside_turn_and_receipt_queue() {
+        let mut r = room(true, false);
+        r.settings.tactical_inventory = true;
+        let i = r.current;
+        let j = (i + 1) % 2;
+        let owner = r.players[i].id.clone();
+        let other = r.players[j].id.clone();
+        r.queue.push_back(Reward {
+            player: i,
+            item: "shield".into(),
+            source: "Board".into(),
+            number: 1,
+        });
+        r.queue.push_back(Reward {
+            player: i,
+            item: "dash".into(),
+            source: "Lucky".into(),
+            number: 2,
+        });
+        r.phase = "resolving".into();
+        r.resume_roll = true;
+        r.process_queue();
+        assert_eq!(r.snapshot_for(&owner)["pending"]["remaining"], 1);
+        assert!(r.snapshot_for(&other)["pending"]["source"].is_null());
+        let receipt = r.decide(i, "keep").unwrap();
+        assert_eq!(receipt.item, "sealed");
+        assert_eq!(receipt.remaining, 1);
+        assert_eq!(
+            r.snapshot_for(&owner)["players"][i]["inventory"][0],
+            "sealed"
+        );
+        assert_eq!(r.snapshot_for(&owner)["pending"]["number"], 2);
+        r.decide(i, "discard").unwrap();
+        assert_eq!(r.current, j);
+        assert_eq!(
+            r.snapshot_for(&owner)["players"][i]["inventory"][0],
+            "sealed"
+        );
+        assert!(r.snapshot_for(&other)["players"][i]["inventory"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        r.current = i;
+        r.phase = "pre_roll".into();
+        assert_eq!(
+            r.snapshot_for(&owner)["players"][i]["inventory"][0],
+            "shield"
+        );
+    }
+    #[test]
+    fn recovery_inventory_full_timeout_and_freeze_tile_one() {
+        let mut r = room(true, false);
+        r.settings.tactical_inventory = true;
+        let i = r.current;
+        r.players[i].inventory = vec!["shield".into(), "dash".into(), "anchor".into()];
+        r.queue.push_back(Reward {
+            player: i,
+            item: "shield".into(),
+            source: "Lucky".into(),
+            number: 1,
+        });
+        r.phase = "resolving".into();
+        r.resume_roll = true;
+        r.process_queue();
+        r.tick(r.deadline);
+        assert_eq!(r.players[i].inventory.len(), 3);
+        assert!(r.pending.is_none());
+        r.players[i].position = 0;
+        r.resolve_freeze(i, "trap");
+        assert_eq!(r.players[i].freeze, 1);
+        r.players[i].freeze = 0;
+        r.players[i].position = 1;
+        r.resolve_freeze(i, "trap");
+        assert!(r.freeze_traps.contains_key(&1));
+        r.players[i].position = 100;
+        r.resolve_freeze(i, "trap");
+        assert_eq!(r.players[i].freeze, 1);
+    }
+    #[test]
+    fn recovery_early_exit_walkover() {
+        let mut r = room(false, false);
+        let i = r.current;
+        let j = (i + 1) % 2;
+        let winner = r.players[j].id.clone();
+        r.leave(i);
+        assert_eq!(r.phase, "game_over");
+        assert_eq!(r.rankings, vec![winner]);
+        assert_eq!(r.players[j].wins, 1);
+        assert!(r.players[i].departed && r.players[i].forfeited);
+        r.leave(j);
+        assert_eq!(r.human_members(), 0);
     }
 }

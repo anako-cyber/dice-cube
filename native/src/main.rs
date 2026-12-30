@@ -2,9 +2,10 @@ mod arena;
 mod chat_media;
 use arena::{prepare_custom_map, random_arena, ArenaRequest};
 mod engine;
+mod realtime;
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -18,13 +19,35 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-#[derive(Default)]
 struct Server {
     rooms: HashMap<String, Room>,
     creation_rate: VecDeque<u64>,
     join_rate: VecDeque<u64>,
     generated_maps: HashMap<String, (Map, u64)>,
     random_rate: VecDeque<u64>,
+    invite_rate: VecDeque<u64>,
+    live: realtime::LiveRegistry,
+    changes: tokio::sync::broadcast::Sender<String>,
+}
+impl Default for Server {
+    fn default() -> Self {
+        let (changes, _) = tokio::sync::broadcast::channel(256);
+        Self {
+            rooms: HashMap::new(),
+            creation_rate: VecDeque::new(),
+            join_rate: VecDeque::new(),
+            generated_maps: HashMap::new(),
+            random_rate: VecDeque::new(),
+            invite_rate: VecDeque::new(),
+            live: realtime::LiveRegistry::default(),
+            changes,
+        }
+    }
+}
+impl Server {
+    fn publish(&self, code: &str) {
+        let _ = self.changes.send(code.to_owned());
+    }
 }
 type App = Arc<Mutex<Server>>;
 type Api = Result<Json<Value>, (StatusCode, Json<Value>)>;
@@ -100,6 +123,7 @@ enum Action {
     ClearInventory {},
     Decision { choice: String },
     Leave {},
+    Continue {},
     Rematch {},
     Chat { text: String },
     Emote { name: String },
@@ -113,7 +137,7 @@ struct MapReq {
 const EMOTES: [&str; 6] = ["gg", "laugh", "wow", "cry", "fire", "snake"];
 async fn config() -> Json<Value> {
     Json(
-        json!({"maps":maps(),"powerups":serde_json::from_str::<Value>(include_str!("../powerups.json")).unwrap(),"avatars":AVATARS,"colors":COLORS,"shapes":SHAPES,"emotes":EMOTES}),
+        json!({"maps":maps(),"powerups":serde_json::from_str::<Value>(include_str!("../powerups.json")).unwrap(),"avatars":AVATARS,"colors":COLORS,"shapes":SHAPES,"emotes":EMOTES,"realtime":"websocket-v1"}),
     )
 }
 async fn validate_map(Json(mut req): Json<MapReq>) -> Api {
@@ -165,7 +189,11 @@ async fn generate_map(State(app): State<App>, Json(request): Json<ArenaRequest>)
     a.generated_maps.insert(m.id.clone(), (m.clone(), now()));
     Ok(Json(json!({"map":m})))
 }
-async fn create(State(app): State<App>, Json(mut request): Json<Create>) -> Api {
+async fn create(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(mut request): Json<Create>,
+) -> Result<Response, (StatusCode, Json<Value>)> {
     request.profile.validate().map_err(bad)?;
     request.settings.validate().map_err(bad)?;
     let mut a = app.lock().unwrap();
@@ -201,17 +229,25 @@ async fn create(State(app): State<App>, Json(mut request): Json<Create>) -> Api 
             break c;
         }
     };
-    let host = Player::new(request.profile, false);
+    let mut host = Player::new(request.profile, false);
+    let browser = realtime::browser_id(&headers).unwrap_or_else(random_token);
+    host.browser_id = browser.clone();
     let token = host.token.clone();
     let player_id = host.id.clone();
     let room = Room::new(code.clone(), request.settings, map, host);
     let state = room.snapshot_for(&player_id);
     a.rooms.insert(code.clone(), room);
-    Ok(Json(
+    Ok(realtime::session_response(
         json!({"code":code,"token":token,"playerId":player_id,"state":state}),
+        &browser,
     ))
 }
-async fn join(State(app): State<App>, Path(code): Path<String>, Json(mut req): Json<Join>) -> Api {
+async fn join(
+    State(app): State<App>,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+    Json(mut req): Json<Join>,
+) -> Result<Response, (StatusCode, Json<Value>)> {
     req.profile.validate().map_err(bad)?;
     let mut a = app.lock().unwrap();
     let t = now();
@@ -224,13 +260,57 @@ async fn join(State(app): State<App>, Path(code): Path<String>, Json(mut req): J
     }
     a.join_rate.push_back(t);
     let room = get_room(&mut a, &code)?;
-    let p = Player::new(req.profile, false);
+    let mut p = Player::new(req.profile, false);
+    let browser = realtime::browser_id(&headers).unwrap_or_else(random_token);
+    p.browser_id = browser.clone();
     let token = p.token.clone();
     let player_id = p.id.clone();
     room.join(p).map_err(bad)?;
     room.touched = now();
+    let result = json!({"code":room.code,"token":token,"playerId":player_id,"state":room.snapshot_for(&player_id)});
+    a.publish(&code.to_ascii_uppercase());
+    Ok(realtime::session_response(result, &browser))
+}
+async fn invite(State(app): State<App>, Path(code): Path<String>) -> Api {
+    let code = code.to_ascii_uppercase();
+    if code.len() != 6 || !code.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Ok(Json(json!({"status":"invalid"})));
+    }
+    let mut a = app.lock().map_err(|_| {
+        fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Server state unavailable",
+        )
+    })?;
+    let t = now();
+    a.invite_rate.retain(|x| t.saturating_sub(*x) < 60);
+    if a.invite_rate.len() >= 900 {
+        return Err(fail(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Tunggu sebelum cek undangan lagi",
+        ));
+    }
+    a.invite_rate.push_back(t);
+    let Some(room) = a.rooms.get(&code) else {
+        return Ok(Json(json!({"status":"missing"})));
+    };
+    if room.human_members() == 0 {
+        return Ok(Json(json!({"status":"closed"})));
+    }
+    let mut members = room
+        .players
+        .iter()
+        .filter(|p| p.member())
+        .collect::<Vec<_>>();
+    members.sort_by_key(|p| (p.id != room.host_id, p.join_order));
+    let roster=members.iter().map(|p|json!({"nickname":p.profile.nickname,"avatar":p.profile.avatar,"color":p.profile.color,"shape":p.profile.shape,"bot":p.bot,"host":p.id==room.host_id})).collect::<Vec<_>>();
+    let phase = match room.phase.as_str() {
+        "lobby" => "lobby",
+        "game_over" => "ended",
+        _ => "playing",
+    };
     Ok(Json(
-        json!({"code":room.code,"token":token,"playerId":player_id,"state":room.snapshot_for(&player_id)}),
+        json!({"status":room.admission_status(),"room":{"mapName":room.map.name,"mode":room.settings.mode,"phase":phase,"maxPlayers":room.settings.max_players,"occupiedSlots":members.len(),"availableSlots":usize::from(room.settings.max_players).saturating_sub(members.len()),"players":roster}}),
     ))
 }
 #[derive(Deserialize)]
@@ -247,7 +327,9 @@ async fn state(
     let room = get_room(&mut a, &code)?;
     let i = authenticate(room, &headers)?;
     if query.since == Some(room.version) {
-        return Ok(Json(json!({"unchanged":true,"version":room.version})));
+        return Ok(Json(
+            json!({"unchanged":true,"version":room.version,"serverTimeMs":now_ms()}),
+        ));
     }
     Ok(success(room, i))
 }
@@ -326,26 +408,32 @@ async fn action(
     }
     let id = room.players[i].id.clone();
     let mut leave = false;
+    let mut receipt: Option<RewardReceipt> = None;
     match req.action {
         Action::Ready { ready } => {
             if room.phase != "lobby" {
                 return Err(bad("Ready hanya di lobby"));
             }
-            room.players[i].ready = ready;
-            room.note(format!(
-                "{} {}",
-                room.players[i].profile.nickname,
-                if ready { "ready" } else { "belum ready" }
-            ));
+            if room.players[i].id == room.host_id {
+                return Err(bad("Host tidak perlu Ready"));
+            }
+            if !ready {
+                return Err(bad(
+                    "Ready tidak bisa dibatalkan; status dikunci sampai match dimulai",
+                ));
+            }
+            if !room.players[i].ready {
+                room.players[i].ready = true;
+                room.note(format!("{} ready", room.players[i].profile.nickname));
+            }
         }
         Action::UpdateProfile { mut profile } => {
             if room.phase != "lobby" {
                 return Err(bad("Profil dikunci setelah start"));
             }
             profile.validate().map_err(bad)?;
-            room.check_profile(&profile, Some(i)).map_err(bad)?;
+            room.assign_profile(&mut profile, Some(i)).map_err(bad)?;
             room.players[i].profile = profile;
-            room.players[i].ready = false;
             room.note("Profil diperbarui".into());
         }
         Action::Start {} => room.start(i).map_err(bad)?,
@@ -359,13 +447,14 @@ async fn action(
             room.leave(j);
         }
         Action::Roll {} => room.roll(i).map_err(bad)?,
-        Action::UseItem { slot } => room.use_inventory(i, slot).map_err(bad)?,
+        Action::UseItem { slot } => receipt = Some(room.use_inventory(i, slot).map_err(bad)?),
         Action::ClearInventory {} => room.clear_inventory(i).map_err(bad)?,
-        Action::Decision { choice } => room.decide(i, &choice).map_err(bad)?,
+        Action::Decision { choice } => receipt = Some(room.decide(i, &choice).map_err(bad)?),
         Action::Leave {} => {
             room.leave(i);
             leave = true;
         }
+        Action::Continue {} => room.continue_match(i).map_err(bad)?,
         Action::Rematch {} => room.rematch(i).map_err(bad)?,
         Action::Chat { text } => {
             let text = text.trim().to_string();
@@ -398,7 +487,13 @@ async fn action(
             chat_add(room, i, "media", "GIF / WebP".into(), Some(id));
         }
     }
-    if leave {
+    let key = code.to_ascii_uppercase();
+    if leave || room.human_members() == 0 || room.idx(&id).is_none_or(|j| room.players[j].departed)
+    {
+        if room.human_members() == 0 {
+            a.rooms.remove(&key);
+        }
+        a.publish(&key);
         return Ok(Json(json!({"left":true})));
     }
     // The start operation can shuffle indexes; use the stable player ID again.
@@ -408,7 +503,12 @@ async fn action(
     while p.action_ids.len() > 128 {
         p.action_ids.pop_front();
     }
-    Ok(success(room, ix))
+    let mut result = success(room, ix).0;
+    if let Some(receipt) = receipt {
+        result["rewardReceipt"] = json!(receipt);
+    }
+    a.publish(&key);
+    Ok(Json(result))
 }
 async fn replay(State(app): State<App>, Path(code): Path<String>, headers: HeaderMap) -> Api {
     let mut a = app.lock().unwrap();
@@ -481,6 +581,17 @@ async fn emote(Path(name): Path<String>) -> Response {
         .into_response()
 }
 async fn security_headers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .filter(|h| {
+            h.len() < 256
+                && !h.is_empty()
+                && h.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".:-[]".contains(&b))
+        })
+        .map(str::to_owned);
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
@@ -490,7 +601,27 @@ async fn security_headers(req: axum::extract::Request, next: axum::middleware::N
         "permissions-policy",
         "camera=(), microphone=(), geolocation=()".parse().unwrap(),
     );
-    h.insert("content-security-policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'".parse().unwrap());
+    h.insert(
+        "strict-transport-security",
+        HeaderValue::from_static("max-age=31536000"),
+    );
+    let mut connect = "connect-src 'self' wss://dice.tch.my.id".to_string();
+    if let Some(host) = host {
+        let local = host == "localhost"
+            || host.starts_with("localhost:")
+            || host == "127.0.0.1"
+            || host.starts_with("127.0.0.1:")
+            || host == "[::1]"
+            || host.starts_with("[::1]:");
+        if local {
+            connect.push_str(&format!(" ws://{host}"));
+        } else {
+            connect.push_str(&format!(" wss://{host}"));
+        }
+    }
+    if let Ok(csp)=HeaderValue::from_str(&format!("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; {connect}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")){
+        h.insert("content-security-policy",csp);
+    }
     if !h.contains_key(header::CACHE_CONTROL) {
         h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     }
@@ -508,11 +639,27 @@ async fn main() {
             tokio::time::sleep(Duration::from_millis(300)).await;
             let mut s = timer.lock().unwrap();
             let t = now();
-            s.rooms.retain(|_, r| t.saturating_sub(r.touched) < 3600);
+            let mut changed = Vec::new();
+            s.rooms.retain(|code, r| {
+                let keep = r.human_members() > 0 && t.saturating_sub(r.touched) < 300;
+                if !keep {
+                    changed.push(code.clone());
+                }
+                keep
+            });
+            s.live.expire(t);
             s.generated_maps
                 .retain(|_, (_, created)| t.saturating_sub(*created) < 1800);
-            for r in s.rooms.values_mut() {
-                r.tick(t)
+            for (code, r) in s.rooms.iter_mut() {
+                let before = r.version;
+                r.tick(t);
+                if r.version != before || r.human_members() == 0 {
+                    changed.push(code.clone());
+                }
+            }
+            s.rooms.retain(|_, r| r.human_members() > 0);
+            for code in changed {
+                s.publish(&code);
             }
         }
     });
@@ -526,6 +673,9 @@ async fn main() {
         .route("/api/map/validate", post(validate_map))
         .route("/api/map/random", post(generate_map))
         .route("/api/rooms", post(create))
+        .route("/api/invite/{code}", get(invite))
+        .route("/api/live-ticket/{code}", post(realtime::issue_ticket))
+        .route("/api/live/{code}", get(realtime::connect))
         .route("/api/join/{code}", post(join))
         .route("/api/state/{code}", get(state))
         .route(
