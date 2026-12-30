@@ -51,7 +51,15 @@ try:
  act(current,{'type':'roll','dice':6,'position':100},expected=422,snap=st)
  act(current,{'type':'use_item','slot':0},expected=400)
  # replaying exact same action envelope is idempotent, no second roll.
- aid=uuid.uuid4().hex;pre=state(current);after=act(current,{'type':'roll'},aid=aid,snap=pre)['state']
+ aid=uuid.uuid4().hex;pre=state(current)
+ chat_id=uuid.uuid4().hex
+ chat=act(current,{'type':'chat','text':'Concurrent chat'},aid=chat_id,snap=pre)['state']
+ assert chat['version']>pre['version'] and chat['gameplayVersion']==pre['gameplayVersion']
+ assert chat['ackChatId']==chat_id and chat['ackActionId']==pre['ackActionId']
+ # Roll was composed before chat arrived; it is still authoritative and valid.
+ after=act(current,{'type':'roll'},aid=aid,snap=pre)['state']
+ assert after['ackActionId']==aid and after['ackChatId']==chat_id
+ assert after['gameplayVersion']>pre['gameplayVersion']
  again=act(current,{'type':'roll'},aid=aid,snap=pre)['state'];assert after['rollNumber']==again['rollNumber']==1
  assert 1<=next(p for p in after['players'] if p['id']==current['playerId'])['position']<=100
  motion=[f['movement'] for f in after['recentFrames'] if f.get('movement')]

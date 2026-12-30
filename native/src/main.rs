@@ -382,25 +382,34 @@ async fn action(
     let room = get_room(&mut a, &code)?;
     let i = authenticate(room, &headers)?;
     let t = now();
+    let is_chat = matches!(
+        &req.action,
+        Action::Chat { .. } | Action::Emote { .. } | Action::Media { .. }
+    );
     {
         let p = &mut room.players[i];
-        p.rate.retain(|x| t.saturating_sub(*x) < 10);
-        if p.rate.len() >= 20 {
+        let rate = if is_chat {
+            &mut p.chat_rate
+        } else {
+            &mut p.rate
+        };
+        rate.retain(|x| t.saturating_sub(*x) < 10);
+        if rate.len() >= 20 {
             return Err(fail(
                 StatusCode::TOO_MANY_REQUESTS,
                 "Terlalu banyak aksi; coba lagi",
             ));
         }
-        p.rate.push_back(t);
+        rate.push_back(t);
     }
-    if room.players[i].action_ids.contains(&req.action_id) {
+    if room.players[i].action_ids.contains(&req.action_id)
+        || room.players[i].chat_action_ids.contains(&req.action_id)
+    {
         return Ok(success(room, i));
     }
-    let is_chat = matches!(
-        &req.action,
-        Action::Chat { .. } | Action::Emote { .. } | Action::Media { .. }
-    );
-    if req.match_id != room.match_id || (!is_chat && req.version != room.version) {
+    if req.match_id != room.match_id
+        || (!is_chat && !(room.gameplay_version..=room.version).contains(&req.version))
+    {
         return Err(fail(
             StatusCode::CONFLICT,
             "State berubah, sinkronkan dan coba kembali",
@@ -517,10 +526,15 @@ async fn action(
     // The start operation can shuffle indexes; use the stable player ID again.
     let ix = room.idx(&id).ok_or_else(|| bad("Pemain sudah tidak ada"))?;
     let p = &mut room.players[ix];
-    p.action_ids.push_back(req.action_id);
-    p.action_receipt = receipt.clone();
-    while p.action_ids.len() > 128 {
-        p.action_ids.pop_front();
+    let ids = if is_chat {
+        &mut p.chat_action_ids
+    } else {
+        p.action_receipt = receipt.clone();
+        &mut p.action_ids
+    };
+    ids.push_back(req.action_id);
+    while ids.len() > 128 {
+        ids.pop_front();
     }
     let mut result = success(room, ix).0;
     if let Some(receipt) = receipt {

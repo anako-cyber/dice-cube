@@ -970,3 +970,19 @@ body.in-room #latest-log .latest-highlight{color:var(--event-accent);font-weight
  body.in-room .latest-events{min-height:48px;height:48px;max-height:48px}
  body.in-room #latest-log div:not(:last-child){display:block}
 }
+
+/* Timed effect announcement replaces only the live-event strip. The board never shifts. */
+body.in-room .latest-events{position:relative}
+body.in-room .motion-notice{position:absolute;inset:0;display:flex;align-items:center;gap:8px;padding:5px 9px;background:linear-gradient(140deg,var(--arena-cream),var(--arena-cream2));color:#3b3026;border-left:3px solid #95600e;z-index:1}
+body.in-room .motion-notice.hidden{display:none}
+.motion-notice-icon{font-size:1.25rem;line-height:1;flex:none}
+.motion-notice-copy{display:grid;gap:2px;min-width:0;line-height:1.08}
+.motion-notice-copy b{font-size:.8rem;color:#3b3026}
+.motion-notice-copy small{font-size:.68rem;color:#665949;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Icon and copy form a compact, aligned row on every viewport. */
+body.in-room .history-entry:has(.history-icon){display:flex;align-items:baseline;gap:6px}
+.history-icon{flex:0 0 1.15em;width:1.15em;text-align:center;font-size:1.05em;line-height:1.1}
+.history-copy{min-width:0;overflow-wrap:anywhere}
+body.in-room #latest-log .history-entry:has(.history-icon){display:flex;gap:4px}
+body.in-room #latest-log .history-copy{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

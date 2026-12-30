@@ -290,9 +290,13 @@ pub struct Player {
     #[serde(skip)]
     pub action_ids: VecDeque<String>,
     #[serde(skip)]
+    pub chat_action_ids: VecDeque<String>,
+    #[serde(skip)]
     pub action_receipt: Option<RewardReceipt>,
     #[serde(skip)]
     pub rate: VecDeque<u64>,
+    #[serde(skip)]
+    pub chat_rate: VecDeque<u64>,
 }
 impl Player {
     pub fn new(profile: Profile, bot: bool) -> Self {
@@ -336,8 +340,10 @@ impl Player {
             trap_birth: None,
             anchor_birth: 0,
             action_ids: VecDeque::new(),
+            chat_action_ids: VecDeque::new(),
             action_receipt: None,
             rate: VecDeque::new(),
+            chat_rate: VecDeque::new(),
         }
     }
     pub fn member(&self) -> bool {
@@ -381,6 +387,7 @@ pub struct Movement {
 }
 // Server epoch schedule is shared by all viewers; it contains no secret or RNG.
 const MOTION_LEAD_MS: u64 = 280;
+const EFFECT_NOTICE_MS: u64 = 900;
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MotionTiming {
@@ -452,6 +459,8 @@ pub struct Room {
     pub deadline: u64,
     pub motion_until_ms: u64,
     pub version: u64,
+    // Old snapshots remain valid for gameplay only if intervening updates were chat.
+    pub gameplay_version: u64,
     pub match_id: String,
     pub continue_deadline: u64,
     pub continued_session: bool,
@@ -506,6 +515,7 @@ impl Room {
             deadline: 0,
             motion_until_ms: 0,
             version: 1,
+            gameplay_version: 1,
             match_id: random_token(),
             continue_deadline: 0,
             continued_session: false,
@@ -674,6 +684,7 @@ impl Room {
         if let Some(p) = self.players.iter().find(|p| p.id == viewer) {
             // Only the authenticated requester receives its own acknowledgement/receipt.
             v["ackActionId"] = serde_json::json!(p.action_ids.back());
+            v["ackChatId"] = serde_json::json!(p.chat_action_ids.back());
             v["ackRewardReceipt"] = serde_json::json!(p.action_receipt);
         }
         if let Some(players) = v["players"].as_array_mut() {
@@ -720,13 +731,20 @@ impl Room {
         let new_roll = self.roll_number > 0
             && self.dice.is_some()
             && previous.is_none_or(|f| f.roll_number < self.roll_number);
-        let fx = (text.contains("Mystery Box") && text.contains("memperoleh"))
-            || text.contains("Freeze Trap aktif")
-            || text.starts_with("🔓")
-            || text.contains("memblokir")
-            || text
-                .rsplit_once(" menggunakan ")
-                .is_some_and(|(_, item)| ITEMS.contains(&item));
+        let fx = movement.is_none()
+            && ((text.contains("Mystery Box") && text.contains("memperoleh"))
+                || text.contains("Freeze Trap aktif")
+                || text.starts_with("🔓")
+                || text.contains("memblokir")
+                || text.starts_with("Land Mine meledak")
+                || text.starts_with("Friendly Fire aktif pada")
+                || text.ends_with(" kehilangan satu roll karena Freeze")
+                || text.starts_with("Double Dice: kesempatan roll ekstra")
+                || text.starts_with("Reverse Dice aktif")
+                || text.starts_with("Heavy Dice aktif")
+                || text
+                    .rsplit_once(" menggunakan ")
+                    .is_some_and(|(_, item)| ITEMS.contains(&item)));
         if !new_roll && movement.is_none() && !fx {
             return None;
         }
@@ -781,7 +799,12 @@ impl Room {
             Tempo::Normal => 1.25,
             Tempo::Fast => 0.9,
         };
-        let duration_ms = (base * factor).round() as u64;
+        // Effect announcements have a stable readable interval, even at fast tempo.
+        let duration_ms = if fx && !new_roll {
+            EFFECT_NOTICE_MS
+        } else {
+            (base * factor).round() as u64
+        };
         let start_at_ms = self
             .motion_until_ms
             .max(now_ms().saturating_add(MOTION_LEAD_MS));
@@ -800,6 +823,7 @@ impl Room {
     }
     fn record_event(&mut self, text: String, movement: Option<Movement>) {
         self.version += 1;
+        self.gameplay_version = self.version;
         self.log.push_back(text.clone());
         while self.log.len() > 75 {
             self.log.pop_front();
@@ -1152,6 +1176,10 @@ impl Room {
                     })
                     .collect();
                 for j in others {
+                    self.note(format!(
+                        "Friendly Fire aktif pada {}",
+                        self.players[j].profile.nickname
+                    ));
                     self.step(j, 0, "Friendly Fire");
                 }
             }
@@ -1187,6 +1215,7 @@ impl Room {
                 }
                 self.players[i].traps += 1;
                 if self.players[i].trap_shield == 0 {
+                    self.note(format!("Land Mine meledak di petak {p}"));
                     self.step(i, p.saturating_sub(10), "Land Mine");
                     continue;
                 } else {
@@ -1281,6 +1310,18 @@ impl Room {
         });
         self.phase = "resolving".into();
         self.acted = true;
+        if heavy > 0 {
+            self.note(format!(
+                "Heavy Dice aktif · {}",
+                self.players[i].profile.nickname
+            ));
+        }
+        if reverse > 0 && !locked {
+            self.note(format!(
+                "Reverse Dice aktif · {}",
+                self.players[i].profile.nickname
+            ));
+        }
         self.roll_number += 1;
         self.players[i].rolls += 1;
         self.dice = Some(d);
@@ -1346,6 +1387,7 @@ impl Room {
                     self.phase = "decision".into();
                     self.deadline = now() + self.settings.tempo.decision_seconds();
                     self.version += 1;
+                    self.gameplay_version = self.version;
                     return;
                 }
                 if self.settings.tactical_inventory && self.players[r.player].bot {
@@ -1994,6 +2036,36 @@ mod tests {
         );
         assert!(r.snapshot_for(&other)["ackActionId"].is_null());
         assert!(r.snapshot_for(&other)["ackRewardReceipt"].is_null());
+    }
+    #[test]
+    fn all_powerups_announce_before_movement() {
+        for item in ITEMS {
+            let mut r = room(true, false);
+            let i = r.current;
+            r.players[i].position = 40;
+            r.players[(i + 1) % 2].position = 61;
+            r.map.snakes.clear();
+            r.map.ladders.clear();
+            r.motion_until_ms = 0;
+            let seq = r.version;
+            r.apply_item(i, item, Some("trap"));
+            let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > seq).collect();
+            let notice = frames.first().unwrap();
+            assert!(
+                notice.text.ends_with(&format!(" menggunakan {item}")),
+                "{item}"
+            );
+            let timing = notice.motion.unwrap();
+            assert_eq!(timing.duration_ms, EFFECT_NOTICE_MS, "{item}");
+            for move_frame in frames.iter().filter(|f| f.movement.is_some()) {
+                assert!(
+                    move_frame.motion.unwrap().start_at_ms
+                        >= timing.start_at_ms + timing.duration_ms,
+                    "{item}"
+                );
+            }
+            assert!(r.motion_until_ms >= timing.start_at_ms + timing.duration_ms);
+        }
     }
     #[test]
     fn simultaneous_swap_uses_one_shared_time_window() {

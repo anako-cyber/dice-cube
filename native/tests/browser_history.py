@@ -58,6 +58,14 @@ with sync_playwright() as pw:
         page.evaluate("()=>{state.log.push('Event 82');renderActivityLog()}")
         followed = page.evaluate(measure)
         assert abs(followed["top"]-followed["overflow"])<=2 and followed["last"]=="Event 82", (width, followed)
-        print(f"PASS {width}px: starts at top, stable card, overflow follows, older-log reader preserved")
+        icons = page.evaluate("""()=>{
+            const events=['Robby roll 4','Robby: 43 → 91 (Swap)','Robby: 91 → 43 (Ular)','Robby: 30 → 89 (Tangga)','Robby: 43 → 33 (Land Mine)','Giliran Robby',...Object.keys(names).map(id=>'Robby menggunakan '+id)];
+            state.log=events;renderActivityLog();
+            const rows=[...$('activity-log').children];
+            return {icons:rows.map(r=>r.querySelector('.history-icon')?.textContent),bold:rows.slice(0,5).every(r=>r.querySelector('.history-name')&&r.querySelector('.history-number')),raw:rows.every((r,i)=>r.dataset.eventText===events[i]),overflow:rows.some(r=>r.scrollWidth>r.clientWidth+1),latest:$('latest-log').querySelector('.history-icon')?.textContent};
+        }""")
+        assert icons['icons'][:6]==['🎲','🔀','🐍','🪜','💥','⏳'],icons
+        assert len(icons['icons'])==22 and all(icons['icons']) and icons['bold'] and icons['raw'] and not icons['overflow'] and icons['latest'],icons
+        print(f"PASS {width}px: starts at top, stable card, overflow follows, older-log reader preserved; icons for roll/movement/turn/all 16 items")
         page.close()
     browser.close()

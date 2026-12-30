@@ -409,7 +409,7 @@ function positionAll(record){
  layoutPawnNames(record,visible);
 }
 function snapMotion(record){record.visual=new Map(record.authoritative);positionAll(record)}
-function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
+function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();if(record.layer.parentElement?.id==='game-board')$('motion-notice').classList.add('hidden');if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
 function animateOnce(record,element,keyframes,options,timing=null){
  if(!element.animate||gameMotionReduced()||document.hidden)return Promise.resolve();
  const elapsed=motionElapsed(timing);if(elapsed>=options.duration)return Promise.resolve();
@@ -463,7 +463,7 @@ async function moveToken(record,event,speed,generation,timing=null){
  const visualDuration=timing?.durationMs??Math.max(65,duration*speed*(record.tempoFactor||1.75));
  if(timing&&motionElapsed(timing)>=visualDuration){record.visual.set(event.playerId,event.to);positionAll(record);return}
 record.visual.set(event.playerId,event.from);t.el.classList.remove('motion-hidden');t.el.classList.add('motion-moving');t.el.style.transform=transformAt(record,points[0]);t.el.style.opacity='1';t.el.dataset.motionSource=event.source;
- const fx=event.source==='Gravity'?'🪨 Gravity '+(event.to>event.from?'↑':'↓'):motionLabels[event.source];if(fx)showMotionFx(record,fx,points[0]);
+ const fx=['Ular','Tangga'].includes(event.source)?motionLabels[event.source]:null;if(fx)showMotionFx(record,fx,points[0]);
  let keyframes;
  if(teleport){keyframes=[{transform:transformAt(record,points[0],1),opacity:1},{transform:transformAt(record,points[0],.78),opacity:0,offset:.38},{transform:transformAt(record,points[1],.78),opacity:0,offset:.42},{transform:transformAt(record,points[1],1),opacity:1}]}
  else if(event.source==='dice'){keyframes=hopFrames(record,event)}
@@ -567,6 +567,29 @@ function refreshMotionControls(){
 
  if(!busyMotion&&!lockedMotion){renderReward();renderMatchResult()}syncInventoryDetail();updateAttachmentControls();$('leave-cancel').disabled=busy;$('leave-confirm').disabled=busy;
 }
+function sharedNotice(text){
+ const used=text.lastIndexOf(' menggunakan '),id=used>=0?text.slice(used+13):'';
+ if(Object.hasOwn(names,id))return [names[id][0],names[id][1],text.slice(0,used)+' memakai power-up'];
+ if(text.includes('Mystery Box')&&text.includes('memperoleh'))return ['🎁','Mystery Box',text];
+ if(text.includes('Freeze Trap aktif')||text.endsWith(' kehilangan satu roll karena Freeze'))return ['🧊','Freeze',text];
+ if(text.startsWith('🔓'))return ['🔓','Hardcore terbuka',text];
+ if(text.includes('memblokir'))return ['🛡️','Efek perlindungan',text];
+ if(text.startsWith('Land Mine meledak'))return ['💥','Land Mine',text];
+ if(text.startsWith('Friendly Fire aktif pada'))return ['🔥','Friendly Fire',text];
+ if(text.startsWith('Double Dice: kesempatan roll ekstra'))return ['🎲','Double Dice',text];
+ if(text.startsWith('Reverse Dice aktif'))return ['↩️','Reverse Dice',text];
+ if(text.startsWith('Heavy Dice aktif'))return ['🧱','Heavy Dice',text];
+ return null;
+}
+async function showSharedNotice(record,event){
+ const notice=$('motion-notice'),duration=event.motion?.durationMs||900,generation=record.generation;
+ if(event.motion&&motionElapsed(event.motion)>=duration)return;
+ const [icon,title,detail]=event.notice;
+ const copy=E('div','motion-notice-copy');copy.append(E('b',null,title),E('small',null,detail));
+ notice.replaceChildren(E('span','motion-notice-icon',icon),copy);notice.classList.remove('hidden');
+ try{await animateOnce(record,notice,[{opacity:0,transform:'translateY(-3px)'},{opacity:1,transform:'translateY(0)',offset:.13},{opacity:1,transform:'translateY(0)',offset:.87},{opacity:0,transform:'translateY(-2px)'}],{duration,easing:'linear'},event.motion)}
+ finally{if(generation===record.generation)notice.classList.add('hidden')}
+}
 async function runMotion(record){
  if(record.running||!record.queue.length)return;record.running=true;record.layer.parentElement?.setAttribute('data-motion-running','true');const generation=record.generation;
  try{
@@ -577,7 +600,7 @@ async function runMotion(record){
    if(!await waitForSharedMotion(event.motion,record,generation))break;
    if(event.turn&&event.currentId){record.displayTurn={turn:event.turn,id:event.currentId};refreshMotionControls()} 
    if(event.type==='dice'){await applyDiceFace(event.value,true,record,event);continue}
-   if(event.type==='fx'){if(!event.motion||motionElapsed(event.motion)<900)showMotionFx(record,event.label);continue}
+   if(event.type==='fx'){await showSharedNotice(record,event);continue}
    if(event.type==='move'){
     const next=record.queue[0];
     if(event.movement.source==='Swap'&&next?.type==='move'&&next.movement.source==='Swap'&&event.movement.from===next.movement.to&&event.movement.to===next.movement.from&&event.movement.playerId!==next.movement.playerId){record.queue.shift();await Promise.all([moveToken(record,event.movement,speed,generation,event.motion),moveToken(record,next.movement,speed,generation,next.motion)])}
@@ -585,7 +608,7 @@ async function runMotion(record){
     if(!event.motion&&record.tempo==='relaxed'&&record.queue.length<5&&generation===record.generation)await new Promise(resolve=>setTimeout(resolve,110));
    }
   }
- }catch(e){console.warn('Motion queue recovered',e);record.queue.length=0;renderDie(state?.dice??null)}finally{if(generation===record.generation){record.running=false;record.layer.parentElement?.removeAttribute('data-motion-running');snapMotion(record);refreshMotionControls();updateTimer()}}
+ }catch(e){console.warn('Motion queue recovered',e);record.queue.length=0;renderDie(state?.dice??null)}finally{if(generation===record.generation){record.running=false;record.layer.parentElement?.removeAttribute('data-motion-running');snapMotion(record);if(presentedPower?.deferred&&state?.matchId===record.matchId)renderRoom();refreshMotionControls();updateTimer()}}
 }
 function receiveMotion(record,game){
  record.tempoFactor=TEMPO_FACTOR[game.settings.tempo]||TEMPO_FACTOR.relaxed;record.tempo=game.settings.tempo||'relaxed';
@@ -599,11 +622,7 @@ function receiveMotion(record,game){
  for(const f of frames){if(f.seq<=record.lastSeq)continue;record.lastSeq=f.seq;
   if(f.rollNumber>record.lastRoll&&f.dice!=null){record.lastRoll=f.rollNumber;record.queue.push({type:'dice',value:f.dice,rollNumber:f.rollNumber,turn:f.turn,currentId:f.currentId,motion:f.motion})}
   if(f.movement)record.queue.push({type:'move',movement:f.movement,turn:f.turn,currentId:f.currentId,motion:f.motion});
-  else if(f.text.includes('Mystery Box')&&f.text.includes('memperoleh'))record.queue.push({type:'fx',label:'🎁 Mystery Box',motion:f.motion});
-  else if(f.text.includes('Freeze Trap aktif'))record.queue.push({type:'fx',label:'🧊 Freeze Trap',motion:f.motion});
-  else if(f.text.startsWith('🔓'))record.queue.push({type:'fx',label:'🔓 Hardcore terbuka',motion:f.motion});
-  else if(f.text.includes('memblokir'))record.queue.push({type:'fx',label:'🛡️ Terlindungi',motion:f.motion});
-  else {const item=Object.keys(names).find(id=>f.text.endsWith(' menggunakan '+id));if(item)record.queue.push({type:'fx',label:names[item][0]+' '+names[item][1],motion:f.motion});}
+  else {const notice=sharedNotice(f.text);if(notice)record.queue.push({type:'fx',notice,motion:f.motion});}
  }
  if(record.queue.length>MOTION.maxQueue){cancelMotion(record,false);record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(latestDice);return}
  if(record.queue.length)runMotion(record);else if(!record.running)snapMotion(record);
@@ -638,7 +657,7 @@ function board(container,map,players=[],game=null){
  const cells=record.cells;
  if(game && container.id==='game-board'){
   if(!record.layer)createMotionLayer(container,record);
-  const itemKey=JSON.stringify([game.boxes,game.bombs,game.freezeTraps]);if(record.itemKey!==itemKey){record.itemKey=itemKey;renderBoardItems(cells,game)}
+  const icons=presentedPower?.matchId===game.matchId?presentedPower.game:game;const itemKey=JSON.stringify([icons.boxes,icons.bombs,icons.freezeTraps]);if(record.itemKey!==itemKey){record.itemKey=itemKey;renderBoardItems(cells,icons)}
   ensureMotionTokens(record,players);receiveMotion(record,game);return;
  }
  renderBoardItems(cells,game);
@@ -665,7 +684,7 @@ function announceMembership(previous,next){
 }
 function applyState(newState){if(!newState)return;if(session&&newState.code!==session.code)return;if(state&&newState.version<state.version)return;const previous=state,changed=!state||state.version!==newState.version||state.matchId!==newState.matchId;state=newState;if(changed){renderRoom();announceMembership(previous,newState)}}
 function sessionStart(data){const adjusted=data.state.players.find(p=>p.id===data.playerId)?.profile.color!==profile.color;if(inviteCode===data.code)clearInviteLink();session={code:data.code,token:data.token,playerId:data.playerId};writeLocal('rung-session',session);state=null;lastChat=-1;applyState(data.state);setTab('play');startLive();toast('Room '+data.code+' siap'+(adjusted?' · Warna pion otomatis disesuaikan':''))}
-function resetSession(){cancelRewardReceiptTransition();stopLive();closeDiceSettings();const r=boardCache.get($('game-board'));if(r?.layer){cancelMotion(r,false);r.matchId=null}session=null;state=null;hideRewardFeedback();hideMemberNotice();$('leave-dialog').close();$('result-dialog').close();resultShown=null;$('item-dialog').close();inventoryDetail=null;clearAttachment();$('media-dialog').close();$('media-large').removeAttribute('src');writeLocal('rung-session',null);$('reward-dialog').close();lastChat=-1;for(const url of mediaUrls.values())URL.revokeObjectURL(url);mediaUrls.clear();$('chat-feed').replaceChildren();setTab('play');if(inviteCode)checkInvite()}
+function resetSession(){presentedPower=null;clearPendingChat(pendingChat);pendingChat=null;pendingAction=null;busy=false;cancelRewardReceiptTransition();stopLive();closeDiceSettings();const r=boardCache.get($('game-board'));if(r?.layer){cancelMotion(r,false);r.matchId=null}session=null;state=null;hideRewardFeedback();hideMemberNotice();$('leave-dialog').close();$('result-dialog').close();resultShown=null;$('item-dialog').close();inventoryDetail=null;clearAttachment();$('media-dialog').close();$('media-large').removeAttribute('src');writeLocal('rung-session',null);$('reward-dialog').close();lastChat=-1;for(const url of mediaUrls.values())URL.revokeObjectURL(url);mediaUrls.clear();$('chat-feed').replaceChildren();setTab('play');if(inviteCode)checkInvite()}
 async function createRoom(){if(entryBusy||$('create').disabled)return;entryBusy=true;$('join').disabled=true;const clear=markButtonBusy($('create'),'Membuat…');try{updateProfile();const m=selectedMap();sessionStart(await api('/api/rooms','POST',{profile:getProfile(),settings:settings(),mapId:m.id,customMap:customMaps.find(x=>x.id===m.id)||null}));}catch(e){toast(e.message,true)}finally{clear();entryBusy=false;$('join').disabled=false}}
 async function joinRoom(fromInvite=false){
  const button=$(fromInvite?'invite-join':'join');if(entryBusy||session||button.disabled)return;
@@ -698,7 +717,7 @@ function stopLive(){
 function liveHealthy(){
  return realtime.ready&&realtime.socket?.readyState===WebSocket.OPEN&&performance.now()-realtime.lastPacket<18000;
 }
-let pendingAction=null;
+let pendingAction=null,pendingChat=null;
 function acknowledgeAction(p,receipt=null){
  if(!p||p.session!==session)return;
  p.confirmed=true;
@@ -707,10 +726,13 @@ function acknowledgeAction(p,receipt=null){
 }
 function applyLiveState(next){
  if(!next||next.code!==session?.code||!Number.isSafeInteger(next.version))return;
+ if(pendingChat&&pendingChat.session===session&&next.ackChatId===pendingChat.id)acknowledgeAction(pendingChat);
  if(busy){
   if(pendingAction&&pendingAction.session===session&&next.ackActionId===pendingAction.id){
    acknowledgeAction(pendingAction,next.ackRewardReceipt);applyState(next);return;
   }
+  // Chat-only snapshots cannot invalidate or preempt a gameplay request.
+  if(next.gameplayVersion!==undefined&&next.gameplayVersion===state?.gameplayVersion){applyState(next);return}
   if(!realtime.queued||next.version>realtime.queued.version)realtime.queued=next;return;
  }
  applyState(next);
@@ -796,26 +818,52 @@ async function poll(force=false){
   if(e.status===401||e.status===404){const ended=state?.phase==='game_over'&&state.continueDeadline&&serverNowMs()>=state.continueDeadline*1000;resetSession();toast(ended?'Waktu Continue habis. Kembali ke Home.':e.message,!ended)}
  }finally{polling=false}
 }
+async function actChat(action,trigger,label){
+ if(!session||!state||pendingChat)return false;
+ const active=session,clear=markButtonBusy(trigger,label),p={id:uniqueId(),session:active,type:action.type,confirmed:false,chatNode:null};
+ pendingChat=p;showPendingChat(p,action);updateAttachmentControls();
+ try{
+  const r=await api('/api/action/'+active.code,'POST',{actionId:p.id,matchId:state.matchId,version:state.version,action},true);
+  if(session!==active)return false;
+  acknowledgeAction(p);applyLiveState(r.state);return true;
+ }catch(e){
+  if(session!==active)return false;
+  if(p.confirmed)return true;
+  toast(e.message,true);if(e.status===401||e.status===404)resetSession();return false;
+ }finally{
+  clearPendingChat(p);if(pendingChat===p)pendingChat=null;clear();updateAttachmentControls();poll()
+ }
+}
 async function act(action,trigger=null,label='Proses…'){
+ if(['chat','emote','media'].includes(action.type))return actChat(action,trigger,label);
  if(!session||!state)return false;if(busy){showActionError('Aksi sebelumnya masih diproses.');return false}
- clearActionError();busy=true;const active=session,clear=markButtonBusy(trigger,label),p={id:uniqueId(),session:active,type:action.type,confirmed:false,receiptShown:false,chatNode:null};pendingAction=p;showPendingChat(p,action);refreshMotionControls();
+ clearActionError();busy=true;const active=session,clear=markButtonBusy(trigger,label),p={id:uniqueId(),session:active,type:action.type,confirmed:false,receiptShown:false,chatNode:null};pendingAction=p;refreshMotionControls();
  try{
   const r=await api('/api/action/'+active.code,'POST',{actionId:p.id,matchId:state.matchId,version:state.version,action},true);
   if(session!==active)return false;
   if(r.left){resetSession();toast(inviteCode?'Undangan room '+inviteCode+' siap dibuka':'Kembali ke Home');return true}
   acknowledgeAction(p,r.rewardReceipt??r.state?.ackRewardReceipt);applyState(r.state);return true;
  }catch(e){if(p.confirmed&&session===active)return true;if(session===active){showActionError(e.message);if(e.status===401||e.status===404){resetSession();toast(e.message,true)}}return false}
- finally{clearPendingChat(p);if(pendingAction===p)pendingAction=null;busy=false;clear();flushLiveState();if(session&&state){refreshMotionControls();syncInventoryDetail()}poll()}
+ finally{if(pendingAction===p){pendingAction=null;busy=false;flushLiveState()}clear();if(session&&state){refreshMotionControls();syncInventoryDetail()}poll()}
+}
+let presentedPower=null;
+function powerPresentation(){
+ const record=boardCache.get($('game-board'));
+ const same=presentedPower?.code===state.code&&presentedPower?.matchId===state.matchId;
+ const newNotice=(state.recentFrames||[]).some(f=>f.seq>(record?.lastSeq||0)&&!f.movement&&sharedNotice(f.text)&&f.motion?.durationMs>0);
+ const defer=same&&!gameMotionReduced()&&!document.hidden&&((record?.running&&presentedPower.deferred)||(newNotice&&sharedMotionLocked()));
+ if(defer){presentedPower.deferred=true;return presentedPower.game}
+ presentedPower={code:state.code,matchId:state.matchId,game:state,deferred:false};return state;
 }
 function renderRoom(){
- if(!state||!session)return;syncRoomClass();const me=state.players.find(x=>x.id===session.playerId);if(!me){resetSession();return}const lobby=state.phase==='lobby',end=state.phase==='game_over',isHost=state.hostId===me.id,myTurn=state.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited;const members=state.players.filter(roomMember),out=state.players.filter(p=>!roomMember(p));
+ if(!state||!session)return;const visualPower=powerPresentation();syncRoomClass();const me=state.players.find(x=>x.id===session.playerId);if(!me){resetSession();return}const lobby=state.phase==='lobby',end=state.phase==='game_over',isHost=state.hostId===me.id,myTurn=state.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited;const members=state.players.filter(roomMember),out=state.players.filter(p=>!roomMember(p));
  $('room-title').textContent='Room '+state.code;$('room-mode').textContent=state.settings.mode==='classic'?'CLASSIC':'POWER UPS';$('board-mode').textContent=$('room-mode').textContent;$('room-sub').textContent=state.map.name+' · '+levelLabel(state.map.difficulty)+' · '+members.length+'/'+state.settings.maxPlayers+' players · '+(TEMPO_LABEL[state.settings.tempo]||'Santai')+(state.settings.hardcore?' · HARDCORE':'');
  $('lobby-banner').classList.toggle('hidden',!lobby);$('edit-profile').classList.toggle('hidden',!lobby);setButtonLabel($('ready'),me.ready?'✓ Ready':'Ready');$('ready').classList.toggle('hidden',isHost);$('start').classList.toggle('hidden',!isHost);$('start').disabled=state.players.length<2||state.players.some(p=>p.id!==state.hostId&&!p.ready);$('lobby-message').textContent=(state.players.length<2?'Butuh minimal dua pemain.':state.players.every(p=>p.ready||p.id===state.hostId)?'Semua siap. Host dapat mulai.':'Tunggu semua pemain non-host ready.')+(state.continuedSession?' · Lanjutan ronde sebelumnya':'')+(me.inventory.length?' · 🎁 '+me.inventory.length+' hadiah dibawa':'');
  $('player-count').textContent=members.length+'/'+state.settings.maxPlayers;$('players').replaceChildren();$('out-players').classList.toggle('hidden',!out.length);$('out-players').textContent=out.length?'OUT · '+out.map(p=>p.profile.nickname).join(', '):'';
- for(const [seat,p] of [...members].sort((a,b)=>Number(b.id===state.hostId)-Number(a.id===state.hostId)||(a.joinOrder||0)-(b.joinOrder||0)).entries()){const card=E('div','player-card'+(p.id===state.currentId?' current':'')+(p.winner?' winner':'')+(p.locked?' hardcore-locked':''));const seatNumber=E('span','seat-number'+(p.id===state.hostId?' seat-host':''),String(seat+1));seatNumber.title=p.id===state.hostId?'Host room':'Urutan bergabung';card.append(seatNumber,hardcoreAvatar(p.profile,!!p.locked));const info=E('div','info');const name=E('b',null,profileText(p)+(p.id===me.id?' (You)':'')+(p.bot?' 🤖':''));name.title=profileText(p);info.append(name);const playerStatus=E('small','player-status');if(p.id===state.hostId)playerStatus.append(E('span','host-badge','HOST'));if(p.locked)playerStatus.append(E('span','hardcore-status','🔒 Terkunci'));playerStatus.append(E('span',null,p.winner?'🏆 Spectator':lobby?(p.id===state.hostId?'':p.ready?'✓ Ready':'Waiting'):'Petak '+p.position+' · '+p.rolls+' roll'));info.append(playerStatus);const ef=E('div','effects');for(const effect of effectList(p))ef.append(E('span','effect',effect));info.append(ef);card.append(info,winBadge(p));if(lobby&&isHost&&p.id!==me.id){const kick=E('button','ghost','×');kick.title='Kick '+p.profile.nickname;kick.addEventListener('click',()=>act({type:'kick',player_id:p.id},kick,''));card.append(kick)}$('players').append(card)}
+ for(const [seat,p] of [...members].sort((a,b)=>Number(b.id===state.hostId)-Number(a.id===state.hostId)||(a.joinOrder||0)-(b.joinOrder||0)).entries()){const card=E('div','player-card'+(p.id===state.currentId?' current':'')+(p.winner?' winner':'')+(p.locked?' hardcore-locked':''));const seatNumber=E('span','seat-number'+(p.id===state.hostId?' seat-host':''),String(seat+1));seatNumber.title=p.id===state.hostId?'Host room':'Urutan bergabung';card.append(seatNumber,hardcoreAvatar(p.profile,!!p.locked));const info=E('div','info');const name=E('b',null,profileText(p)+(p.id===me.id?' (You)':'')+(p.bot?' 🤖':''));name.title=profileText(p);info.append(name);const playerStatus=E('small','player-status');if(p.id===state.hostId)playerStatus.append(E('span','host-badge','HOST'));if(p.locked)playerStatus.append(E('span','hardcore-status','🔒 Terkunci'));playerStatus.append(E('span',null,p.winner?'🏆 Spectator':lobby?(p.id===state.hostId?'':p.ready?'✓ Ready':'Waiting'):'Petak '+p.position+' · '+p.rolls+' roll'));info.append(playerStatus);const ef=E('div','effects');for(const effect of effectList(visualPower.players.find(x=>x.id===p.id)||p))ef.append(E('span','effect',effect));info.append(ef);card.append(info,winBadge(p));if(lobby&&isHost&&p.id!==me.id){const kick=E('button','ghost','×');kick.title='Kick '+p.profile.nickname;kick.addEventListener('click',()=>act({type:'kick',player_id:p.id},kick,''));card.append(kick)}$('players').append(card)}
  $('ranking').replaceChildren();if(!state.rankings.length)$('ranking').append(E('small','muted','Belum ada pemenang.'));state.rankings.forEach((id,i)=>{const p=state.players.find(x=>x.id===id);if(p){const r=E('div','rank-item');r.append(E('span',null,['🥇','🥈','🥉'][i]||'#'+(i+1)),token(p.profile),E('span',null,p.profile.nickname+(end&&!p.winner?(i===0?' · Menang WO':' · Kalah'):'') ));$('ranking').append(r)}});for(const id of [...(state.forfeitRank||[])].reverse()){const p=state.players.find(x=>x.id===id);if(p)$('ranking').append(E('div','rank-item',p.profile.nickname+' · OUT (Forfeit)'))}if(end){const details=E('div','tip');for(const p of state.players){details.append(E('b',null,p.profile.nickname),E('p',null,p.rolls+' roll · '+p.boxes+' box · '+p.used+' item · '+p.snakes+' ular · '+p.ladders+' tangga · '+p.traps+' trap · '+p.skipped+' skip'))}$('ranking').append(details)}
  $('rematch').classList.toggle('hidden',!end||me.forfeited||me.continuing||!state.continueDeadline);$('match-result-open').classList.toggle('hidden',!end);$('replay-open').disabled=!state.replayCount||isButtonBusy($('replay-open'));
- $('map-name').textContent=state.map.name;$('turn-label').textContent=lobby?'Siap di lobby':end?'Pertandingan selesai':'Turn '+state.turn+' · '+profileText(state.players.find(p=>p.id===state.currentId));$('ff').classList.toggle('hidden',!state.friendlyFire);$('ff').textContent='🔥 Friendly Fire aktif · '+state.friendlyFire+' turn tersisa';
+ $('map-name').textContent=state.map.name;$('turn-label').textContent=lobby?'Siap di lobby':end?'Pertandingan selesai':'Turn '+state.turn+' · '+profileText(state.players.find(p=>p.id===state.currentId));$('ff').classList.toggle('hidden',!visualPower.friendlyFire);$('ff').textContent='🔥 Friendly Fire aktif · '+visualPower.friendlyFire+' turn tersisa';
  board($('game-board'),state.map,state.players,state);$('start-tokens').replaceChildren(E('span',null,'START:'));for(const p of state.players.filter(p=>p.position===0&&roomMember(p)))$('start-tokens').append(startPawn(p));$('roll').disabled=!myTurn;$('mobile-roll').disabled=!myTurn;
  const inv=state.settings.mode==='powerups'&&state.settings.tacticalInventory&&!lobby;$('inventory-panel').classList.toggle('hidden',!inv);$('mobile-inventory').disabled=!inv;$('clear-inventory').disabled=!myTurn||!me.inventory.length;$('inventory-slots').replaceChildren();
  for(let i=0;i<3;i++){
@@ -838,34 +886,62 @@ function historyReader(feed){
  if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(r.follow)feed.scrollTop=feed.scrollHeight;r.height=feed.clientHeight}).observe(feed);
  return r;
 }
-// Event feed is structured with text nodes only. The original text stays
-// byte-for-byte equivalent for deduplication, scroll anchoring and screen readers.
+// Semantic history icons are decorative; raw event text is retained for stable
+// deduplication and anchoring, and labels are rendered safely as text nodes.
 function historyEvent(text,live=false,latest=false){
- const kind=/\broll [1-6]$/i.test(text)?'roll':/ular|snake|land mine|bom|freeze trap|mundur|overshoot/i.test(text)?'danger':/tangga|naik|membuka hardcore|^🔓/i.test(text)?'success':/mystery box|hadiah|inventory|menggunakan|gift|reward/i.test(text)?'reward':/giliran|turn|ready|bergabung|keluar|continue|host|pertandingan/i.test(text)?'status':'neutral';
+ const roll=/^(.*?) roll ([1-6])$/.exec(text),move=/^(.+?): (\d+) (→) (\d+) \((.+)\)$/.exec(text);
+ const used=text.lastIndexOf(' menggunakan '),item=used>=0&&Object.hasOwn(names,text.slice(used+13))?names[text.slice(used+13)]:null;
+ const movements={dice:['🎲','roll','Dadu'],Ular:['🐍','danger','Ular'],Tangga:['🪜','success','Tangga'],'Land Mine':['💥','danger','Land Mine'],Teleport:['🌀','reward','Teleport'],Swap:['🔀','reward','Swap'],Dash:['⚡','success','Dash'],Gravity:['🪨','reward','Gravity'],'Friendly Fire':['🔥','danger','Friendly Fire']};
+ let icon='',kind='neutral',source;
+ if(roll){icon='🎲';kind='roll'}
+ else if(move){source=movements[move[5]];[icon,kind]=source||['↔️','neutral']}
+ else if(item){icon=item[0];kind='reward'}
+ else if(/freeze/i.test(text)){icon='🧊';kind='danger'}
+ else if(/shield|memblokir/i.test(text)){icon='🛡️';kind='success'}
+ else if(/land mine|bom/i.test(text)){icon='💣';kind='danger'}
+ else if(/friendly fire/i.test(text)){icon='🔥';kind='danger'}
+ else if(/reverse dice/i.test(text)){icon='↩️';kind='reward'}
+ else if(/double dice/i.test(text)){icon='🎲';kind='reward'}
+ else if(/heavy dice/i.test(text)){icon='🧱';kind='reward'}
+ else if(/swap/i.test(text)){icon='🔀';kind='reward'}
+ else if(/gravity/i.test(text)){icon='🪨';kind='reward'}
+ else if(/teleport/i.test(text)){icon='🌀';kind='reward'}
+ else if(/mystery box|hadiah|inventory|gift|reward|menyimpan item|membuang item/i.test(text)){icon='🎁';kind='reward'}
+ else if(/ular|snake|mundur|overshoot/i.test(text)){icon='🐍';kind='danger'}
+ else if(/tangga|naik/i.test(text)){icon='🪜';kind='success'}
+ else if(/hardcore|^🔓/i.test(text)){icon='🔓';kind='success'}
+ else if(/giliran|turn/i.test(text)){icon='⏳';kind='status'}
+ else if(/ready/i.test(text)){icon='✓';kind='success'}
+ else if(/bergabung/i.test(text)){icon='👋';kind='status'}
+ else if(/keluar|forfeit/i.test(text)){icon='🚪';kind='status'}
+ else if(/menang|juara|finish|finis/i.test(text)){icon='🏆';kind='success'}
+ else if(/continue|host|pertandingan/i.test(text)){icon='🏁';kind='status'}
  const row=E('div','history-entry history-'+kind+(live?' live-entry':'')+(latest?' latest-highlight':''));
+ row.dataset.eventText=text;
  if(live)row.title=text;
- const roll=/^(.*?) roll ([1-6])$/.exec(text);
- if(roll){row.append(E('strong','history-name',roll[1]),document.createTextNode(' roll '),E('strong','history-number',roll[2]));return row}
- const move=/^(.+?): (\d+) (→) (\d+) \((.+)\)$/.exec(text);
- if(move){row.append(E('strong','history-name',move[1]),document.createTextNode(': '),E('strong','history-number',move[2]),document.createTextNode(' '+move[3]+' '),E('strong','history-number',move[4]),document.createTextNode(' ('+move[5]+')'));return row}
+ if(icon){const glyph=E('span','history-icon',icon);glyph.setAttribute('aria-hidden','true');row.append(glyph)}
+ const content=E('span','history-copy');row.append(content);
+ if(roll){content.append(E('strong','history-name',roll[1]),document.createTextNode(' roll '),E('strong','history-number',roll[2]));return row}
+ if(move){content.append(E('strong','history-name',move[1]),document.createTextNode(': '),E('strong','history-number',move[2]),document.createTextNode(' '+move[3]+' '),E('strong','history-number',move[4]),document.createTextNode(' ('+(source?.[2]||move[5])+')'));return row}
+ if(item){content.append(E('strong','history-name',text.slice(0,used)),document.createTextNode(' memakai '),E('strong','history-number',item[1]));return row}
  const namesByLength=(state?.players||[]).map(p=>p.profile.nickname).filter(Boolean).sort((a,b)=>b.length-a.length);
  const name=namesByLength.find(n=>text.startsWith(n+' ')||text.startsWith(n+':'));
- if(name){row.append(E('strong','history-name',name),document.createTextNode(text.slice(name.length)));return row}
+ if(name){content.append(E('strong','history-name',name),document.createTextNode(text.slice(name.length)));return row}
  const turnPrefix='Giliran ',turnName=text.startsWith(turnPrefix)?text.slice(turnPrefix.length):null;
- if(turnName){row.append(document.createTextNode(turnPrefix),E('strong','history-name',turnName));return row}
- row.textContent=text;return row;
+ if(turnName){content.append(document.createTextNode(turnPrefix),E('strong','history-name',turnName));return row}
+ content.textContent=text;return row;
 }
 function renderActivityLog(){
  const feed=$('activity-log'),reader=historyReader(feed),items=state.log||[],key=state.code;
  const old=Array.from(feed.children),fresh=feed.dataset.room!==key;
  if(fresh){feed.replaceChildren();feed.dataset.room=key;reader.follow=true}
- if(!fresh&&old.length===items.length&&old.every((node,i)=>node.textContent===items[i]))return;
+ if(!fresh&&old.length===items.length&&old.every((node,i)=>node.dataset.eventText===items[i]))return;
  const atBottom=fresh||feed.scrollHeight-feed.scrollTop-feed.clientHeight<=16||(reader.follow&&reader.height!==feed.clientHeight);
  const previous=fresh?[]:old;
  let drop=0,overlap=0;
  for(let start=0;start<previous.length;start++){
   const count=previous.length-start;
-  if(count<=items.length&&previous.slice(start).every((node,i)=>node.textContent===items[i])){drop=start;overlap=count;break}
+  if(count<=items.length&&previous.slice(start).every((node,i)=>node.dataset.eventText===items[i])){drop=start;overlap=count;break}
  }
  if(!overlap)drop=previous.length;
  const removed=previous.slice(0,drop).reduce((sum,node)=>sum+node.getBoundingClientRect().height,0);
@@ -1184,6 +1260,7 @@ function followDieMesh(scene){
 
 function updateContinueTimer(){const deadline=state?.continueDeadline;$('result-timer').textContent=deadline?'Pilih dalam '+secondsRemaining(deadline)+' detik · tidak memilih = Exit':'';}
 function updateTimer(){
+ if(presentedPower?.deferred&&state&&gameMotionReduced())renderRoom();
  if(session&&state&&lastMotionGate!==sharedMotionLocked())refreshMotionControls();
  updateContinueTimer();updateRewardTimeout();
  const timer=$('timer'),deadline=state?.deadline;
@@ -1227,6 +1304,8 @@ function beginRewardReceipt(receipt){
  for(const id of ['reward-dialog','item-dialog'])if($(id).open)$(id).close();
  gate.showTimer=setTimeout(()=>{
   if(rewardReceiptTransition!==gate||session!==current){cancelRewardReceiptTransition();return}
+  const show=()=>{
+  if(rewardReceiptTransition!==gate||session!==current)return;
   showRewardFeedback(receipt);
   const pending=state?.pending,nextForMe=!!pending&&pending.playerId===session?.playerId;
   const seconds=state?.deadline?secondsRemaining(state.deadline):30;
@@ -1239,6 +1318,9 @@ function beginRewardReceipt(receipt){
    if(session&&state){refreshMotionControls();updateRewardTimeout()}
   };
   if(hold>0)gate.nextTimer=setTimeout(finish,hold);else finish();
+  };
+  const wait=receipt.outcome==='used'?Math.max(0,(state?.motionUntilMs||0)-serverNowMs()):0;
+  if(wait>0)gate.showTimer=setTimeout(show,wait+30);else show();
  },reducedMotion()?0:90);
 }
 function updateRewardTimeout(){
@@ -1405,7 +1487,7 @@ function renderChat(){
  const pending=feed.querySelector('[data-pending]');if(pending)feed.append(pending);
  if(isBottom||feed.scrollHeight<feed.clientHeight+100)feed.scrollTop=feed.scrollHeight;
 }
-function drawQuickChat(){const el=$('quick-chats');el.replaceChildren();const custom=readLocal('rung-quick-chat',[]);for(const text of ['GG!','Aduh!','Nice!','Waduh ular 😂','Semangat!',...custom]){const b=E('button',null,text);b.addEventListener('click',()=>act({type:'chat',text},b,'Kirim…'));el.append(b)}const add=E('button',null,'+ Custom');add.addEventListener('click',()=>{const msg=prompt('Quick chat baru (maks. 40 karakter)', '');if(msg&&msg.trim()&&msg.trim().length<=40){custom.push(msg.trim());writeLocal('rung-quick-chat',custom.slice(-6));drawQuickChat();toast('Quick chat disimpan')}});el.append(add)}
+function drawQuickChat(){const el=$('quick-chats');el.replaceChildren();const custom=readLocal('rung-quick-chat',[]);for(const text of ['GG!','Aduh!','Nice!','Waduh ular 😂','Semangat!',...custom]){const b=E('button',null,text);b.addEventListener('click',()=>act({type:'chat',text},b,'Kirim…'));el.append(b)}const add=E('button',null,'+ Custom');add.addEventListener('click',()=>{const msg=prompt('Quick chat baru (maks. 40 karakter)', '');if(msg&&msg.trim()&&msg.trim().length<=40){custom.push(msg.trim());writeLocal('rung-quick-chat',custom.slice(-6));drawQuickChat();toast('Quick chat disimpan')}});el.append(add);updateAttachmentControls()}
 function setupChat(){drawQuickChat();for(const e of config.emotes){const b=E('button');const img=E('img');img.src='/emotes/'+e+'.gif';img.alt=e;b.title=e;b.append(img);b.addEventListener('click',()=>act({type:'emote',name:e},b,''));$('emote-row').append(b)}}
 const CHAT_MAX_BYTES=5_000_000,CHAT_MAX_DIMENSION=2048,CHAT_MAX_SOURCE=30_000_000;
 const CHAT_INPUT_TYPES=new Set(['image/png','image/jpeg','image/webp','image/gif','image/bmp','image/avif']);
@@ -1414,7 +1496,8 @@ function updateAttachmentControls(){
  const send=$('send-chat'),attach=$('attach-file');
  if(attachmentProcessing&&!attachmentFileBusyClear)attachmentFileBusyClear=markButtonBusy(attach,'');
  if(!attachmentProcessing&&attachmentFileBusyClear){attachmentFileBusyClear();attachmentFileBusyClear=null}
- send.disabled=busy||attachmentProcessing||attachmentSending||isButtonBusy(send)||(!attachment&&!$('chat-input').value.trim());
+ send.disabled=!!pendingChat||attachmentProcessing||attachmentSending||isButtonBusy(send)||(!attachment&&!$('chat-input').value.trim());
+ for(const button of document.querySelectorAll('#quick-chats button:not(:last-child),#emote-row button'))button.disabled=!!pendingChat||attachmentSending||isButtonBusy(button);
  attach.disabled=attachmentSending||attachmentProcessing||isButtonBusy(attach);
  $('attachment-clear').disabled=attachmentSending;
 }
@@ -1496,7 +1579,7 @@ $('media-close').onclick=()=>$('media-dialog').close();
 $('media-dialog').addEventListener('close',()=>$('media-large').removeAttribute('src'));
 function toBase64(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Gagal membaca gambar'));reader.readAsDataURL(blob)})}
 async function sendChat(){
- if(busy||attachmentProcessing||attachmentSending||isButtonBusy($('send-chat')))return;
+ if(pendingChat||attachmentProcessing||attachmentSending||isButtonBusy($('send-chat')))return;
  if(attachment){
   const current=attachment,job=attachmentJob;attachmentSending=true;const clearSend=markButtonBusy($('send-chat'),'Mengirim…');attachmentSendBusyClear=clearSend;updateAttachmentControls();
   try{
@@ -1504,11 +1587,11 @@ async function sendChat(){
    if(job!==attachmentJob||!session)return;
    // A media upload must not hold the gameplay action lock or pause polling.
    const active=session;
-   const result=await api('/api/action/'+active.code,'POST',{actionId:uniqueId(),matchId:state.matchId,version:state.version,action:{type:'media',mime:current.blob.type,data}},true);
-   if(session===active&&job===attachmentJob){applyState(result.state);clearAttachment();}
+   const ok=await actChat({type:'media',mime:current.blob.type,data},null,'');
+   if(ok&&session===active&&job===attachmentJob)clearAttachment();
   }catch(e){if(job===attachmentJob)toast(e.message,true)}
   finally{clearSend();if(attachmentSendBusyClear===clearSend)attachmentSendBusyClear=null;if(job===attachmentJob)attachmentSending=false;updateAttachmentControls()}
- }else{const text=$('chat-input').value.trim();if(text&&await act({type:'chat',text},$('send-chat'),'Mengirim…')){if($('chat-input').value.trim()===text)$('chat-input').value='';updateAttachmentControls()}}
+ }else{const active=session,text=$('chat-input').value.trim();if(text&&await act({type:'chat',text},$('send-chat'),'Mengirim…')&&session===active){if($('chat-input').value.trim()===text)$('chat-input').value='';updateAttachmentControls()}}
 }
 $('chat-input').addEventListener('input',updateAttachmentControls);
 $('chat-input').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendChat()}});
