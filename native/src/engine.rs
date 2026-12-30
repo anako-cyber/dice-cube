@@ -2142,6 +2142,69 @@ mod tests {
         assert_eq!(r.players[i].position, 100)
     }
     #[test]
+    fn trap_public_counters_follow_owner_departure_and_actual_hits() {
+        let mut r = room(true, false);
+        let i = r.current;
+        let j = (i + 1) % 2;
+        let owner = r.players[i].id.clone();
+        let viewer = r.players[j].id.clone();
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        r.boxes.clear();
+        r.players[i].position = 40;
+        r.players[j].position = 39;
+        r.bombs.insert(
+            40,
+            Trap {
+                owner_id: owner.clone(),
+                armed: false,
+                remaining_hits: 2,
+                initial_hits: 2,
+            },
+        );
+        // Landing before the owner leaves cannot trigger or consume durability.
+        r.move_to(j, 40, "dice");
+        assert_eq!(r.players[j].position, 40);
+        assert_eq!(r.snapshot_for(&viewer)["bombs"]["40"]["remainingHits"], 2);
+        assert_eq!(r.snapshot_for(&viewer)["bombs"]["40"]["armed"], false);
+        // The other pawn leaving does not arm the owner's mine.
+        r.step(j, 39, "dice");
+        assert!(!r.bombs[&40].armed);
+        r.step(i, 41, "dice");
+        assert_eq!(r.snapshot_for(&viewer)["bombs"]["40"]["armed"], true);
+        r.move_to(j, 40, "dice");
+        assert_eq!(r.players[j].position, 30);
+        assert_eq!(r.snapshot_for(&viewer)["bombs"]["40"]["remainingHits"], 1);
+        r.move_to(j, 40, "dice");
+        assert_eq!(r.players[j].position, 30);
+        assert!(!r.bombs.contains_key(&40));
+        // Freeze trap follows the same owner-specific arming rule, one hit.
+        r.players[i].position = 45;
+        r.resolve_freeze(i, "trap");
+        assert!(!r.freeze_traps[&45].armed);
+        r.move_to(j, 45, "dice");
+        assert_eq!(r.players[j].freeze, 0);
+        r.step(j, 44, "dice");
+        assert!(!r.freeze_traps[&45].armed);
+        r.step(i, 46, "dice");
+        assert!(r.freeze_traps[&45].armed);
+        r.move_to(j, 45, "dice");
+        assert_eq!(r.players[j].freeze, 1);
+        assert!(!r.freeze_traps.contains_key(&45));
+        r.players[i].shield = 2;
+        r.friendly_fire = 4;
+        let before_turn = r.turn;
+        r.end_turn();
+        assert_eq!(r.players[i].shield, 1);
+        // The other player loses an opportunity to Freeze, consuming a
+        // second global turn. Friendly Fire follows the real turn counter.
+        assert_eq!(r.players[j].freeze, 0);
+        assert_eq!(r.turn, before_turn + 2);
+        assert_eq!(r.friendly_fire, 2);
+    }
+    #[test]
     fn shield_and_mine() {
         let mut r = room(true, false);
         let i = r.current;

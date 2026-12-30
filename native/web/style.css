@@ -316,8 +316,8 @@ body.in-room .die-face.dice-tumbling{will-change:transform;transition:none;trans
 
 /* V8 pawn labels: separate from the clipped avatar shape; stable during motion. */
 .pawn-name{display:block;max-width:112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 4px;border:1px solid var(--pawn-color,#e7d5b4);border-radius:4px;background:#131a25f5;color:#fff;font-size:clamp(9px,1.15vw,11px);font-weight:800;line-height:1.15;text-align:center;box-shadow:0 1px 3px #0006;pointer-events:auto}
-.motion-token>.pawn-name{position:absolute;left:var(--pawn-tag-x,50%);top:var(--pawn-tag-y,calc(100% + 2px));width:max-content;transform:translateX(-50%) scale(var(--pawn-tag-inverse,1));transform-origin:top center;z-index:2}
-.motion-token.motion-moving>.pawn-name{left:50%;top:calc(100% + 2px);transform:translateX(-50%)}
+.motion-token>.pawn-plate{position:absolute;left:var(--pawn-tag-x,50%);top:var(--pawn-tag-y,calc(100% + 2px));width:max-content;transform:translateX(-50%) scale(var(--pawn-tag-inverse,1));transform-origin:top center;z-index:2}
+.motion-token.motion-moving>.pawn-plate{left:50%;top:calc(100% + 2px);transform:translateX(-50%)}
 body.in-room .start-tokens{height:auto;min-height:22px;max-height:34px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;flex-wrap:nowrap}
 .start-pawn{display:inline-flex;align-items:center;flex:none;gap:3px;padding:1px 2px}.start-pawn .pawn-name{max-width:80px;padding:1px 3px;font-size:9px;box-shadow:none}
 
@@ -423,7 +423,7 @@ button.primary.action-pending>.button-busy-layer{background:#f0cf8b;color:#382a1
 .result-person{display:grid;gap:3px;min-width:0}.result-person strong{font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.result-person small{font-size:.71rem}
 #result-dialog .modal-actions{display:flex;gap:8px}#result-dialog .modal-actions button{flex:1;font-size:.85rem}
 #timer.timer-urgent{color:#a62925!important;background:#fee4d7!important;font-variant-numeric:tabular-nums}
-.motion-token.motion-moving>.pawn-name{left:var(--moving-tag-x,50%);top:var(--moving-tag-y,calc(100% + 2px));transform:translateX(-50%)}
+.motion-token.motion-moving>.pawn-plate{left:var(--moving-tag-x,50%);top:var(--moving-tag-y,calc(100% + 2px));transform:translateX(-50%)}
 body.in-room .dice.dice-tumbling{will-change:transform;transition:none;transform-style:preserve-3d;z-index:2}
 /* Reward controls keep one label or one spinner, never both in the same space. */
 #reward-dialog .modal-actions button{min-width:0;overflow:hidden}
@@ -550,9 +550,9 @@ body.in-room .motion-toggle{font-size:.65rem;white-space:nowrap}
 
 
 /* Compact map labels; full nickname remains available via title / roster. */
-.motion-token>.pawn-name{font-size:clamp(7.5px,.8vw,9px);line-height:1.08;font-weight:700;padding:1px 2px;max-width:82px;border-radius:3px;box-shadow:0 1px 2px #0006}
+.motion-token>.pawn-plate>.pawn-name{font-size:clamp(7.5px,.8vw,9px);line-height:1.08;font-weight:700;padding:1px 2px;max-width:82px;border-radius:3px;box-shadow:0 1px 2px #0006}
 .start-pawn .pawn-name{font-size:8px;padding:1px 2px;max-width:72px}
-@media(max-width:899px){.motion-token>.pawn-name{font-size:7.5px;max-width:66px}.start-pawn .pawn-name{font-size:7.5px;max-width:60px}}
+@media(max-width:899px){.motion-token>.pawn-plate>.pawn-name{font-size:7.5px;max-width:66px}.start-pawn .pawn-name{font-size:7.5px;max-width:60px}}
 body.in-room .inventory-hint{display:block;font-size:.65rem;color:#6b5c49;line-height:1.25;margin-top:5px}
 body.in-room .inventory-slot.filled.sealed{opacity:1;background:#eee1ca;color:#685743;border-color:#b9a787;cursor:not-allowed;box-shadow:none}
 body.in-room .inventory-slot.filled.sealed b{opacity:.72}
@@ -986,3 +986,40 @@ body.in-room .history-entry:has(.history-icon){display:flex;align-items:baseline
 .history-copy{min-width:0;overflow-wrap:anywhere}
 body.in-room #latest-log .history-entry:has(.history-icon){display:flex;gap:4px}
 body.in-room #latest-log .history-copy{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+
+/* Pawn effects: the annotation group travels with the pawn and is laid out
+   as one collision-aware rectangle, so badges cannot conceal its name. */
+.motion-token>.pawn-plate{display:grid;justify-items:center;gap:1px;width:max-content;pointer-events:auto}
+.motion-token>.pawn-plate>.pawn-name{width:max-content;max-width:82px}
+.pawn-effects{display:inline-flex;align-items:center;justify-content:center;gap:2px;flex:none;white-space:nowrap;pointer-events:auto}
+.pawn-effect-badge,.pawn-effect-more{display:inline-flex;align-items:center;justify-content:center;gap:1px;border-radius:4px;padding:1px 2px;min-height:12px;background:#17202cf5;color:#fff7e6;border:1px solid #c6a675;box-shadow:0 1px 2px #0005;font-size:9px;font-weight:800;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pawn-effect-badge[data-effect="friendly-fire"]{background:#692c21;border-color:#ffc57b}
+.pawn-effect-badge[data-effect="shield"],.pawn-effect-badge[data-effect="shield-trap"],.pawn-effect-badge[data-effect="anchor"]{background:#204b51;border-color:#b5efe2}
+.pawn-effect-badge[data-effect="freeze"],.pawn-effect-badge[data-effect="reverse-dice"],.pawn-effect-badge[data-effect="break-ladders"],.pawn-effect-badge[data-effect="heavy-dice"]{background:#3d365e;border-color:#d8c4ff}
+.pawn-effect-icon{font-size:9px;line-height:1}.pawn-effect-count{font-size:9px;line-height:1}
+.pawn-effect-more{color:#ffe0a0}
+.start-pawn .pawn-effects{margin-left:1px}
+.board .board-item-badge{top:-.16em;right:-.16em;min-width:12px;padding:1px 2px;font-size:clamp(8px,.34em,12px);line-height:1.05;filter:none;font-variant-numeric:tabular-nums}
+.arena-preview-mini .board .board-item-badge{min-width:7px;font-size:5px;padding:0 1px}
+@media(max-width:899px){.pawn-effect-badge,.pawn-effect-more{padding:1px;gap:0;font-size:8px;min-height:11px}.pawn-effect-icon,.pawn-effect-count{font-size:8px}}
+
+/* Locked trap = muted, dashed durability chip with a lock. Armed = solid,
+   colored chip; a short one-off pulse highlights the authoritative transition. */
+.board .board-item-badge{display:inline-flex;align-items:center;justify-content:center;gap:1px}
+.board .board-item-badge .trap-hit-count{font:inherit}
+.board .board-item[data-armed="true"].bomb .board-item-badge{background:#672a22;border-color:#ffc778}
+.board .board-item[data-armed="true"].freeze .board-item-badge{background:#1d4967;border-color:#bce9ff}
+.board .board-item[data-armed="false"] .board-item-badge{background:#333944;border-color:#d2d2d2;border-style:dashed;color:#ecedef}
+.trap-arm-lock{font-size:.89em;line-height:1}
+@keyframes trap-arm-pop{0%{transform:scale(.9);opacity:.7}55%{transform:scale(1.12);opacity:1}100%{transform:scale(1);opacity:1}}
+@keyframes pawn-status-change{from{opacity:.55}to{opacity:1}}
+body[data-motion-mode="full"] .trap-just-armed .board-item-symbol{animation:trap-arm-pop .24s cubic-bezier(.23,1,.32,1) both}
+body[data-motion-mode="full"] .pawn-effect-changed{animation:pawn-status-change .16s ease-out both}
+@media(prefers-reduced-motion:reduce){.trap-just-armed .board-item-symbol,.pawn-effect-changed{animation:none!important}}
+
+/* Short or overlapping names never require a leader. Only displaced tags
+   in dense clusters get a subtle, token-colored line. */
+.motion-token>.pawn-tether{position:absolute;left:50%;top:50%;width:var(--pawn-link-length,0);height:1.5px;background:var(--pawn-link-color,#fff);box-shadow:0 0 1px 1px #10152288;transform:rotate(var(--pawn-link-angle,0deg));transform-origin:left center;opacity:.8;pointer-events:none;z-index:0}
+.motion-token>.token{position:relative;z-index:1}
+.motion-token.motion-moving>.pawn-tether{display:none}
