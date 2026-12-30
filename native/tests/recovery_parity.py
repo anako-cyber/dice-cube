@@ -31,7 +31,10 @@ class Client:
   return r,d
  def state(self):return self.req('GET','/api/state/'+self.code)[1]['state']
  def act(self,t,**args):
-  s=self.state();return self.req('POST','/api/action/'+self.code,{'actionId':uuid.uuid4().hex,'matchId':s['matchId'],'version':s['version'],'action':{'type':t,**args}})
+  s=self.state()
+  if t in ('roll','continue','rematch','decision','use_item','clear_inventory') and s.get('motionUntilMs',0)>int(time.time()*1000):
+   time.sleep(max(0,(s['motionUntilMs']-time.time()*1000)/1000)+.04);s=self.state()
+  return self.req('POST','/api/action/'+self.code,{'actionId':uuid.uuid4().hex,'matchId':s['matchId'],'version':s['version'],'action':{'type':t,**args}})
 def red(d):
  if isinstance(d,dict):return {k:red(v) for k,v in d.items() if k not in ['token','ticket','session']}
  if isinstance(d,list):return [red(x) for x in d]

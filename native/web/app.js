@@ -45,7 +45,7 @@ function markButtonBusy(button,label='Proses…'){
  }
  const layer=E('span','button-busy-layer'),spinner=E('span','button-busy-spinner'),text=E('span','button-busy-label',label);
  layer.setAttribute('aria-hidden','true');for(let i=0;i<3;i++)spinner.append(E('i','busy-dot'));layer.append(spinner,text);button.append(layer);
- button.disabled=true;button.setAttribute('aria-busy','true');button.dataset.loadingLabel=label;button.setAttribute('aria-label',label||'Memproses…');button.classList.add('action-pending');
+ button.disabled=true;button.setAttribute('aria-busy','true');button.dataset.loadingLabel=label;button.setAttribute('aria-label',label||'Memproses…');button.classList.add('action-pending');record.slowTimer=setTimeout(()=>button.classList.add('action-slow'),550);
  function fitLoader(){
   layer.classList.toggle('compact',!label);
   if(label){
@@ -59,10 +59,10 @@ function markButtonBusy(button,label='Proses…'){
  if(typeof ResizeObserver==='function'){record.observer=new ResizeObserver(fitLoader);record.observer.observe(button)}
  let done=false;
  return ()=>{
-  if(done)return;done=true;record.observer?.disconnect();layer.remove();pendingButtons.delete(button);
+  if(done)return;done=true;clearTimeout(record.slowTimer);record.observer?.disconnect();layer.remove();pendingButtons.delete(button);
   for(const holder of record.wrapped)if(holder.parentNode===button)holder.replaceWith(...holder.childNodes);
   if(record.nextLabel!==null)button.textContent=record.nextLabel;
-  button.classList.remove('action-pending');button.removeAttribute('aria-busy');delete button.dataset.loadingLabel;
+  button.classList.remove('action-pending','action-slow');button.removeAttribute('aria-busy');delete button.dataset.loadingLabel;
   if(record.priorLabel===null)button.removeAttribute('aria-label');else button.setAttribute('aria-label',record.priorLabel);
   button.disabled=record.wasDisabled;
  };
@@ -79,16 +79,33 @@ function showActionError(message){
 }
 // Anchor the countdown to the server's epoch and advance it with a monotonic client clock.
 let serverClock=null;
-function syncServerClock(serverMs,started,received){
+function syncServerClock(serverMs,started,received,measured=true){
  if(!Number.isFinite(serverMs)||serverMs<0)return;
  const rtt=Math.max(0,received-started),sample=serverMs+Math.min(500,rtt/2);
+ // Unsolicited snapshots have no measured RTT. Prefer HTTP and ping/pong samples.
+ if(!measured&&serverClock)return;
+ // Late HTTP acknowledgement must not pull a clock already synced by WSS
+ // backwards while both players are animating the same epoch schedule.
+ if(serverClock&&received-serverClock.local<60000&&rtt>serverClock.bestRtt+200)return;
  const predicted=serverClock?serverClock.epoch+received-serverClock.local:sample;
  // Smooth ordinary network jitter; promptly correct large clock changes.
  const delta=sample-predicted,adjustment=Math.abs(delta)>900?delta:Math.max(-100,Math.min(100,delta*.25));
- serverClock={epoch:predicted+adjustment,local:received};
+ serverClock={epoch:predicted+adjustment,local:received,bestRtt:measured?Math.min(rtt,serverClock?.bestRtt??rtt):Infinity};
 }
 function serverNowMs(){return serverClock?serverClock.epoch+performance.now()-serverClock.local:Date.now()}
 function secondsRemaining(deadline){return Math.max(0,Math.ceil((deadline*1000-serverNowMs())/1000))}
+let lastMotionGate=false;
+function sharedMotionLocked(){return Number.isFinite(state?.motionUntilMs)&&serverNowMs()<state.motionUntilMs}
+function motionElapsed(timing){return timing?Math.max(0,serverNowMs()-timing.startAtMs):0}
+async function waitForSharedMotion(timing,record,generation){
+ if(!timing)return generation===record.generation;
+ while(generation===record.generation&&!document.hidden&&!gameMotionReduced()){
+  const remaining=timing.startAtMs-serverNowMs();
+  if(remaining<=0)return true;
+  await new Promise(resolve=>setTimeout(resolve,Math.max(1,Math.min(100,remaining))));
+ }
+ return false;
+}
 async function api(url,method='GET',body=null,authorized=false){
  const headers={Accept:'application/json'};if(body!==null)headers['Content-Type']='application/json';if(authorized&&session)headers.Authorization='Bearer '+session.token;
  const started=performance.now(),controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),body?.action?.type==='media'?60000:15000);let res,data;
@@ -329,7 +346,7 @@ function ladderArtwork(svg,A,B,colors,k){
 // The visual token layer is stable across snapshots; no board rebuild per turn.
 const TEMPO_FACTOR={relaxed:1.75,normal:1.25,fast:.9};
 const TEMPO_LABEL={relaxed:'Santai',normal:'Normal',fast:'Cepat'};
-const MOTION={step:205,dice:640,snake:1120,ladder:730,teleport:440,swap:520,other:540,mine:820,maxQueue:18};
+const MOTION={step:205,dice:640,snake:1120,ladder:730,teleport:440,swap:520,other:540,mine:820,maxQueue:48};
 const reducedMotion=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 let motionPreference=readLocal('rung-motion','auto');
 function gameMotionReduced(){return motionPreference==='reduced'||(motionPreference==='auto'&&reducedMotion())}
@@ -393,7 +410,12 @@ function positionAll(record){
 }
 function snapMotion(record){record.visual=new Map(record.authoritative);positionAll(record)}
 function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
-function animateOnce(record,element,keyframes,options){if(!element.animate||gameMotionReduced()||document.hidden)return Promise.resolve();let a;try{a=element.animate(keyframes,options)}catch(e){console.warn('Motion fallback',e);return Promise.resolve()}record.animations.add(a);return a.finished.catch(()=>{}).finally(()=>{record.animations.delete(a);try{a.cancel()}catch{}})}
+function animateOnce(record,element,keyframes,options,timing=null){
+ if(!element.animate||gameMotionReduced()||document.hidden)return Promise.resolve();
+ const elapsed=motionElapsed(timing);if(elapsed>=options.duration)return Promise.resolve();
+ let a;try{a=element.animate(keyframes,options);if(elapsed>0)a.currentTime=elapsed}catch(e){console.warn('Motion fallback',e);return Promise.resolve()}
+ record.animations.add(a);return a.finished.catch(()=>{}).finally(()=>{record.animations.delete(a);try{a.cancel()}catch{}});
+}
 // One anticipation–takeoff–apex–landing arc per numbered square.
 function hopFrames(record,event){
  const dir=event.to>event.from?1:-1,count=Math.abs(event.to-event.from),frames=[];
@@ -436,8 +458,11 @@ function showMotionFx(record,label,point=null){
  if(!label||gameMotionReduced()||document.hidden||!record.layer.isConnected)return;record.fx.replaceChildren();const badge=E('div','motion-fx',label);if(point){const p=pixel(record,point);badge.style.left=Math.max(55,Math.min(record.layer.clientWidth-55,p.x))+'px';badge.style.top=Math.max(24,Math.min(record.layer.clientHeight-20,p.y-30))+'px';badge.classList.add('near-token')}record.fx.append(badge);
  animateOnce(record,badge,[{opacity:0,transform:'translate(-50%,5px) scale(.96)'},{opacity:1,transform:'translate(-50%,-5px) scale(1)',offset:.2},{opacity:1,transform:'translate(-50%,-10px)',offset:.78},{opacity:0,transform:'translate(-50%,-17px)'}],{duration:Math.min(1150,650*(record.tempoFactor||1.75)),easing:'ease-out'}).then(()=>badge.remove());
 }
-async function moveToken(record,event,speed,generation){
- const t=record.tokens.get(event.playerId);if(!t)return;const {points,duration,teleport}=movementPoints(record,event);record.visual.set(event.playerId,event.from);t.el.classList.remove('motion-hidden');t.el.classList.add('motion-moving');t.el.style.transform=transformAt(record,points[0]);t.el.style.opacity='1';t.el.dataset.motionSource=event.source;
+async function moveToken(record,event,speed,generation,timing=null){
+ const t=record.tokens.get(event.playerId);if(!t)return;const {points,duration,teleport}=movementPoints(record,event);
+ const visualDuration=timing?.durationMs??Math.max(65,duration*speed*(record.tempoFactor||1.75));
+ if(timing&&motionElapsed(timing)>=visualDuration){record.visual.set(event.playerId,event.to);positionAll(record);return}
+record.visual.set(event.playerId,event.from);t.el.classList.remove('motion-hidden');t.el.classList.add('motion-moving');t.el.style.transform=transformAt(record,points[0]);t.el.style.opacity='1';t.el.dataset.motionSource=event.source;
  const fx=event.source==='Gravity'?'🪨 Gravity '+(event.to>event.from?'↑':'↓'):motionLabels[event.source];if(fx)showMotionFx(record,fx,points[0]);
  let keyframes;
  if(teleport){keyframes=[{transform:transformAt(record,points[0],1),opacity:1},{transform:transformAt(record,points[0],.78),opacity:0,offset:.38},{transform:transformAt(record,points[1],.78),opacity:0,offset:.42},{transform:transformAt(record,points[1],1),opacity:1}]}
@@ -455,7 +480,7 @@ async function moveToken(record,event,speed,generation){
   raf=requestAnimationFrame(follow);
  };
  follow();
- try{await animateOnce(record,t.el,keyframes,{duration:Math.max(65,duration*speed*(record.tempoFactor||1.75)),easing:event.source==='dice'?'linear':event.source==='Ular'?'cubic-bezier(.38,.08,.65,.98)':'cubic-bezier(.32,.05,.25,1)',fill:'none'})}
+ try{await animateOnce(record,t.el,keyframes,{duration:visualDuration,easing:event.source==='dice'?'linear':event.source==='Ular'?'cubic-bezier(.38,.08,.65,.98)':'cubic-bezier(.32,.05,.25,1)',fill:'none'},timing)}
  finally{tracking=false;cancelAnimationFrame(raf);t.el.style.removeProperty('--moving-tag-x');t.el.style.removeProperty('--moving-tag-y')}
  if(generation!==record.generation)return;record.visual.set(event.playerId,event.to);t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource;t.el.style.opacity='1';positionAll(record);
 }
@@ -464,60 +489,28 @@ async function moveToken(record,event,speed,generation){
 // visual only; the landing orientation is determined by the server result.
 const DIE_POSES={1:[0,0],2:[-90,0],3:[0,-90],4:[0,90],5:[90,0],6:[0,180]};
 function dieTransform(x,y,z=0,height=0){return 'translate3d(0,'+(-height).toFixed(3)+'px,0) rotateX('+x.toFixed(3)+'deg) rotateY('+y.toFixed(3)+'deg) rotateZ('+z.toFixed(3)+'deg)'}
-// Local anticipation never changes the displayed result, pawn, or server state.
-// It only rotates the existing die while the authoritative action is in flight.
-const ROLL_PRELUDE_MS=520;
+// Local feedback is only a quick press cue; shared dice/pawn animation begins
+// at the server epoch announced to every player, never at the local click.
 let rollAnticipation=null;
-function anticipationPose(p,t){
- const u=Math.max(0,Math.min(1,t)),lift=4*4*u*(1-u);
- return {x:p.x+360*u,y:p.y+360*u,z:360*u,height:lift};
-}
 function startRollAnticipation(){
- const scene=$('dice'),value=Number(scene.dataset.value)||1;
- if(!scene.querySelector('.die-cube'))renderDie(value);
- const style=DIE_RENDERERS.get(scene)?.lost&&diceStyle.shape==='crystal'?{...diceStyle,shape:'rounded'}:diceStyle;
- const [x,y]=diePose(value,style),p={session,matchId:state.matchId,nextRoll:state.rollNumber+1,playerId:session.playerId,x,y,started:performance.now(),animation:null,stopMesh:null,slowTimer:null};
- rollAnticipation=p;
- scene.classList.add('roll-awaiting');
+ const scene=$('dice'),p={session,matchId:state.matchId,nextRoll:state.rollNumber+1,playerId:session.playerId,started:performance.now(),animation:null,slowTimer:null};
+ rollAnticipation=p;scene.classList.add('roll-awaiting');
  for(const b of [$('roll'),$('mobile-roll'),scene])b.setAttribute('aria-busy','true');
- const cube=scene.querySelector('.die-cube');
- if(cube?.animate&&!gameMotionReduced()&&!document.hidden){
-  const frames=Array.from({length:17},(_,i)=>{const pose=anticipationPose(p,i/16);return{offset:i/16,transform:dieTransform(pose.x,pose.y,pose.z,pose.height)}});
-  try{p.animation=cube.animate(frames,{duration:ROLL_PRELUDE_MS,iterations:Infinity,easing:'linear'});scene.classList.add('dice-tumbling');p.stopMesh=followDieMesh(scene)}catch{p.animation=null}
+ if(scene.animate&&!gameMotionReduced()&&!document.hidden){
+  try{p.animation=scene.animate([{transform:'scale(1)'},{transform:'scale(.94)',offset:.32},{transform:'scale(1)'}],{duration:160,easing:'cubic-bezier(.2,.8,.2,1)'})}catch{}
  }
- p.slowTimer=setTimeout(()=>{if(rollAnticipation===p)refreshMotionControls()},850);
- return p;
+ p.slowTimer=setTimeout(()=>{if(rollAnticipation===p)refreshMotionControls()},850);return p;
 }
 function stopRollAnticipation(p=rollAnticipation){
- if(!p||rollAnticipation!==p)return null;
- const time=p.animation?.currentTime,elapsed=Math.max(0,performance.now()-p.started);
- // WAAPI uses linear interpolation between these sampled keyframes. Match the
- // current lift and rotation exactly, so server handoff does not restart the die.
- let pose=null;
- if(Number.isFinite(time)){
-  const t=(time%ROLL_PRELUDE_MS)/ROLL_PRELUDE_MS,i=Math.floor(t*16),f=t*16-i;
-  const a=anticipationPose(p,i/16),b=anticipationPose(p,Math.min(16,i+1)/16);
-  pose={x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f,z:a.z+(b.z-a.z)*f,height:a.height+(b.height-a.height)*f,elapsed};
- }
- rollAnticipation=null;clearTimeout(p.slowTimer);
- try{p.animation?.cancel()}catch{}
- p.stopMesh?.();
- const scene=$('dice');scene.classList.remove('roll-awaiting','dice-tumbling');
+ if(!p||rollAnticipation!==p)return;
+ rollAnticipation=null;clearTimeout(p.slowTimer);try{p.animation?.cancel()}catch{}
+ const scene=$('dice');scene.classList.remove('roll-awaiting');
  for(const b of [$('roll'),$('mobile-roll'),scene])b.removeAttribute('aria-busy');
- return pose;
 }
-function consumeRollAnticipation(event,record){
- const p=rollAnticipation;if(!p)return null;
- const matches=p.session===session&&p.matchId===record.matchId&&event?.rollNumber===p.nextRoll&&event?.currentId===p.playerId;
- const pose=stopRollAnticipation(p);return matches?pose:null;
-}
-function diceRollFrames(start,end,from=null){
+function diceRollFrames(start,end){
  const style=DIE_RENDERERS.get($('dice'))?.lost&&diceStyle.shape==='crystal'?{...diceStyle,shape:'rounded'}:diceStyle;
- const [oldX,oldY]=diePose(start,style),[ex,ey]=diePose(end,style);
- const sx=from?.x??oldX,sy=from?.y??oldY,sz=from?.z??0,sh=from?.height??0;
- const targetX=from?ex+360*(Math.ceil((sx-ex)/360)+1):ex+720;
- const targetY=from?ey+360*(Math.ceil((sy-ey)/360)+1):ey+360;
- const targetZ=from?360*(Math.floor(sz/360)+1):360;
+ const [sx,sy]=diePose(start,style),[ex,ey]=diePose(end,style);
+ const targetX=ex+720,targetY=ey+360,targetZ=360;
  const frames=[];
  // Parabolic vertical paths with progressively smaller bounces. Angular
  // displacement approaches rest continuously and lands exactly on the face.
@@ -525,21 +518,21 @@ function diceRollFrames(start,end,from=null){
   const t=i/36,p=1-Math.pow(1-t,2.35);
   let height=0;
   for(const [lo,hi,h] of [[0,.48,10],[.48,.76,4],[.76,.92,1.4]])if(t>=lo&&t<=hi){const u=(t-lo)/(hi-lo);height=4*h*u*(1-u);break}
-  frames.push({offset:t,transform:dieTransform(sx+(targetX-sx)*p,sy+(targetY-sy)*p,sz+(targetZ-sz)*p,height+sh*Math.pow(1-t,4))});
+  frames.push({offset:t,transform:dieTransform(sx+(targetX-sx)*p,sy+(targetY-sy)*p,targetZ*p,height)});
  }
  return frames;
 }
 async function applyDiceFace(value,animate=false,record=null,event=null){
  if(!animate||!record||gameMotionReduced()||document.hidden){stopRollAnticipation();renderDie(value);return}
- const from=consumeRollAnticipation(event,record),generation=record.generation;
- const fullDuration=MOTION.dice*(record.tempoFactor||TEMPO_FACTOR.relaxed);
- const duration=from?Math.max(280,fullDuration-Math.min(from.elapsed,fullDuration*.55)):fullDuration;
+ stopRollAnticipation();const generation=record.generation,timing=event?.motion;
+ const duration=timing?.durationMs??MOTION.dice*(record.tempoFactor||TEMPO_FACTOR.relaxed);
+ if(timing&&motionElapsed(timing)>=duration){renderDie(value);return}
  const scene=$('dice'),previous=Number(scene.dataset.value)||1;
  if(!scene.querySelector('.die-cube'))renderDie(previous);
  const cube=scene.querySelector('.die-cube');if(!cube)return;
  scene.setAttribute('aria-label','Dadu sedang bergulir');scene.classList.add('dice-tumbling');
  const stopMesh=followDieMesh(scene);
- try{await animateOnce(record,cube,diceRollFrames(previous,value,from),{duration,easing:'linear',fill:'none'})}
+ try{await animateOnce(record,cube,diceRollFrames(previous,value),{duration,easing:'linear',fill:'none'},timing)}
  finally{stopMesh();scene.classList.remove('dice-tumbling');if(generation===record.generation)renderDie(value)}
 }
 function refreshMotionControls(){
@@ -548,7 +541,8 @@ function refreshMotionControls(){
  $('ready').disabled=!lobby||!me||isHost||me.ready||busy||isButtonBusy($('ready'));
  $('ready').classList.toggle('ready-locked',!!me?.ready);
  $('start').disabled=!lobby||!isHost||busy||isButtonBusy($('start'))||state.players.length<2||state.players.some(p=>p.id!==state.hostId&&!p.ready);
- const allowed=!!me&&state.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited&&!busyMotion&&!busy;
+ const lockedMotion=sharedMotionLocked();lastMotionGate=lockedMotion;
+ const allowed=!!me&&state.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited&&!busyMotion&&!lockedMotion&&!busy;
  $('roll').disabled=!allowed||isButtonBusy($('roll'));$('mobile-roll').disabled=!allowed||isButtonBusy($('mobile-roll'));$('dice').disabled=!allowed;$('dice').title=allowed?'Klik dadu untuk roll (atau Spasi)':'Menunggu giliran';$('dice').setAttribute('aria-label',rollAnticipation||$('dice').classList.contains('dice-tumbling')?'Dadu sedang bergulir':allowed?'Roll dadu · hasil terakhir '+(state.dice??'belum ada'):'Hasil dadu '+(state.dice??'belum ada'));$('clear-inventory').disabled=!allowed||!me?.inventory.length||isButtonBusy($('clear-inventory'));
  Array.from($('inventory-slots').children).forEach((el,i)=>{
   const filled=!!me?.inventory[i],openable=allowed&&filled&&Object.hasOwn(names,me.inventory[i]);
@@ -558,12 +552,12 @@ function refreshMotionControls(){
  const inventoryHint=$('inventory-hint');inventoryHint.textContent=allowed?'Ketuk hadiah untuk melihat detail.':'Hadiah hanya bisa dibuka saat giliranmu.';
  const currentName=profileText(state.players.find(p=>p.id===state.currentId));
  let turnText=state.phase==='lobby'?'Siap di lobby':state.phase==='game_over'?'Pertandingan selesai':'Turn '+state.turn+' · '+currentName;
- let help=busyMotion?'Menampilkan gerakan…':allowed?(me?.locked?'🔒 Hardcore: perlu roll 1':'Giliranmu · Tap dadu / Spasi'):state.phase==='decision'?'Menunggu keputusan item':state.phase==='game_over'?'Game Over':lobby?'Game belum dimulai':me?.winner?'Kamu sudah finis!':'Menunggu '+currentName;
+ let help=busyMotion||lockedMotion?'Menampilkan gerakan…':allowed?(me?.locked?'🔒 Hardcore: perlu roll 1':'Giliranmu · Tap dadu / Spasi'):state.phase==='decision'?'Menunggu keputusan item':state.phase==='game_over'?'Game Over':lobby?'Game belum dimulai':me?.winner?'Kamu sudah finis!':'Menunggu '+currentName;
  if(busyMotion&&record.displayTurn)turnText='Turn '+record.displayTurn.turn+' · '+profileText(state.players.find(p=>p.id===record.displayTurn.id));
- const waitingReward=!busyMotion&&state.phase==='decision'&&state.pending?.kind==='reward';
+ const waitingReward=!busyMotion&&!lockedMotion&&state.phase==='decision'&&state.pending?.kind==='reward';
  if(waitingReward)help='Menunggu '+profileText(state.players.find(p=>p.id===state.pending.playerId))+' pilih hadiah';
  if(busy)help='Memproses aksi…';
- if(rollAnticipation)help=performance.now()-rollAnticipation.started>=850?'Menunggu hasil server…':'Dadu bergulir…';
+ if(rollAnticipation)help=performance.now()-rollAnticipation.started>=850?'Menunggu server…':'Roll dikirim…';
  const mobileStatus=matchMedia('(max-width:899px)').matches&&(waitingReward||!!rollAnticipation);
  if(mobileStatus)turnText=help;
  const turnLabel=$('turn-label'),rollHelp=$('roll-help');
@@ -571,7 +565,7 @@ function refreshMotionControls(){
  if(mobileStatus)turnLabel.title=turnText;else turnLabel.removeAttribute('title');
  if(rollHelp.textContent!==help)rollHelp.textContent=help;
 
- if(!busyMotion){renderReward();renderMatchResult()}syncInventoryDetail();updateAttachmentControls();$('leave-cancel').disabled=busy;$('leave-confirm').disabled=busy;
+ if(!busyMotion&&!lockedMotion){renderReward();renderMatchResult()}syncInventoryDetail();updateAttachmentControls();$('leave-cancel').disabled=busy;$('leave-confirm').disabled=busy;
 }
 async function runMotion(record){
  if(record.running||!record.queue.length)return;record.running=true;record.layer.parentElement?.setAttribute('data-motion-running','true');const generation=record.generation;
@@ -579,15 +573,16 @@ async function runMotion(record){
   refreshMotionControls();
   while(record.queue.length&&generation===record.generation){
    if(document.hidden||gameMotionReduced()||!record.layer.isConnected){record.queue.length=0;break}
-   const speed=record.queue.length>8?.55:record.queue.length>4?.80:1,event=record.queue.shift();
+   const event=record.queue.shift(),speed=event.motion?1:record.queue.length>8?.55:record.queue.length>4?.80:1;
+   if(!await waitForSharedMotion(event.motion,record,generation))break;
    if(event.turn&&event.currentId){record.displayTurn={turn:event.turn,id:event.currentId};refreshMotionControls()} 
    if(event.type==='dice'){await applyDiceFace(event.value,true,record,event);continue}
-   if(event.type==='fx'){showMotionFx(record,event.label);continue}
+   if(event.type==='fx'){if(!event.motion||motionElapsed(event.motion)<900)showMotionFx(record,event.label);continue}
    if(event.type==='move'){
     const next=record.queue[0];
-    if(event.movement.source==='Swap'&&next?.type==='move'&&next.movement.source==='Swap'&&event.movement.from===next.movement.to&&event.movement.to===next.movement.from&&event.movement.playerId!==next.movement.playerId){record.queue.shift();await Promise.all([moveToken(record,event.movement,speed,generation),moveToken(record,next.movement,speed,generation)])}
-    else await moveToken(record,event.movement,speed,generation);
-    if(record.tempo==='relaxed'&&record.queue.length<5&&generation===record.generation)await new Promise(resolve=>setTimeout(resolve,110));
+    if(event.movement.source==='Swap'&&next?.type==='move'&&next.movement.source==='Swap'&&event.movement.from===next.movement.to&&event.movement.to===next.movement.from&&event.movement.playerId!==next.movement.playerId){record.queue.shift();await Promise.all([moveToken(record,event.movement,speed,generation,event.motion),moveToken(record,next.movement,speed,generation,next.motion)])}
+    else await moveToken(record,event.movement,speed,generation,event.motion);
+    if(!event.motion&&record.tempo==='relaxed'&&record.queue.length<5&&generation===record.generation)await new Promise(resolve=>setTimeout(resolve,110));
    }
   }
  }catch(e){console.warn('Motion queue recovered',e);record.queue.length=0;renderDie(state?.dice??null)}finally{if(generation===record.generation){record.running=false;record.layer.parentElement?.removeAttribute('data-motion-running');snapMotion(record);refreshMotionControls();updateTimer()}}
@@ -602,13 +597,13 @@ function receiveMotion(record,game){
   cancelMotion(record,false);record.lastSeq=lastFrame?.seq||record.lastSeq;record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(latestDice);return;
  }
  for(const f of frames){if(f.seq<=record.lastSeq)continue;record.lastSeq=f.seq;
-  if(f.rollNumber>record.lastRoll&&f.dice!=null){record.lastRoll=f.rollNumber;record.queue.push({type:'dice',value:f.dice,rollNumber:f.rollNumber,turn:f.turn,currentId:f.currentId})}
-  if(f.movement)record.queue.push({type:'move',movement:f.movement,turn:f.turn,currentId:f.currentId});
-  else if(f.text.includes('Mystery Box')&&f.text.includes('memperoleh'))record.queue.push({type:'fx',label:'🎁 Mystery Box'});
-  else if(f.text.includes('Freeze Trap aktif'))record.queue.push({type:'fx',label:'🧊 Freeze Trap'});
-  else if(f.text.startsWith('🔓'))record.queue.push({type:'fx',label:'🔓 Hardcore terbuka'});
-  else if(f.text.includes('memblokir'))record.queue.push({type:'fx',label:'🛡️ Terlindungi'});
-  else {const item=Object.keys(names).find(id=>f.text.endsWith(' menggunakan '+id));if(item)record.queue.push({type:'fx',label:names[item][0]+' '+names[item][1]});}
+  if(f.rollNumber>record.lastRoll&&f.dice!=null){record.lastRoll=f.rollNumber;record.queue.push({type:'dice',value:f.dice,rollNumber:f.rollNumber,turn:f.turn,currentId:f.currentId,motion:f.motion})}
+  if(f.movement)record.queue.push({type:'move',movement:f.movement,turn:f.turn,currentId:f.currentId,motion:f.motion});
+  else if(f.text.includes('Mystery Box')&&f.text.includes('memperoleh'))record.queue.push({type:'fx',label:'🎁 Mystery Box',motion:f.motion});
+  else if(f.text.includes('Freeze Trap aktif'))record.queue.push({type:'fx',label:'🧊 Freeze Trap',motion:f.motion});
+  else if(f.text.startsWith('🔓'))record.queue.push({type:'fx',label:'🔓 Hardcore terbuka',motion:f.motion});
+  else if(f.text.includes('memblokir'))record.queue.push({type:'fx',label:'🛡️ Terlindungi',motion:f.motion});
+  else {const item=Object.keys(names).find(id=>f.text.endsWith(' menggunakan '+id));if(item)record.queue.push({type:'fx',label:names[item][0]+' '+names[item][1],motion:f.motion});}
  }
  if(record.queue.length>MOTION.maxQueue){cancelMotion(record,false);record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(latestDice);return}
  if(record.queue.length)runMotion(record);else if(!record.running)snapMotion(record);
@@ -703,9 +698,21 @@ function stopLive(){
 function liveHealthy(){
  return realtime.ready&&realtime.socket?.readyState===WebSocket.OPEN&&performance.now()-realtime.lastPacket<18000;
 }
+let pendingAction=null;
+function acknowledgeAction(p,receipt=null){
+ if(!p||p.session!==session)return;
+ p.confirmed=true;
+ clearPendingChat(p);
+ if(receipt&&!p.receiptShown){p.receiptShown=true;beginRewardReceipt(receipt)}
+}
 function applyLiveState(next){
  if(!next||next.code!==session?.code||!Number.isSafeInteger(next.version))return;
- if(busy){if(!realtime.queued||next.version>realtime.queued.version)realtime.queued=next;return}
+ if(busy){
+  if(pendingAction&&pendingAction.session===session&&next.ackActionId===pendingAction.id){
+   acknowledgeAction(pendingAction,next.ackRewardReceipt);applyState(next);return;
+  }
+  if(!realtime.queued||next.version>realtime.queued.version)realtime.queued=next;return;
+ }
  applyState(next);
 }
 function flushLiveState(){
@@ -747,7 +754,7 @@ async function connectLive(){
      $('server-status').textContent='Rust online';liveStatus('wss');
      realtime.ping=setInterval(()=>pingLive(socket),5000);pingLive(socket);
     }
-    const received=performance.now();syncServerClock(message.state.serverTimeMs,received-realtime.lastRtt,received);
+    const received=performance.now();syncServerClock(message.state.serverTimeMs,received-realtime.lastRtt,received,false);
     applyLiveState(message.state);return;
    }
    if(!realtime.ready){socket.close();return}
@@ -791,14 +798,14 @@ async function poll(force=false){
 }
 async function act(action,trigger=null,label='Proses…'){
  if(!session||!state)return false;if(busy){showActionError('Aksi sebelumnya masih diproses.');return false}
- clearActionError();busy=true;const active=session,clear=markButtonBusy(trigger,label);refreshMotionControls();
+ clearActionError();busy=true;const active=session,clear=markButtonBusy(trigger,label),p={id:uniqueId(),session:active,type:action.type,confirmed:false,receiptShown:false,chatNode:null};pendingAction=p;showPendingChat(p,action);refreshMotionControls();
  try{
-  const r=await api('/api/action/'+active.code,'POST',{actionId:uniqueId(),matchId:state.matchId,version:state.version,action},true);
+  const r=await api('/api/action/'+active.code,'POST',{actionId:p.id,matchId:state.matchId,version:state.version,action},true);
   if(session!==active)return false;
   if(r.left){resetSession();toast(inviteCode?'Undangan room '+inviteCode+' siap dibuka':'Kembali ke Home');return true}
-  if(r.rewardReceipt)beginRewardReceipt(r.rewardReceipt);applyState(r.state);return true;
- }catch(e){if(session===active){showActionError(e.message);if(e.status===401||e.status===404){resetSession();toast(e.message,true)}}return false}
- finally{busy=false;clear();flushLiveState();if(session&&state){refreshMotionControls();syncInventoryDetail()}poll()}
+  acknowledgeAction(p,r.rewardReceipt??r.state?.ackRewardReceipt);applyState(r.state);return true;
+ }catch(e){if(p.confirmed&&session===active)return true;if(session===active){showActionError(e.message);if(e.status===401||e.status===404){resetSession();toast(e.message,true)}}return false}
+ finally{clearPendingChat(p);if(pendingAction===p)pendingAction=null;busy=false;clear();flushLiveState();if(session&&state){refreshMotionControls();syncInventoryDetail()}poll()}
 }
 function renderRoom(){
  if(!state||!session)return;syncRoomClass();const me=state.players.find(x=>x.id===session.playerId);if(!me){resetSession();return}const lobby=state.phase==='lobby',end=state.phase==='game_over',isHost=state.hostId===me.id,myTurn=state.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited;const members=state.players.filter(roomMember),out=state.players.filter(p=>!roomMember(p));
@@ -831,6 +838,23 @@ function historyReader(feed){
  if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(r.follow)feed.scrollTop=feed.scrollHeight;r.height=feed.clientHeight}).observe(feed);
  return r;
 }
+// Event feed is structured with text nodes only. The original text stays
+// byte-for-byte equivalent for deduplication, scroll anchoring and screen readers.
+function historyEvent(text,live=false,latest=false){
+ const kind=/\broll [1-6]$/i.test(text)?'roll':/ular|snake|land mine|bom|freeze trap|mundur|overshoot/i.test(text)?'danger':/tangga|naik|membuka hardcore|^🔓/i.test(text)?'success':/mystery box|hadiah|inventory|menggunakan|gift|reward/i.test(text)?'reward':/giliran|turn|ready|bergabung|keluar|continue|host|pertandingan/i.test(text)?'status':'neutral';
+ const row=E('div','history-entry history-'+kind+(live?' live-entry':'')+(latest?' latest-highlight':''));
+ if(live)row.title=text;
+ const roll=/^(.*?) roll ([1-6])$/.exec(text);
+ if(roll){row.append(E('strong','history-name',roll[1]),document.createTextNode(' roll '),E('strong','history-number',roll[2]));return row}
+ const move=/^(.+?): (\d+) (→) (\d+) \((.+)\)$/.exec(text);
+ if(move){row.append(E('strong','history-name',move[1]),document.createTextNode(': '),E('strong','history-number',move[2]),document.createTextNode(' '+move[3]+' '),E('strong','history-number',move[4]),document.createTextNode(' ('+move[5]+')'));return row}
+ const namesByLength=(state?.players||[]).map(p=>p.profile.nickname).filter(Boolean).sort((a,b)=>b.length-a.length);
+ const name=namesByLength.find(n=>text.startsWith(n+' ')||text.startsWith(n+':'));
+ if(name){row.append(E('strong','history-name',name),document.createTextNode(text.slice(name.length)));return row}
+ const turnPrefix='Giliran ',turnName=text.startsWith(turnPrefix)?text.slice(turnPrefix.length):null;
+ if(turnName){row.append(document.createTextNode(turnPrefix),E('strong','history-name',turnName));return row}
+ row.textContent=text;return row;
+}
 function renderActivityLog(){
  const feed=$('activity-log'),reader=historyReader(feed),items=state.log||[],key=state.code;
  const old=Array.from(feed.children),fresh=feed.dataset.room!==key;
@@ -847,9 +871,9 @@ function renderActivityLog(){
  const removed=previous.slice(0,drop).reduce((sum,node)=>sum+node.getBoundingClientRect().height,0);
  const scroll=feed.scrollTop;
  previous.slice(0,drop).forEach(node=>node.remove());
- for(const item of items.slice(overlap))feed.append(E('div',item.startsWith('🔒')?'history-lock':item.startsWith('🔓')?'history-unlock':null,item));
+ for(const item of items.slice(overlap))feed.append(historyEvent(item));
  feed.scrollTop=atBottom?feed.scrollHeight:Math.max(0,scroll-removed);reader.follow=atBottom;reader.height=feed.clientHeight;
- const latest=items.slice(-2);$('latest-log').replaceChildren(...latest.map((item,i)=>E('div',i===latest.length-1?'latest-highlight':'',item)));
+ const latest=items.slice(-2);$('latest-log').replaceChildren(...latest.map((item,i)=>historyEvent(item,true,i===latest.length-1)));
 }
 // Cosmetic preferences never appear in a room action or profile payload.
 const DIE_DEFAULT=Object.freeze({shape:'rounded',color:'#e1c79c',material:'bone',pips:'round',pipColor:'auto'});
@@ -1160,6 +1184,7 @@ function followDieMesh(scene){
 
 function updateContinueTimer(){const deadline=state?.continueDeadline;$('result-timer').textContent=deadline?'Pilih dalam '+secondsRemaining(deadline)+' detik · tidak memilih = Exit':'';}
 function updateTimer(){
+ if(session&&state&&lastMotionGate!==sharedMotionLocked())refreshMotionControls();
  updateContinueTimer();updateRewardTimeout();
  const timer=$('timer'),deadline=state?.deadline;
  if(!deadline){timer.textContent='–';timer.classList.remove('timer-urgent');timer.removeAttribute('title');return}
@@ -1226,7 +1251,7 @@ function updateRewardTimeout(){
  el.classList.toggle('urgent',remaining<=5);
 }
 function canInspectInventory(me){
- return !!me&&!!session&&state?.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited&&!me.departed&&!state.pending;
+ return !!me&&!!session&&state?.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited&&!me.departed&&!state.pending&&!sharedMotionLocked();
 }
 function hideInventoryDetail(){
  const dialog=$('item-dialog');inventoryDetail=null;if(dialog.open)dialog.close();
@@ -1258,7 +1283,7 @@ function renderMatchResult(force=false){
  const dialog=$('result-dialog');
  if(!state||!session||state.phase!=='game_over'){if(dialog.open)dialog.close();resultShown=null;return}
  if(!force&&resultShown===state.matchId&&!dialog.open)return;
- if(boardCache.get($('game-board'))?.running||$('reward-dialog').open||rewardReceiptTransition)return;
+ if(boardCache.get($('game-board'))?.running||sharedMotionLocked()||$('reward-dialog').open||rewardReceiptTransition)return;
  const ids=[...state.rankings,...[...(state.forfeitRank||[])].reverse().filter(id=>!state.rankings.includes(id))];
  const top=state.players.find(p=>p.id===ids[0]),rank=ids.indexOf(session.playerId)+1;
  $('result-title').textContent=rank===1?'Kamu menang!':'Match selesai';
@@ -1341,13 +1366,29 @@ function openChatImage(img){
  $('media-large').src=img.src;$('media-large').alt=img.alt;
  if(!$('media-dialog').open)$('media-dialog').showModal();
 }
+function showPendingChat(p,action){
+ if(!['chat','emote','media'].includes(action.type))return;
+ const feed=$('chat-feed'),nearBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<75;
+ const me=state?.players.find(x=>x.id===session?.playerId),row=E('div','chat-item chat-pending');
+ row.dataset.pending='true';row.append(E('b',null,(me?.profile.avatar||'')+' '+profileText(me)));
+ if(action.type==='chat')row.append(E('span',null,action.text));
+ else if(action.type==='emote'){const img=E('img','chat-emote');img.alt=action.name;img.src='/emotes/'+action.name+'.gif';row.append(img)}
+ else if(attachment?.url){const img=E('img','chat-image');img.src=attachment.url;img.alt='Gambar menunggu kirim';row.append(img)}
+ else row.append(E('span',null,'GIF / WebP'));
+ row.append(E('small','chat-pending-label','Mengirim…'));p.chatNode=row;
+ feed.querySelector(':scope > .muted')?.remove();feed.append(row);if(nearBottom)feed.scrollTop=feed.scrollHeight;
+}
+function clearPendingChat(p){
+ if(!p?.chatNode)return;const feed=$('chat-feed');p.chatNode.remove();p.chatNode=null;
+ if(!feed.children.length&&!state?.chat.length)feed.append(E('div','muted','Chat masih kosong. Kirim pesan atau gambar!'));
+}
 function renderChat(){
  const newest=state.chat.length?state.chat.at(-1).id:0;if(newest===lastChat)return;lastChat=newest;
  const feed=$('chat-feed'),isBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<75;
  const ids=new Set(state.chat.map(c=>String(c.id))),activeMedia=new Set(state.chat.map(c=>c.mediaId).filter(Boolean));
- for(const node of Array.from(feed.children))if(!ids.has(node.dataset.chatId))node.remove();
+ for(const node of Array.from(feed.children))if(!node.dataset.pending&&!ids.has(node.dataset.chatId))node.remove();
  for(const [id,url] of mediaUrls)if(!activeMedia.has(id)){if($('media-large').src===url)$('media-dialog').close();URL.revokeObjectURL(url);mediaUrls.delete(id)}
- if(!state.chat.length){feed.append(E('div','muted','Chat masih kosong. Kirim pesan atau gambar!'));return}
+ if(!state.chat.length){if(!feed.querySelector('[data-pending]'))feed.append(E('div','muted','Chat masih kosong. Kirim pesan atau gambar!'));return}
  const existing=new Set(Array.from(feed.children).map(node=>node.dataset.chatId));
  for(const c of state.chat){
   if(existing.has(String(c.id)))continue;
@@ -1361,6 +1402,7 @@ function renderChat(){
   }
   feed.append(row);
  }
+ const pending=feed.querySelector('[data-pending]');if(pending)feed.append(pending);
  if(isBottom||feed.scrollHeight<feed.clientHeight+100)feed.scrollTop=feed.scrollHeight;
 }
 function drawQuickChat(){const el=$('quick-chats');el.replaceChildren();const custom=readLocal('rung-quick-chat',[]);for(const text of ['GG!','Aduh!','Nice!','Waduh ular 😂','Semangat!',...custom]){const b=E('button',null,text);b.addEventListener('click',()=>act({type:'chat',text},b,'Kirim…'));el.append(b)}const add=E('button',null,'+ Custom');add.addEventListener('click',()=>{const msg=prompt('Quick chat baru (maks. 40 karakter)', '');if(msg&&msg.trim()&&msg.trim().length<=40){custom.push(msg.trim());writeLocal('rung-quick-chat',custom.slice(-6));drawQuickChat();toast('Quick chat disimpan')}});el.append(add)}
@@ -1510,7 +1552,7 @@ function downloadReplay(){if(!replay)return;const url=URL.createObjectURL(new Bl
 function editProfile(){const p=state.players.find(p=>p.id===session.playerId).profile;$('edit-name').value=p.nickname;setSelect($('edit-avatar'),config.avatars);setSelect($('edit-shape'),config.shapes);$('edit-avatar').value=p.avatar;syncProfileColor('edit-color',p.color);$('edit-shape').value=p.shape;$('profile-dialog').showModal()}
 function requestRoll(){
  const me=state?.players.find(p=>p.id===session?.playerId),r=boardCache.get($('game-board'));
- if(!me||state.phase!=='pre_roll'||state.currentId!==me.id||me.winner||me.forfeited||busy||r?.running||document.querySelector('dialog[open]')||$('roll').disabled)return false;
+ if(!me||state.phase!=='pre_roll'||state.currentId!==me.id||me.winner||me.forfeited||busy||r?.running||sharedMotionLocked()||document.querySelector('dialog[open]')||$('roll').disabled)return false;
  document.body.classList.remove('drawer-chat','drawer-inventory');
  const pending=startRollAnticipation();
  return act({type:'roll'},null).finally(()=>{if(rollAnticipation===pending){stopRollAnticipation(pending);refreshMotionControls()}});

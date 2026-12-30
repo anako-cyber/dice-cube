@@ -49,13 +49,13 @@ with sync_playwright() as pw:
             else:p.locator('body').click(position={'x':5,'y':5});p.keyboard.press('Space')
         click()
         wait(p,"!!rollAnticipation")
-        p.wait_for_timeout(160)
+        p.wait_for_timeout(80)
         pending=show(p)
         assert len(held)==1,(width,kind,len(held))
         assert pending['pending'] and pending['disabled'] and pending['aria']=='true',pending
         assert pending['rolls']==prior['rolls'] and pending['value']==prior['value'],(prior,pending)
-        if motion=='full':assert pending['transform']!=prior['transform'],(width,prior,pending)
-        else:assert pending['transform']==prior['transform'],(prior,pending)
+        assert pending['transform']==prior['transform'], ('shared dice must not lead before server',prior,pending)
+        assert p.locator('#dice').evaluate("e=>e.classList.contains('roll-awaiting')"), pending
         assert not p.locator('#roll').evaluate("el=>el.classList.contains('action-pending')"), 'old generic spinner displayed'
         # All input methods share the same outstanding server action.
         p.evaluate("()=>{requestRoll();requestRoll();requestRoll()}")
@@ -73,7 +73,7 @@ with sync_playwright() as pw:
         assert slow['pending'] and 'server' in slow['label'] and slow['rolls']==prior['rolls'],slow
         held.pop(0).continue_()
         wait(p,f"state.rollNumber>{prior['rolls']}",10000)
-        wait(p,"!rollAnticipation&&!busy&&!boardCache.get($('game-board'))?.running",15000)
+        wait(p,"!rollAnticipation&&!busy&&!sharedMotionLocked()&&!boardCache.get($('game-board'))?.running",15000)
         final=show(p)
         assert final['rolls']>=prior['rolls']+1 and not final['pending'] and final['aria'] is None,final
         assert p.evaluate("Number($('dice').dataset.value)===([...(state.recentFrames||[])].reverse().find(f=>f.dice!=null)?.dice??state.dice)"),final
@@ -85,6 +85,6 @@ with sync_playwright() as pw:
         assert 'pilih hadiah' in cue['label'] and 'Bot' in cue['label'],cue
         if width<900:assert 'pilih hadiah' in cue['title'],cue
         assert not errors,errors
-        print(f'PASS {width}px {kind} ({motion}): immediate feedback before server, rejected action recovers, one roll, server face, reward waiting cue',flush=True)
+        print(f'PASS {width}px {kind} ({motion}): immediate press before server, no early die, rejected action recovers, one roll, server face, reward waiting cue',flush=True)
         p.close()
     browser.close()

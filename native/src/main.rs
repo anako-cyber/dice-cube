@@ -406,6 +406,24 @@ async fn action(
             "State berubah, sinkronkan dan coba kembali",
         ));
     }
+    // The client can show immediate press feedback, but cannot advance shared
+    // gameplay before the common presentation timeline has finished.
+    if room.motion_until_ms > now_ms()
+        && matches!(
+            &req.action,
+            Action::Roll {}
+                | Action::UseItem { .. }
+                | Action::Decision { .. }
+                | Action::ClearInventory {}
+                | Action::Continue {}
+                | Action::Rematch {}
+        )
+    {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "Gerakan masih berlangsung; tunggu sampai selesai",
+        ));
+    }
     let id = room.players[i].id.clone();
     let mut leave = false;
     let mut receipt: Option<RewardReceipt> = None;
@@ -500,6 +518,7 @@ async fn action(
     let ix = room.idx(&id).ok_or_else(|| bad("Pemain sudah tidak ada"))?;
     let p = &mut room.players[ix];
     p.action_ids.push_back(req.action_id);
+    p.action_receipt = receipt.clone();
     while p.action_ids.len() > 128 {
         p.action_ids.pop_front();
     }

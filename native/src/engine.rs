@@ -290,6 +290,8 @@ pub struct Player {
     #[serde(skip)]
     pub action_ids: VecDeque<String>,
     #[serde(skip)]
+    pub action_receipt: Option<RewardReceipt>,
+    #[serde(skip)]
     pub rate: VecDeque<u64>,
 }
 impl Player {
@@ -334,6 +336,7 @@ impl Player {
             trap_birth: None,
             anchor_birth: 0,
             action_ids: VecDeque::new(),
+            action_receipt: None,
             rate: VecDeque::new(),
         }
     }
@@ -376,6 +379,14 @@ pub struct Movement {
     pub to: u8,
     pub source: String,
 }
+// Server epoch schedule is shared by all viewers; it contains no secret or RNG.
+const MOTION_LEAD_MS: u64 = 280;
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MotionTiming {
+    pub start_at_ms: u64,
+    pub duration_ms: u64,
+}
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
@@ -386,6 +397,8 @@ pub struct Frame {
     pub dice: Option<u8>,
     pub current_id: Option<String>,
     pub roll_number: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub motion: Option<MotionTiming>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub movement: Option<Movement>,
 }
@@ -437,6 +450,7 @@ pub struct Room {
     pub chat: VecDeque<Chat>,
     pub pending: Option<Pending>,
     pub deadline: u64,
+    pub motion_until_ms: u64,
     pub version: u64,
     pub match_id: String,
     pub continue_deadline: u64,
@@ -490,6 +504,7 @@ impl Room {
             chat: VecDeque::new(),
             pending: None,
             deadline: 0,
+            motion_until_ms: 0,
             version: 1,
             match_id: random_token(),
             continue_deadline: 0,
@@ -656,6 +671,11 @@ impl Room {
         v["currentId"] = serde_json::json!(self.current_id());
         v["replayCount"] = serde_json::json!(self.replay.len());
         v["recentFrames"] = serde_json::json!(self.recent_frames);
+        if let Some(p) = self.players.iter().find(|p| p.id == viewer) {
+            // Only the authenticated requester receives its own acknowledgement/receipt.
+            v["ackActionId"] = serde_json::json!(p.action_ids.back());
+            v["ackRewardReceipt"] = serde_json::json!(p.action_receipt);
+        }
         if let Some(players) = v["players"].as_array_mut() {
             for p in players {
                 p["inventoryCount"] =
@@ -695,6 +715,89 @@ impl Room {
 
     // The client gets a bounded, ordered, authoritative motion timeline.
     // It never generates or mutates gameplay state.
+    fn motion_timing(&mut self, text: &str, movement: Option<&Movement>) -> Option<MotionTiming> {
+        let previous = self.recent_frames.back();
+        let new_roll = self.roll_number > 0
+            && self.dice.is_some()
+            && previous.is_none_or(|f| f.roll_number < self.roll_number);
+        let fx = (text.contains("Mystery Box") && text.contains("memperoleh"))
+            || text.contains("Freeze Trap aktif")
+            || text.starts_with("🔓")
+            || text.contains("memblokir")
+            || text
+                .rsplit_once(" menggunakan ")
+                .is_some_and(|(_, item)| ITEMS.contains(&item));
+        if !new_roll && movement.is_none() && !fx {
+            return None;
+        }
+        // A swap pair starts together, not one pawn after another.
+        if let Some(m) = movement.filter(|m| m.source == "Swap") {
+            if let Some(f) = previous {
+                if let Some(other) = &f.movement {
+                    if other.source == "Swap"
+                        && m.from == other.to
+                        && m.to == other.from
+                        && m.player_id != other.player_id
+                    {
+                        if let Some(timing) = f.motion {
+                            return Some(timing);
+                        }
+                    }
+                }
+            }
+        }
+        let base = if new_roll {
+            640.0
+        } else if let Some(m) = movement {
+            fn point(n: u8) -> (f64, f64) {
+                if n == 0 {
+                    return (50.0, 985.0);
+                }
+                let row = (n - 1) / 10;
+                let offset = (n - 1) % 10;
+                let col = if row % 2 == 1 { 9 - offset } else { offset };
+                (
+                    f64::from(col) * 100.0 + 50.0,
+                    f64::from(9 - row) * 100.0 + 50.0,
+                )
+            }
+            let a = point(m.from);
+            let b = point(m.to);
+            let distance = (b.0 - a.0).hypot(b.1 - a.1);
+            match m.source.as_str() {
+                "dice" => 205.0 * f64::from(m.from.abs_diff(m.to).max(1)),
+                "Ular" => (1120.0 * distance / 620.0).clamp(790.0, 1580.0),
+                "Tangga" => (730.0 * distance / 580.0).clamp(530.0, 1000.0),
+                "Teleport" => 440.0,
+                "Swap" => 520.0,
+                "Land Mine" => 820.0,
+                _ => 540.0,
+            }
+        } else {
+            0.0
+        };
+        let factor = match self.settings.tempo {
+            Tempo::Relaxed => 1.75,
+            Tempo::Normal => 1.25,
+            Tempo::Fast => 0.9,
+        };
+        let duration_ms = (base * factor).round() as u64;
+        let start_at_ms = self
+            .motion_until_ms
+            .max(now_ms().saturating_add(MOTION_LEAD_MS));
+        let settle = if movement.is_some() && self.settings.tempo == Tempo::Relaxed {
+            110
+        } else {
+            0
+        };
+        self.motion_until_ms = start_at_ms
+            .saturating_add(duration_ms)
+            .saturating_add(settle);
+        Some(MotionTiming {
+            start_at_ms,
+            duration_ms,
+        })
+    }
     fn record_event(&mut self, text: String, movement: Option<Movement>) {
         self.version += 1;
         self.log.push_back(text.clone());
@@ -702,6 +805,7 @@ impl Room {
             self.log.pop_front();
         }
         if self.phase != "lobby" {
+            let motion = self.motion_timing(&text, movement.as_ref());
             let frame = Frame {
                 seq: self.version,
                 turn: self.turn,
@@ -714,6 +818,7 @@ impl Room {
                 dice: self.dice,
                 current_id: self.current_id(),
                 roll_number: self.roll_number,
+                motion,
                 movement,
             };
             if self.recent_frames.len() >= 48 {
@@ -745,6 +850,7 @@ impl Room {
         self.phase = "pre_roll".into();
         self.dice = None;
         self.roll_number = 0;
+        self.motion_until_ms = 0;
         self.friendly_fire = 0;
         self.bombs.clear();
         self.freeze_traps.clear();
@@ -1126,44 +1232,20 @@ impl Room {
     }
     // A completed authoritative action can contain several visual moves. Give
     // the next turn/decision its full clock after a bounded animation allowance.
-    fn extend_motion_deadline(&mut self, since: u64, rolled: bool) {
-        if self.deadline == 0 || self.phase == "game_over" {
+    fn extend_motion_deadline(&mut self, since: u64, _rolled: bool) {
+        if self.deadline == 0
+            || self.phase == "game_over"
+            || !self
+                .recent_frames
+                .iter()
+                .any(|f| f.seq > since && f.motion.is_some())
+        {
             return;
         }
-        let mut base_ms = if rolled { 640u64 } else { 0 };
-        let mut movements = 0u64;
-        for frame in self.recent_frames.iter().filter(|f| f.seq > since) {
-            if let Some(m) = &frame.movement {
-                movements += 1;
-                base_ms += match m.source.as_str() {
-                    "dice" => 205 * u64::from(m.from.abs_diff(m.to)),
-                    "Ular" => 1580,
-                    "Tangga" => 1000,
-                    "Land Mine" => 820,
-                    "Teleport" => 440,
-                    "Swap" => 520,
-                    _ => 540,
-                };
-            }
-        }
-        if base_ms == 0 {
-            return;
-        }
-        let percent = match self.settings.tempo {
-            Tempo::Relaxed => 175,
-            Tempo::Normal => 125,
-            Tempo::Fast => 90,
-        };
-        let settle = if self.settings.tempo == Tempo::Relaxed {
-            110 * movements
-        } else {
-            0
-        };
-        // 800 ms poll allowance; long catch-up chains snap safely on clients.
-        let seconds = (base_ms * percent / 100 + settle + 800)
-            .div_ceil(1000)
-            .min(12);
-        self.deadline = self.deadline.saturating_add(seconds);
+        // Give every participant the same full decision/turn clock after the
+        // authoritative presentation schedule (including the shared lead time).
+        let remaining = self.motion_until_ms.saturating_sub(now_ms());
+        self.deadline = self.deadline.saturating_add(remaining.div_ceil(1000));
     }
     pub fn roll(&mut self, i: usize) -> Result<(), String> {
         if !self.can_roll(i) {
@@ -1718,6 +1800,7 @@ impl Room {
         self.continued_session = true;
         self.continue_deadline = 0;
         self.deadline = 0;
+        self.motion_until_ms = 0;
         self.pending = None;
         self.current = 0;
         self.queue.clear();
@@ -1759,7 +1842,11 @@ impl Room {
         if self.phase == "lobby" {
             return;
         }
-        if self.phase == "game_over" || self.deadline == 0 || t < self.deadline {
+        if self.phase == "game_over"
+            || self.deadline == 0
+            || t < self.deadline
+            || t.saturating_mul(1000) < self.motion_until_ms
+        {
             return;
         }
         if let Some(p) = self.pending.clone() {
@@ -1861,6 +1948,82 @@ mod tests {
         r.join(p).unwrap();
         r.start(0).unwrap();
         r
+    }
+    #[test]
+    fn shared_motion_timeline_and_private_ack() {
+        let mut r = room(false, false);
+        let current = r.current;
+        let viewer = r.players[current].id.clone();
+        let other = r.players[(current + 1) % 2].id.clone();
+        let start = now_ms();
+        r.roll_inner(current, Some(4));
+        let a = r.snapshot_for(&viewer);
+        let b = r.snapshot_for(&other);
+        assert_eq!(a["recentFrames"], b["recentFrames"]);
+        let frames = &r.recent_frames;
+        let first = frames
+            .iter()
+            .find(|f| f.roll_number == 1 && f.motion.is_some())
+            .unwrap();
+        let dice = first.motion.unwrap();
+        assert!(dice.start_at_ms >= start + MOTION_LEAD_MS);
+        assert_eq!(dice.duration_ms, 1120);
+        let movement = frames
+            .iter()
+            .find(|f| f.movement.is_some())
+            .unwrap()
+            .motion
+            .unwrap();
+        assert!(movement.start_at_ms >= dice.start_at_ms + dice.duration_ms);
+        assert!(r.motion_until_ms >= movement.start_at_ms + movement.duration_ms);
+        r.players[current]
+            .action_ids
+            .push_back("private-action".into());
+        r.players[current].action_receipt = Some(RewardReceipt {
+            outcome: "kept".into(),
+            item: "sealed".into(),
+            source: "Lucky".into(),
+            number: 1,
+            remaining: 0,
+            detail: "Inventory 1/3".into(),
+        });
+        assert_eq!(r.snapshot_for(&viewer)["ackActionId"], "private-action");
+        assert_eq!(
+            r.snapshot_for(&viewer)["ackRewardReceipt"]["item"],
+            "sealed"
+        );
+        assert!(r.snapshot_for(&other)["ackActionId"].is_null());
+        assert!(r.snapshot_for(&other)["ackRewardReceipt"].is_null());
+    }
+    #[test]
+    fn simultaneous_swap_uses_one_shared_time_window() {
+        let mut r = room(true, false);
+        let a = r.players[0].id.clone();
+        let b = r.players[1].id.clone();
+        r.record_event(
+            "swap a".into(),
+            Some(Movement {
+                player_id: a,
+                from: 15,
+                to: 35,
+                source: "Swap".into(),
+            }),
+        );
+        let first = r.recent_frames.back().unwrap().motion.unwrap();
+        let end = r.motion_until_ms;
+        r.record_event(
+            "swap b".into(),
+            Some(Movement {
+                player_id: b,
+                from: 35,
+                to: 15,
+                source: "Swap".into(),
+            }),
+        );
+        let second = r.recent_frames.back().unwrap().motion.unwrap();
+        assert_eq!(first.start_at_ms, second.start_at_ms);
+        assert_eq!(first.duration_ms, second.duration_ms);
+        assert_eq!(end, r.motion_until_ms);
     }
     #[test]
     fn maps_valid() {
