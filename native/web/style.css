@@ -692,8 +692,8 @@ body.in-room .dice:is([data-die-shape=crystal],[data-die-low-contrast=true]):not
  body.game-active .rank-panel{flex:0 0 clamp(62px,10.5dvh,88px);max-height:none;overflow-y:auto}
  body.game-active .game-left .history-panel{min-height:80px}
 }
-body.in-room .history-panel .log{display:flex;flex-direction:column}
-body.in-room .history-panel .log::before{content:"";flex:1 0 auto}
+/* Short history starts at the top; appended rows scroll only after overflow. */
+body.in-room .history-panel .log{display:flex;flex-direction:column;justify-content:flex-start}
 body.in-room .history-panel .log>div{flex:0 0 auto}
 @media(max-width:899px){
  body.in-room .rank-panel{order:3}
