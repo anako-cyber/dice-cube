@@ -1054,3 +1054,23 @@ body.in-room #game-board.start-flight{overflow:visible}
 .mine-burst-ring{position:absolute;left:calc(var(--burst-size)/-2);top:calc(var(--burst-size)/-2);width:var(--burst-size);height:var(--burst-size);border-radius:50%;background:radial-gradient(circle,#fff4b3 0%,#f9c54b 31%,#ef7041 58%,#b94728aa 72%,transparent 75%);border:1px solid #ffda7c;opacity:0}
 .mine-spark{position:absolute;left:-2px;top:-2px;width:4px;height:4px;border-radius:50%;background:#ffda72;box-shadow:0 0 2px #fb7138;opacity:0}
 .mine-spark:nth-child(even){background:#f0753b}
+
+/* Pawn identity stays local to the avatar. Effect badges overlap its edge,
+   never take up space in the detached name label. */
+.motion-token>.pawn-tether{display:none!important}
+.motion-token>.pawn-effects,.start-pawn .hardcore-avatar>.pawn-effects{position:absolute;left:75%;top:4%;margin:0;transform:translate(-30%,-35%);gap:1px;z-index:4;pointer-events:none;max-width:38px;flex-wrap:wrap;justify-content:flex-start}
+.motion-token>.pawn-effects:empty,.start-pawn .hardcore-avatar>.pawn-effects:empty{display:none}
+.motion-token>.pawn-effects .pawn-effect-badge,.motion-token>.pawn-effects .pawn-effect-more,.start-pawn .pawn-effects .pawn-effect-badge,.start-pawn .pawn-effects .pawn-effect-more{font-size:7px;min-height:10px;padding:1px;gap:0;border-radius:3px}
+.motion-token>.pawn-effects .pawn-effect-icon,.motion-token>.pawn-effects .pawn-effect-count,.start-pawn .pawn-effects .pawn-effect-icon,.start-pawn .pawn-effects .pawn-effect-count{font-size:7px}
+.start-pawn .hardcore-avatar{position:relative;overflow:visible}
+.pawn-effects .visual-fading,.board .board-item.visual-fading{animation:visual-fade-out .26s ease-out both;pointer-events:none}
+@keyframes visual-fade-out{from{opacity:1}to{opacity:0}}
+.board .board-item-symbol{transition:opacity .24s ease-out,filter .24s ease-out}
+.board .board-item.unarmed .board-item-symbol{opacity:.42;filter:saturate(.45)}
+.board .board-item[data-armed="false"] .board-item-badge{border-style:solid}
+.trap-arm-lock{display:none!important}
+body.in-room #start-tokens{padding-left:0;overflow-y:visible}
+.start-podium-fixed{flex:0 0 calc(10% - 2px);height:24px;min-width:0;justify-content:center;gap:1px;align-items:center;border:1px solid #b69360;border-bottom:3px solid #30271d;border-radius:5px;background:linear-gradient(180deg,#69543c,#382c20);font-size:6.5px}
+.start-podium-fixed b{font-size:8px;padding:1px 2px}
+@media(max-width:540px){.start-podium-fixed span{display:none}.start-podium-fixed b{padding:2px 4px}.start-pawn .pawn-name{max-width:35px}.start-pawn{max-width:calc((90% - 30px)/6);padding:2px;gap:2px;min-width:0}}
+@media(prefers-reduced-motion:reduce){.pawn-effects .visual-fading,.board .board-item.visual-fading{animation:none!important}.board .board-item-symbol{transition:none!important}}

@@ -87,6 +87,7 @@ with sync_playwright() as pw:
         assert p.locator('#start-tokens .start-flight-placeholder').count()==0
         assert p.locator('#start-tokens .start-pawn').count()==6
         assert p.locator('#game-board .mine-burst').count()==0
+        wait(p,"!document.querySelector('#game-board .board-item.visual-fading')")
         assert p.locator('#game-board .cell[data-pos="1"] .bomb').count()==0
         assert p.evaluate("Array.from($('start-tokens').querySelectorAll('.start-pawn')).map(x=>x.dataset.playerId).join(',')===railBefore.join(',')")
         if width in (1440,390):

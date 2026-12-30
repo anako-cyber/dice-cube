@@ -260,6 +260,7 @@ pub struct Player {
     pub break_ladder: u8,
     pub freeze: u8,
     pub extra: u8,
+    pub extra_next: u8,
     pub anchor: bool,
     pub charm: u8,
     pub heavy: u8,
@@ -320,6 +321,7 @@ impl Player {
             break_ladder: 0,
             freeze: 0,
             extra: 0,
+            extra_next: 0,
             anchor: false,
             charm: 0,
             heavy: 0,
@@ -353,7 +355,7 @@ impl Player {
         !self.winner && self.member()
     }
 }
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Trap {
     pub owner_id: String,
@@ -394,6 +396,13 @@ pub struct MotionTiming {
     pub start_at_ms: u64,
     pub duration_ms: u64,
 }
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardItems {
+    pub boxes: Vec<u8>,
+    pub bombs: BTreeMap<u8, Trap>,
+    pub freeze_traps: BTreeMap<u8, Trap>,
+}
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
@@ -408,6 +417,8 @@ pub struct Frame {
     pub motion: Option<MotionTiming>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub movement: Option<Movement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board_items: Option<BoardItems>,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -475,6 +486,8 @@ pub struct Room {
     #[serde(skip)]
     recent_frames: VecDeque<Frame>,
     #[serde(skip)]
+    presented_items: Option<BoardItems>,
+    #[serde(skip)]
     pub media: BTreeMap<String, Media>,
     #[serde(skip)]
     queue: VecDeque<Reward>,
@@ -484,8 +497,6 @@ pub struct Room {
     acted: bool,
     #[serde(skip)]
     action_count: u8,
-    #[serde(skip)]
-    extra_count: u8,
     #[serde(skip)]
     pub touched: u64,
 }
@@ -523,12 +534,12 @@ impl Room {
             current: 0,
             replay: vec![],
             recent_frames: VecDeque::with_capacity(48),
+            presented_items: None,
             media: BTreeMap::new(),
             queue: VecDeque::new(),
             resume_roll: false,
             acted: false,
             action_count: 0,
-            extra_count: 0,
             touched: now(),
         };
         for n in 0..r.settings.bots {
@@ -738,7 +749,7 @@ impl Room {
                 || text.contains("memblokir")
                 || text.starts_with("Land Mine meledak")
                 || text.starts_with("Friendly Fire aktif pada")
-                || text.ends_with(" kehilangan satu roll karena Freeze")
+                || text.ends_with(" kehilangan satu giliran karena Freeze")
                 || text.starts_with("Double Dice: kesempatan roll ekstra")
                 || text.starts_with("Reverse Dice aktif")
                 || text.starts_with("Heavy Dice aktif")
@@ -811,11 +822,22 @@ impl Room {
         let start_at_ms = self
             .motion_until_ms
             .max(now_ms().saturating_add(MOTION_LEAD_MS));
-        let settle = if movement.is_some() && self.settings.tempo == Tempo::Relaxed {
+        let mut settle = if movement.is_some() && self.settings.tempo == Tempo::Relaxed {
             110
         } else {
             0
         };
+        if movement.is_some_and(|m| m.from == 0 && m.to != 0) {
+            let waiting = self
+                .players
+                .iter()
+                .filter(|p| p.member() && p.position == 0)
+                .count() as u64;
+            // All viewers use the same start epoch; leave enough time for the
+            // single-file podium queue, without slowing the actual first hop.
+            let rail_duration = 72 + 190 * waiting;
+            settle = settle.max(rail_duration.saturating_sub(duration_ms));
+        }
         self.motion_until_ms = start_at_ms
             .saturating_add(duration_ms)
             .saturating_add(settle);
@@ -833,7 +855,18 @@ impl Room {
         }
         if self.phase != "lobby" {
             let motion = self.motion_timing(&text, movement.as_ref());
-            let frame = Frame {
+            let items = BoardItems {
+                boxes: self.boxes.clone(),
+                bombs: self.bombs.clone(),
+                freeze_traps: self.freeze_traps.clone(),
+            };
+            let board_items = if self.presented_items.as_ref() != Some(&items) {
+                self.presented_items = Some(items.clone());
+                Some(items)
+            } else {
+                None
+            };
+            let mut frame = Frame {
                 seq: self.version,
                 turn: self.turn,
                 text,
@@ -847,12 +880,14 @@ impl Room {
                 roll_number: self.roll_number,
                 motion,
                 movement,
+                board_items,
             };
             if self.recent_frames.len() >= 48 {
                 self.recent_frames.pop_front();
             }
             self.recent_frames.push_back(frame.clone());
             if self.replay.len() < 20_000 {
+                frame.board_items = None;
                 self.replay.push(frame);
             }
         }
@@ -886,6 +921,7 @@ impl Room {
         self.forfeit_rank.clear();
         self.replay.clear();
         self.recent_frames.clear();
+        self.presented_items = None;
         self.queue.clear();
         self.pending = None;
         self.continue_deadline = 0;
@@ -906,6 +942,7 @@ impl Room {
             p.break_ladder = 0;
             p.freeze = 0;
             p.extra = 0;
+            p.extra_next = 0;
             p.anchor = false;
             p.charm = 0;
             p.heavy = 0;
@@ -1038,7 +1075,6 @@ impl Room {
         }
         self.acted = false;
         self.action_count = 0;
-        self.extra_count = 0;
         self.dice = None;
         self.resume_roll = false;
         self.players[self.current].turns += 1;
@@ -1051,28 +1087,25 @@ impl Room {
             "Giliran {}",
             self.players[self.current].profile.nickname
         ));
-        self.skip_if_frozen();
-    }
-    fn skip_if_frozen(&mut self) {
-        // Each pending freeze skips just one available opportunity.
-        while self.phase == "pre_roll"
-            && self.players[self.current].active()
-            && self.players[self.current].freeze > 0
-        {
+        // Personal-turn effects are consumed only when a new turn starts.
+        // A Freeze obtained during the current turn never cancels that turn.
+        if self.players[self.current].freeze > 0 {
             let i = self.current;
             self.players[i].freeze -= 1;
             self.players[i].skipped += 1;
             self.note(format!(
-                "{} kehilangan satu roll karena Freeze",
+                "{} kehilangan satu giliran karena Freeze",
                 self.players[i].profile.nickname
             ));
-            if self.players[i].extra > 0 {
-                self.players[i].extra -= 1;
-                self.set_pre_roll();
-            } else {
-                self.end_turn();
-                return;
-            }
+            self.end_turn();
+            return;
+        }
+        // Keep queued Double Dice through a frozen turn; it activates on the
+        // next playable personal turn, never on the turn it was acquired.
+        let p = &mut self.players[self.current];
+        p.extra = std::mem::take(&mut p.extra_next).min(8);
+        if p.extra > 0 {
+            self.note("Double Dice: kesempatan roll ekstra aktif".into());
         }
     }
     fn end_turn(&mut self) {
@@ -1131,6 +1164,7 @@ impl Room {
         self.players[i].winner = true;
         self.players[i].locked = false;
         self.players[i].extra = 0;
+        self.players[i].extra_next = 0;
         if self.rankings.is_empty() {
             self.players[i].wins += 1;
         }
@@ -1429,13 +1463,11 @@ impl Room {
                 self.players[self.current].extra -= 1;
                 self.set_pre_roll();
                 self.note("Double Dice: kesempatan roll ekstra".into());
-                self.skip_if_frozen();
             } else {
                 self.end_turn();
             }
         } else {
             self.set_pre_roll();
-            self.skip_if_frozen();
         }
     }
     fn remaining_rewards(&self, i: usize) -> usize {
@@ -1505,14 +1537,15 @@ impl Room {
             }
             "freeze" => {
                 if p.freeze > 0 {
-                    "Self Freeze · satu kesempatan roll hilang".into()
+                    "Self Freeze · giliran pribadi berikutnya dilewati".into()
                 } else {
                     "Efek Freeze diselesaikan server".into()
                 }
             }
             "land-mine" => format!("Land Mine · petak {}", p.position),
+            "double-dice" => "Double Dice · aktif pada giliran pribadi berikutnya".into(),
             "reverse-dice" | "break-ladders" | "heavy-dice" | "lucky-charm" | "friendly-fire"
-            | "double-dice" | "anchor" | "cleanse" => "Efek item diterapkan.".into(),
+            | "anchor" | "cleanse" => "Efek item diterapkan.".into(),
             _ => "Item dipakai.".into(),
         }
     }
@@ -1671,10 +1704,7 @@ impl Room {
             }
             "reverse-dice" => self.players[i].reverse = self.players[i].reverse.max(2),
             "double-dice" => {
-                if self.extra_count < 8 {
-                    self.players[i].extra += 1;
-                    self.extra_count += 1;
-                }
+                self.players[i].extra_next = self.players[i].extra_next.saturating_add(1).min(8);
             }
             "land-mine" => {
                 if p == 0
@@ -1744,7 +1774,7 @@ impl Room {
             }
         } else {
             self.players[i].freeze = self.players[i].freeze.saturating_add(1);
-            self.note("Self Freeze: kehilangan satu roll".into());
+            self.note("Self Freeze: giliran pribadi berikutnya dilewati".into());
         }
     }
     fn migrate_host(&mut self) {
@@ -2254,6 +2284,47 @@ mod tests {
         );
     }
     #[test]
+    fn self_freeze_and_double_dice_defer_to_personal_turn() {
+        let mut r = room(true, false);
+        let i = r.current;
+        r.players[i].position = 10;
+        r.apply_item(i, "freeze", Some("self"));
+        r.apply_item(i, "double-dice", None);
+        r.process_queue();
+        assert!(r.can_roll(i));
+        assert_eq!(r.players[i].extra, 0);
+        assert_eq!(r.players[i].extra_next, 1);
+        assert_eq!(r.players[i].freeze, 1);
+        let previous = r.players[i].turns;
+        r.end_turn();
+        assert_ne!(r.current, i);
+        r.end_turn(); // i's frozen turn is skipped automatically
+        assert_ne!(r.current, i);
+        assert_eq!(r.players[i].skipped, 1);
+        assert_eq!(r.players[i].turns, previous + 1);
+        assert_eq!(r.players[i].extra_next, 1);
+        r.end_turn();
+        assert_eq!(r.current, i);
+        assert_eq!(r.players[i].extra, 1);
+        assert_eq!(r.players[i].extra_next, 0);
+    }
+    #[test]
+    fn board_item_timeline_records_arming_at_owner_departure() {
+        let mut r = room(true, false);
+        let i = r.current;
+        r.players[i].position = 40;
+        r.map.snakes.remove(&40);
+        r.bombs.remove(&40);
+        r.apply_item(i, "land-mine", None);
+        let before = r.recent_frames.back().unwrap().board_items.as_ref().unwrap();
+        assert!(!before.bombs[&40].armed);
+        r.step(i, 43, "dice");
+        let frame = r.recent_frames.back().unwrap();
+        assert_eq!(frame.movement.as_ref().unwrap().from, 40);
+        assert!(frame.board_items.as_ref().unwrap().bombs[&40].armed);
+        assert!(r.replay.last().unwrap().board_items.is_none());
+    }
+    #[test]
     fn old_powerups_and_counters() {
         let mut r = room(true, false);
         r.map.ladders.clear();
@@ -2277,7 +2348,8 @@ mod tests {
         r.apply_item(i, "shield-trap", None);
         assert!((1..=2).contains(&r.players[i].trap_shield));
         r.apply_item(i, "double-dice", None);
-        assert_eq!(r.players[i].extra, 1);
+        assert_eq!(r.players[i].extra_next, 1);
+        assert_eq!(r.players[i].extra, 0);
         r.apply_item(i, "friendly-fire", None);
         assert!((5..=16).contains(&r.friendly_fire));
         r.players[j].position = 35;

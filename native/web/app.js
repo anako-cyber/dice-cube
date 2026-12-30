@@ -7,11 +7,11 @@ const names={
  'shield-trap':['⚙️','Shield Trap','Lindungi dari Land Mine dan Freeze Trap selama 1–2 personal turn.'],
  'swap-place':['🔀','Swap Place','Tukar posisi dengan target acak yang sah. Winner dan Anchor tidak dipilih.'],
  'teleport':['🌀','Teleport','Maju maksimal 30 atau mundur maksimal 50; tujuan langsung maksimum 90.'],
- 'freeze':['🧊','Freeze','50:50 acak setelah dipakai: Self Freeze (skip 1 giliran) atau pasang Freeze Trap. Jika petak tidak sah, Self Freeze.'],
+ 'freeze':['🧊','Freeze','50:50 acak setelah dipakai: Self Freeze (skip giliran pribadi berikutnya) atau pasang Freeze Trap. Jika petak tidak sah, Self Freeze.'],
  'break-ladders':['🪜','Break Ladders','Tidak dapat naik tangga selama dua roll berikutnya.'],
  'gravity':['↕️','Gravity','Arah tersembunyi; saat dipakai, efek dan jarak diacak hingga 35 petak.'],
  'reverse-dice':['↩️','Reverse Dice','Dadu bergerak mundur selama 2 roll.'],
- 'double-dice':['🎲','Double Dice','Dapat satu roll tambahan terpisah; masing-masing bisa memicu Lucky Box.'],
+ 'double-dice':['🎲','Double Dice','Satu roll tambahan pada giliran pribadi berikutnya; jika Freeze, simpan sampai giliran yang bisa dimainkan.'],
  'land-mine':['💣','Land Mine','Pasang bom di petak saat ini; aktif setelah ditinggalkan, korban mundur 10.'],
  'dash':['⚡','Dash','Maju 3–8 petak, maksimum langsung 94. Tidak membuka Hardcore Lock.'],
  'anchor':['⚓','Anchor','Cegah menjadi target Swap sampai awal giliran sendiri berikutnya.'],
@@ -171,7 +171,7 @@ function lockBadge(){const badge=E('span','hardcore-lock-badge','🔒');badge.se
 function hardcoreAvatar(p,locked){const wrap=E('span','hardcore-avatar'+(locked?' hardcore-locked':''));wrap.append(token(p),lockBadge());wrap.title=(p.nickname||'Player')+(locked?' · Hardcore terkunci':'');return wrap}
 function pawnName(p,locked=false){const name=E('span','pawn-name'+(locked?' pawn-name-locked':''),p.nickname||'Player');name.title=(p.nickname||'Player')+(locked?' · Hardcore terkunci':'');name.setAttribute('aria-label',name.title);name.style.setProperty('--pawn-color',p.color);return name}
 const EFFECT_BADGES=[
- ['freeze','freeze','kesempatan roll terlewati'],['reverse','reverse-dice','roll'],['breakLadder','break-ladders','roll'],
+ ['freeze','freeze','giliran pribadi berikutnya terlewati'],['reverse','reverse-dice','roll'],['breakLadder','break-ladders','roll'],
  ['heavy','heavy-dice','roll'],['shield','shield','giliran pemilik'],['trapShield','shield-trap','giliran pemilik'],
  ['anchor','anchor','hingga awal giliran berikutnya'],['charm','lucky-charm','roll'],['extra','double-dice','roll tambahan']
 ];
@@ -179,7 +179,7 @@ function activeEffects(player,global=0){
  if(!player||player.winner||!roomMember(player))return [];
  const effects=[];
  if(global>0)effects.push({id:'friendly-fire',count:global,unit:'giliran global'});
- for(const [field,id,unit] of EFFECT_BADGES){const count=Number(player[field])||0;if(count>0)effects.push({id,count,unit})}
+ for(const [field,id,unit] of EFFECT_BADGES){const count=(Number(player[field])||0)+(field==='extra'?(Number(player.extraNext)||0):0);if(count>0)effects.push({id,count,unit:field==='extra'&&player.extraNext&&!player.extra?'roll tambahan giliran berikutnya':unit})}
  return effects;
 }
 function effectDescription({id,count,unit}){return names[id][1]+' · '+(id==='anchor'?unit:count+' '+unit)}
@@ -189,20 +189,29 @@ function effectBadge(effect){
  const icon=E('span','pawn-effect-icon',names[id][0]);icon.setAttribute('aria-hidden','true');
  el.append(icon,E('b','pawn-effect-count',String(count)));return el;
 }
+// Keep the same badge nodes so disappearing effects fade rather than blink.
+function fadeRemove(el,ms=280){
+ if(el.classList.contains('visual-fading'))return;
+ if(gameMotionReduced()||document.hidden){el.remove();return}
+ el.classList.add('visual-fading');el.setAttribute('aria-hidden','true');
+ setTimeout(()=>{if(el.classList.contains('visual-fading'))el.remove()},ms);
+}
 function updatePawnEffects(strip,player,global=0){
- const effects=activeEffects(player,global),key=effects.map(e=>e.id+':'+e.count).join(',');
+ const effects=activeEffects(player,global),key=effects.map(e=>e.id+':'+e.count+':'+e.unit).join(',');
  if(strip.dataset.key===key)return;
- const prior=new Map(Array.from(strip.querySelectorAll('[data-effect]')).map(el=>[el.dataset.effect,el.dataset.remaining]));
- strip.dataset.key=key;strip.classList.toggle('hidden',!effects.length);
- strip.title=effects.map(effectDescription).join(' | ');strip.setAttribute('aria-label',strip.title||'Tidak ada efek aktif');
- // At most three chips. Full status remains readable in the Players card.
- const shown=effects.length<=3?effects:effects.slice(0,2);strip.replaceChildren(...shown.map(e=>{const chip=effectBadge(e);if(!prior.has(e.id)||prior.get(e.id)!==String(e.count))chip.classList.add('pawn-effect-changed');return chip}));
- if(effects.length>3){const rest=effects.slice(2),more=E('span','pawn-effect-more','+'+rest.length);more.title=rest.map(effectDescription).join(' | ');more.setAttribute('aria-label',more.title);strip.append(more)}
+ strip.dataset.key=key;strip.title=effects.map(effectDescription).join(' | ');strip.setAttribute('aria-label',strip.title||'Tidak ada efek aktif');
+ const ranked=[...effects].sort((a,b)=>({shield:0,'shield-trap':1,'friendly-fire':2}[a.id]??3)-({shield:0,'shield-trap':1,'friendly-fire':2}[b.id]??3));
+ const shown=ranked.length<=3?ranked:ranked.slice(0,2),desired=new Set(shown.map(e=>e.id));
+ if(effects.length>3)desired.add('more');
+ for(const old of [...strip.children])if(!desired.has(old.dataset.effect))fadeRemove(old);
+ for(const e of shown){let chip=[...strip.children].find(x=>x.dataset.effect===e.id);if(!chip){chip=effectBadge(e);chip.classList.add('pawn-effect-changed');strip.append(chip)}
+  chip.classList.remove('visual-fading');chip.removeAttribute('aria-hidden');chip.dataset.remaining=String(e.count);chip.title=effectDescription(e);chip.setAttribute('aria-label',chip.title);chip.querySelector('.pawn-effect-count').textContent=String(e.count);
+ }
+ if(effects.length>3){const rest=ranked.slice(2);let more=strip.querySelector('[data-effect="more"]');if(!more){more=E('span','pawn-effect-more');more.dataset.effect='more';strip.append(more)}more.classList.remove('visual-fading');more.removeAttribute('aria-hidden');more.textContent='+'+rest.length;more.title=rest.map(effectDescription).join(' | ');more.setAttribute('aria-label',more.title)}
+ strip.classList.remove('hidden'); // Empty overlay has no size and remaining nodes may fade out.
 }
-function pawnPlate(p){
- const plate=E('div','pawn-plate');plate.append(E('span','pawn-effects hidden'),pawnName(p.profile,!!p.locked));return plate;
-}
-function startPawn(p,visual=p,global=0){const chip=E('span','start-pawn'+(p.locked?' hardcore-locked':''));chip.dataset.playerId=p.id;const effects=E('span','pawn-effects hidden');updatePawnEffects(effects,visual,global);chip.append(hardcoreAvatar(p.profile,!!p.locked),pawnName(p.profile,!!p.locked),effects);return chip}
+function pawnPlate(p){const plate=E('div','pawn-plate');plate.append(pawnName(p.profile,!!p.locked));return plate}
+function startPawn(p,visual=p,global=0){const chip=E('span','start-pawn'+(p.locked?' hardcore-locked':''));chip.dataset.playerId=p.id;const avatar=hardcoreAvatar(p.profile,!!p.locked),effects=E('span','pawn-effects');avatar.append(effects);updatePawnEffects(effects,visual,global);chip.append(avatar,pawnName(p.profile,!!p.locked));return chip}
 
 // The rail follows presented pawn positions, not a future server snapshot.
 function syncStartTokens(record,animate=false){
@@ -210,17 +219,24 @@ function syncStartTokens(record,animate=false){
  const rail=$('start-tokens'),transfers=record.startTransfers,visualPower=presentedPower?.matchId===record.matchId?presentedPower.game:state;
  const rows=record.players.filter(p=>roomMember(p)&&(transfers.get(p.id)==='in'||(record.visual.get(p.id)===0&&transfers.get(p.id)!=='out')));
  const items=rows.map(p=>({p,effect:visualPower?.players.find(x=>x.id===p.id)||p,placeholder:transfers.get(p.id)==='in'}));
- const key=JSON.stringify([visualPower?.friendlyFire||0,items.map(({p,effect,placeholder})=>[p.id,p.profile,p.locked,activeEffects(effect,0),placeholder])]);
+ const key=JSON.stringify([visualPower?.friendlyFire||0,items.map(({p,effect,placeholder})=>[p.id,p.profile,p.locked,activeEffects(effect,visualPower?.friendlyFire||0),placeholder])]);
  if(record.startKey===key&&rail.dataset.room===state?.code)return;
- const oldPositions=new Map([...rail.querySelectorAll('.start-pawn')].map(el=>[el.dataset.playerId,el.getBoundingClientRect().left]));
+ const oldNodes=new Map([...rail.querySelectorAll('.start-pawn')].map(el=>[el.dataset.playerId,el]));
+ const oldPositions=new Map([...oldNodes].map(([id,el])=>[id,el.getBoundingClientRect().left]));
  record.startKey=key;rail.dataset.room=state?.code||'';
- const title=E('span','start-label','START');title.append(E('b',null,'0'));
- const nodes=items.map(({p,effect,placeholder})=>{const chip=startPawn(p,effect,visualPower?.friendlyFire||0);chip.classList.toggle('start-flight-placeholder',placeholder);return chip});
- rail.replaceChildren(title,...nodes);
- if(animate&&!gameMotionReduced()&&!document.hidden)for(const chip of nodes){
-  const old=oldPositions.get(chip.dataset.playerId);if(old===undefined||chip.classList.contains('start-flight-placeholder'))continue;
-  const dx=old-chip.getBoundingClientRect().left;if(Math.abs(dx)<1)continue;
-  chip.animate([{transform:'translateX('+dx+'px)'},{transform:'translate('+dx*.45+'px,-4px)',offset:.48},{transform:'translate(0,0)'}],{duration:230,easing:'cubic-bezier(.23,1,.32,1)'});
+ const title=rail.querySelector('.start-podium-fixed')||E('span','start-label start-podium-fixed');
+ if(!title.children.length){title.append(E('span',null,'START'),E('b',null,'0'));title.setAttribute('aria-label','Podium mulai permanen di bawah petak 1')}
+ const nodes=items.map(({p,effect,placeholder})=>{const profileKey=JSON.stringify([p.profile,p.locked]);let chip=oldNodes.get(p.id);if(!chip||chip.dataset.profileKey!==profileKey){chip=startPawn(p,effect,visualPower?.friendlyFire||0);chip.dataset.profileKey=profileKey}else updatePawnEffects(chip.querySelector('.pawn-effects'),effect,visualPower?.friendlyFire||0);chip.classList.toggle('start-flight-placeholder',placeholder);return chip});
+ const same=nodes.length===oldNodes.size&&nodes.every((n,i)=>rail.children[i+1]===n);
+ if(!same||!title.isConnected)rail.replaceChildren(title,...nodes);
+ if(animate&&!same&&!gameMotionReduced()&&!document.hidden){
+  let delay=72;const duration=155;const elapsed=motionElapsed(record.railTiming);
+  // FLIP each seat from its old position with backwards fill during delay.
+  // The next pawn cannot move until the previous one has reached its vacancy.
+  for(const chip of nodes){const old=oldPositions.get(chip.dataset.playerId);if(old===undefined||chip.classList.contains('start-flight-placeholder'))continue;
+   const dx=old-chip.getBoundingClientRect().left;if(Math.abs(dx)<1)continue;
+   if(elapsed<delay+duration)chip.animate([{transform:'translateX('+dx+'px)'},{transform:'translate('+dx*.45+'px,-4px)',offset:.48},{transform:'translate(0,0)'}],{duration,delay:delay-elapsed,fill:'backwards',easing:'cubic-bezier(.23,1,.32,1)'});delay+=duration+35;
+  }
  }
 }
 function startRailPoint(record,id){
@@ -430,7 +446,7 @@ function ensureMotionTokens(record,players,effectState=null){
  const visualById=new Map((effectState?.players||[]).map(p=>[p.id,p]));
  const ids=new Set(players.map(p=>p.id));
  for(const [id,t] of record.tokens){if(!ids.has(id)){t.el.remove();record.tokens.delete(id);record.visual.delete(id)}}
- for(const p of players){let t=record.tokens.get(p.id),profileKey=JSON.stringify(p.profile);if(!t){const el=E('div','motion-token');el.dataset.playerId=p.id;el.append(E('span','pawn-tether hidden'),token(p.profile),pawnPlate(p),lockBadge());record.layer.append(el);t={el,profileKey};record.tokens.set(p.id,t);record.visual.set(p.id,p.position)}else if(t.profileKey!==profileKey){t.el.replaceChildren(E('span','pawn-tether hidden'),token(p.profile),pawnPlate(p),lockBadge());t.profileKey=profileKey;}
+ for(const p of players){let t=record.tokens.get(p.id),profileKey=JSON.stringify(p.profile);if(!t){const el=E('div','motion-token');el.dataset.playerId=p.id;el.append(token(p.profile),E('span','pawn-effects'),pawnPlate(p),lockBadge());record.layer.append(el);t={el,profileKey};record.tokens.set(p.id,t);record.visual.set(p.id,p.position)}else if(t.profileKey!==profileKey){t.el.replaceChildren(token(p.profile),E('span','pawn-effects'),pawnPlate(p),lockBadge());t.profileKey=profileKey;}
  t.el.title=p.profile.nickname+(p.locked?' · Hardcore terkunci':'');t.el.classList.toggle('hardcore-locked',!!p.locked);const plate=t.el.querySelector('.pawn-name');plate.classList.toggle('pawn-name-locked',!!p.locked);plate.title=t.el.title;plate.setAttribute('aria-label',plate.title);t.el.classList.toggle('motion-winner',!!p.winner);t.el.classList.toggle('motion-forfeit',!!(p.forfeited||p.departed));if(p.forfeited||p.departed)t.el.classList.add('motion-hidden');
  updatePawnEffects(t.el.querySelector('.pawn-effects'),effectState&&roomMember(p)&&!p.winner?(visualById.get(p.id)||p):null,effectState?.friendlyFire||0);
  }
@@ -440,7 +456,7 @@ function clusteredPoint(record,id,pos){
  const base=posPoint(pos);const others=Array.from(record.visual).filter(([key,p])=>p===pos&&record.tokens.has(key)&&roomMember(record.players.find(x=>x.id===key))).map(([key])=>key).sort();
  if(others.length<=1)return{point:base,scale:1};
  const i=others.indexOf(id),cols=others.length>3?3:others.length,rows=Math.ceil(others.length/cols),row=Math.floor(i/cols),col=i%cols;
- return{point:{x:base.x+(col-(cols-1)/2)*24,y:base.y+(row-(rows-1)/2)*25},scale:others.length>3?.55:.69}
+ return{point:{x:base.x+(col-(cols-1)/2)*30,y:base.y+(row-(rows-1)/2)*30},scale:others.length>3?.55:.69}
 }
 // Place name plates within the board, preferring directly under each pawn.
 // Avoid every pawn and already-placed plate, including a six-player cluster.
@@ -455,19 +471,18 @@ function layoutPawnNames(record,visible){
  for(let row=0;row<10;row++)for(let col=0;col<10;col++)numberZones.push(rect(col*cw+1,row*ch+1,Math.min(cw*.46,17),Math.min(ch*.36,12)));
  // Only six pawns at most: measure each tag once, then solve using plain rectangles.
  for(const v of visible){const name=v.t.el.querySelector('.pawn-name'),plate=v.t.el.querySelector('.pawn-plate');if(!name||!plate)continue;
-  name.style.maxWidth=Math.min(82,Math.max(38,w*.17))+'px';const tw=plate.offsetWidth,th=plate.offsetHeight;if(!tw||!th)continue;
+  const group=visible.filter(o=>Math.hypot(o.center.x-v.center.x,o.center.y-v.center.y)<w*.07).length;name.style.maxWidth=(group>1?Math.min(64,Math.max(24,w*.065)):Math.min(82,Math.max(38,w*.17)))+'px';const tw=plate.offsetWidth,th=plate.offsetHeight;if(!tw||!th)continue;
   const {x,y}=v.center,gap=2,half=v.half;let best=null,bestCost=Infinity,bestOverlap=Infinity;
   const above=y>h*.88;const below=[x-tw/2,y+half+gap],upper=[x-tw/2,y-half-th-gap];
   const candidates=[...(above?[upper,below]:[below,upper]),[x+half+gap,y-th/2],[x-half-tw-gap,y-th/2]];
-  for(let row=1;row<=6;row++)for(const sign of [1,-1])for(const col of [0,-1,1,-2,2,-3,3])candidates.push([x-tw/2+col*(tw*.66+gap),y+(sign>0?half+gap+row*(th+gap):-half-th-gap-row*(th+gap))]);
-  for(const [left,top] of candidates){const r=rect(clamp(left,1,Math.max(1,w-tw-1)),clamp(top,1,Math.max(1,h-th-1)),tw,th);const collision=occupied.reduce((sum,o)=>sum+overlap(r,o),0);const distance=Math.hypot(r.x+tw/2-x,r.y+th/2-y);const preference=(above?r.y+th<=y-half:r.y>=y+half)?0:above?14:3;const score=distance+preference+numberZones.reduce((sum,o)=>sum+overlap(r,o),0)*2;if(collision<bestOverlap-0.01||(Math.abs(collision-bestOverlap)<=0.01&&score<bestCost)){best=r;bestCost=score;bestOverlap=collision}}
+  for(let row=1;row<=4;row++)for(const sign of [1,-1])for(const col of [0,-1,1,-2,2])candidates.push([x-tw/2+col*(tw+gap),y+(sign>0?half+gap+row*(th+gap):-half-th-gap-row*(th+gap))]);
+  // Include actual edges of nearby labels/tokens to fit narrow boards. Find
+  // a collision-free candidate first, then the closest one; no leader line.
+  for(const o of occupied){if(Math.hypot(o.x+o.w/2-x,o.y+o.h/2-y)>Math.max(cw*1.8,68))continue;
+   for(const left of [o.x,o.x+o.w-tw,o.x+o.w+gap,o.x-tw-gap])for(const top of [o.y-th-gap,o.y+o.h+gap,o.y+(o.h-th)/2])candidates.push([left,top]);
+  }
+  for(const [left,top] of candidates){const r=rect(clamp(left,1,Math.max(1,w-tw-1)),clamp(top,1,Math.max(1,h-th-1)),tw,th);const collision=occupied.reduce((sum,o)=>sum+overlap(r,o),0);const distance=Math.hypot(r.x+tw/2-x,r.y+th/2-y);const preference=(above?r.y+th<=y-half:r.y>=y+half)?0:above?14:3;const score=distance+preference+numberZones.reduce((sum,o)=>sum+overlap(r,o),0)*.6;if(collision<bestOverlap-.01||(Math.abs(collision-bestOverlap)<=.01&&score<bestCost)){best=r;bestCost=score;bestOverlap=collision}}
   if(!best)continue;occupied.push(rect(best.x-1,best.y-1,tw+2,th+2));
-  // Offsets are in the parent's unscaled coordinates. Counter-scale the label
-  // so compact clustered avatars never shrink the text into unreadability.
-  // For a dense shared tile, a subtle color-matched tether keeps even a
-  // displaced annotation visually tied to its own avatar.
-  const tether=v.t.el.querySelector('.pawn-tether'),dx=clamp(x,best.x,best.x+tw)-x,dy=clamp(y,best.y,best.y+th)-y,distance=Math.hypot(dx,dy);
-  if(tether){tether.classList.toggle('hidden',distance<=half+9);tether.style.setProperty('--pawn-link-length',(distance/v.scale)+'px');tether.style.setProperty('--pawn-link-angle',(Math.atan2(dy,dx)*180/Math.PI)+'deg');tether.style.setProperty('--pawn-link-color',v.t.el.querySelector('.token').style.getPropertyValue('--tokenColor'))}
   const center=v.t.el.offsetWidth/2;v.t.el.style.setProperty('--pawn-tag-x',(center+(best.x+tw/2-x)/v.scale)+'px');v.t.el.style.setProperty('--pawn-tag-y',(center+(best.y-y)/v.scale)+'px');v.t.el.style.setProperty('--pawn-tag-inverse',String(1/v.scale));
  }
 }
@@ -558,7 +573,7 @@ async function moveToken(record,event,speed,generation,timing=null){
  const t=record.tokens.get(event.playerId);if(!t)return;
  const isBoard=record.layer.parentElement?.id==='game-board',fromStart=isBoard&&event.from===0,toStart=isBoard&&event.to===0;
  const fallback=movementPoints(record,event),visualDuration=timing?.durationMs??Math.max(65,fallback.duration*speed*(record.tempoFactor||1.75));
- if(timing&&motionElapsed(timing)>=visualDuration){record.visual.set(event.playerId,event.to);positionAll(record);return}
+ if(timing&&motionElapsed(timing)>=visualDuration){armDeparture(record,event);record.visual.set(event.playerId,event.to);positionAll(record);return}
  let transfer=null;
  if(fromStart){syncStartTokens(record);transfer=startRailPoint(record,event.playerId);record.startTransfers.set(event.playerId,'out');}
  else if(toStart){record.startTransfers.set(event.playerId,'in');syncStartTokens(record,true);transfer=startRailPoint(record,event.playerId);}
@@ -567,7 +582,7 @@ async function moveToken(record,event,speed,generation,timing=null){
  record.visual.set(event.playerId,event.from);t.el.classList.remove('motion-hidden');t.el.classList.add('motion-moving');t.el.style.transform=transformAt(record,points[0],fromStart?transfer.scale:1);t.el.style.opacity='1';t.el.dataset.motionSource=event.source;
  // The moving pawn begins at the same pixel as the old podium avatar; only
  // now does the queue close its gap. Remaining podiums hop forward.
- if(fromStart)syncStartTokens(record,true);
+ if(fromStart){record.railTiming=timing;syncStartTokens(record,true);record.railTiming=null;}
  const fx=['Ular','Tangga'].includes(event.source)?motionLabels[event.source]:null;if(fx)showMotionFx(record,fx,points[0]);
  if(event.source==='Land Mine')showMineBurst(record,event,timing,visualDuration);
  let keyframes;
@@ -587,8 +602,11 @@ async function moveToken(record,event,speed,generation,timing=null){
   raf=requestAnimationFrame(follow);
  };
  follow();
+ const stepFraction=event.source==='dice'?205/(205*Math.max(1,Math.abs(event.to-event.from))+(transfer?160:0)):1;
+ const armDelay=Math.max(0,visualDuration*stepFraction-motionElapsed(timing));
+ const armTimer=setTimeout(()=>{if(generation===record.generation)armDeparture(record,event)},armDelay);
  try{await animateOnce(record,t.el,keyframes,{duration:visualDuration,easing:['dice','Land Mine'].includes(event.source)?'linear':event.source==='Ular'?'cubic-bezier(.38,.08,.65,.98)':'cubic-bezier(.32,.05,.25,1)',fill:'none'},timing)}
- finally{tracking=false;cancelAnimationFrame(raf);t.el.style.removeProperty('--moving-tag-x');t.el.style.removeProperty('--moving-tag-y')}
+ finally{clearTimeout(armTimer);if(generation===record.generation)armDeparture(record,event);tracking=false;cancelAnimationFrame(raf);t.el.style.removeProperty('--moving-tag-x');t.el.style.removeProperty('--moving-tag-y')}
  if(generation!==record.generation)return;record.startTransfers.delete(event.playerId);if(!record.startTransfers.size)record.layer.parentElement.classList.remove('start-flight');record.visual.set(event.playerId,event.to);t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource;t.el.style.opacity='1';positionAll(record);
 }
 // The six permanent cube faces have opposite values summing to seven. Rotate a rigid
@@ -678,7 +696,7 @@ function sharedNotice(text){
  const used=text.lastIndexOf(' menggunakan '),id=used>=0?text.slice(used+13):'';
  if(Object.hasOwn(names,id))return [names[id][0],names[id][1],text.slice(0,used)+' memakai power-up'];
  if(text.includes('Mystery Box')&&text.includes('memperoleh'))return ['🎁','Mystery Box',text];
- if(text.includes('Freeze Trap aktif')||text.endsWith(' kehilangan satu roll karena Freeze'))return ['🧊','Freeze',text];
+ if(text.includes('Freeze Trap aktif')||(text.endsWith(' kehilangan satu roll karena Freeze')||text.endsWith(' kehilangan satu giliran karena Freeze')))return ['🧊','Freeze',text];
  if(text.startsWith('🔓'))return ['🔓','Hardcore terbuka',text];
  if(text.includes('memblokir'))return ['🛡️','Efek perlindungan',text];
  if(text.startsWith('Land Mine meledak'))return ['💥','Land Mine',text];
@@ -723,6 +741,22 @@ async function showSharedNotice(record,event){
  if(bomb)list.push(animateOnce(record,bomb,[{opacity:1,transform:'scale(1)'},{opacity:.42,transform:'scale(.92)',offset:.25},{opacity:1,transform:'scale(1.12)',offset:.5},{opacity:.5,transform:'scale(.94)',offset:.75},{opacity:1,transform:'scale(1.08)'}],{duration,easing:'linear'},event.motion));
  try{await Promise.all(list)}finally{if(generation===record.generation)notice.classList.add('hidden')}
 }
+function paintLiveEvents(record,items){
+ record.liveTexts=items.slice(-2);const el=$('latest-log');if(!el)return;
+ const key=JSON.stringify(record.liveTexts);if(el.dataset.liveKey===key)return;el.dataset.liveKey=key;
+ el.replaceChildren(...record.liveTexts.map((text,i)=>historyEvent(text,true,i===record.liveTexts.length-1)));
+}
+function publishMotionEvent(record,event){if(event.text)paintLiveEvents(record,[...(record.liveTexts||[]),event.text])}
+function presentBoardItems(record,items){
+ if(!items)return;const key=JSON.stringify([items.boxes,items.bombs,items.freezeTraps]);
+ if(record.itemKey===key)return;record.itemKey=key;record.presentedItems=items;renderBoardItems(record.cells,items,true);
+}
+function armDeparture(record,event){
+ // Show only the trap at the owner's departure tile, not future chain results.
+ const old=record.presentedItems;if(!old||!event.from)return;let changed=false;const next={...old,bombs:{...old.bombs},freezeTraps:{...old.freezeTraps}};
+ for(const key of ['bombs','freezeTraps']){const t=next[key][event.from];if(t&&!t.armed&&t.ownerId===event.playerId){next[key][event.from]={...t,armed:true};changed=true}}
+ if(changed)presentBoardItems(record,next);
+}
 async function runMotion(record){
  if(record.running||!record.queue.length)return;record.running=true;record.layer.parentElement?.setAttribute('data-motion-running','true');const generation=record.generation;
  try{
@@ -731,37 +765,47 @@ async function runMotion(record){
    if(document.hidden||gameMotionReduced()||!record.layer.isConnected){record.queue.length=0;break}
    const event=record.queue.shift(),speed=event.motion?1:record.queue.length>8?.55:record.queue.length>4?.80:1;
    if(!await waitForSharedMotion(event.motion,record,generation))break;
-   if(event.turn&&event.currentId){record.displayTurn={turn:event.turn,id:event.currentId};refreshMotionControls()} 
-   if(event.type==='dice'){await applyDiceFace(event.value,true,record,event);continue}
-   if(event.type==='fx'){await showSharedNotice(record,event);continue}
-   if(event.type==='move'){
-    const next=record.queue[0];
-    if(event.movement.source==='Swap'&&next?.type==='move'&&next.movement.source==='Swap'&&event.movement.from===next.movement.to&&event.movement.to===next.movement.from&&event.movement.playerId!==next.movement.playerId){record.queue.shift();await Promise.all([moveToken(record,event.movement,speed,generation,event.motion),moveToken(record,next.movement,speed,generation,next.motion)])}
-    else await moveToken(record,event.movement,speed,generation,event.motion);
-    if(!event.motion&&record.tempo==='relaxed'&&record.queue.length<5&&generation===record.generation)await new Promise(resolve=>setTimeout(resolve,110));
+   if(event.turn&&event.currentId){record.displayTurn={turn:event.turn,id:event.currentId};refreshMotionControls()}
+   publishMotionEvent(record,event);
+   if(event.type==='dice'){await applyDiceFace(event.value,true,record,event);presentBoardItems(record,event.boardItems);continue}
+   if(event.type==='fx'){
+    await showSharedNotice(record,event);
+    // Keep the mine visible for its existing pre-explosion notice. Consume at
+    // the beginning of the corresponding bounce, with the same fade timing.
+    if(event.minePosition&&record.queue[0]?.movement?.source==='Land Mine')record.queue[0].beforeItems=event.boardItems;
+    else presentBoardItems(record,event.boardItems);
+    continue;
    }
+   if(event.type==='move'){
+    if(event.beforeItems)presentBoardItems(record,event.beforeItems);
+    const next=record.queue[0];
+    if(event.movement.source==='Swap'&&next?.type==='move'&&next.movement.source==='Swap'&&event.movement.from===next.movement.to&&event.movement.to===next.movement.from&&event.movement.playerId!==next.movement.playerId){record.queue.shift();publishMotionEvent(record,next);await Promise.all([moveToken(record,event.movement,speed,generation,event.motion),moveToken(record,next.movement,speed,generation,next.motion)]);presentBoardItems(record,next.boardItems||event.boardItems)}
+    else {await moveToken(record,event.movement,speed,generation,event.motion);presentBoardItems(record,event.boardItems)}
+    if(!event.motion&&record.tempo==='relaxed'&&record.queue.length<5&&generation===record.generation)await new Promise(resolve=>setTimeout(resolve,110));
+   }else presentBoardItems(record,event.boardItems);
   }
- }catch(e){console.warn('Motion queue recovered',e);record.queue.length=0;renderDie(state?.dice??null)}finally{if(generation===record.generation){record.running=false;record.layer.parentElement?.removeAttribute('data-motion-running');snapMotion(record);if(presentedPower?.deferred&&state?.matchId===record.matchId)renderRoom();refreshMotionControls();updateTimer()}}
+ }catch(e){console.warn('Motion queue recovered',e);record.queue.length=0;renderDie(state?.dice??null)}finally{if(generation===record.generation){record.running=false;record.layer.parentElement?.removeAttribute('data-motion-running');snapMotion(record);if(state?.matchId===record.matchId){presentBoardItems(record,state);paintLiveEvents(record,state.log||[]);if(presentedPower?.deferred)renderRoom()}refreshMotionControls();updateTimer()}}
 }
 function receiveMotion(record,game){
  record.tempoFactor=TEMPO_FACTOR[game.settings.tempo]||TEMPO_FACTOR.relaxed;record.tempo=game.settings.tempo||'relaxed';
  const frames=game.recentFrames||[],lastFrame=frames.at(-1),latestDice=[...frames].reverse().find(f=>f.dice!=null)?.dice??game.dice??null;
  if(game.matchId!==record.matchId||game.phase==='lobby'){
-  cancelMotion(record,false);record.matchId=game.matchId;record.lastSeq=lastFrame?.seq||0;record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(game.phase==='lobby'?null:latestDice);return;
+  cancelMotion(record,false);record.matchId=game.matchId;record.lastSeq=lastFrame?.seq||0;record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(game.phase==='lobby'?null:latestDice);paintLiveEvents(record,game.log||[]);presentBoardItems(record,game);return;
  }
  if(gameMotionReduced()||document.hidden||selectedTab!=='play'||(frames.length===48&&record.lastSeq<frames[0].seq-1)){
   const fresh=frames.filter(f=>f.seq>record.lastSeq&&!f.movement).map(f=>noticeEvent(record,f)).filter(Boolean);
   if(record.running||record.queue.length||document.hidden||selectedTab!=='play')cancelMotion(record,false);
-  record.lastSeq=lastFrame?.seq||record.lastSeq;record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(latestDice);
+  record.lastSeq=lastFrame?.seq||record.lastSeq;record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(latestDice);paintLiveEvents(record,game.log||[]);presentBoardItems(record,game);
   if(fresh.length&&!document.hidden&&selectedTab==='play')showStaticNotice(record,[...fresh].reverse().find(event=>event.itemUse)||fresh.at(-1));return;
  }
  for(const f of frames){if(f.seq<=record.lastSeq)continue;record.lastSeq=f.seq;
-  if(f.rollNumber>record.lastRoll&&f.dice!=null){record.lastRoll=f.rollNumber;record.queue.push({type:'dice',value:f.dice,rollNumber:f.rollNumber,turn:f.turn,currentId:f.currentId,motion:f.motion})}
-  if(f.movement)record.queue.push({type:'move',movement:f.movement,turn:f.turn,currentId:f.currentId,motion:f.motion});
-  else {const event=noticeEvent(record,f);if(event)record.queue.push(event);}
+  const common={text:f.text,turn:f.turn,currentId:f.currentId,motion:f.motion,boardItems:f.boardItems};
+  if(f.rollNumber>record.lastRoll&&f.dice!=null){record.lastRoll=f.rollNumber;record.queue.push({...common,type:'dice',value:f.dice,rollNumber:f.rollNumber});continue}
+  if(f.movement)record.queue.push({...common,type:'move',movement:f.movement});
+  else {const event=noticeEvent(record,f);record.queue.push({...common,...(event||{type:'log'})});}
  }
- if(record.queue.length>MOTION.maxQueue){cancelMotion(record,false);record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(latestDice);return}
- if(record.queue.length)runMotion(record);else if(!record.running)snapMotion(record);
+ if(record.queue.length>MOTION.maxQueue){cancelMotion(record,false);record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(latestDice);paintLiveEvents(record,game.log||[]);presentBoardItems(record,game);return}
+ if(record.queue.length)runMotion(record);else if(!record.running){snapMotion(record);paintLiveEvents(record,game.log||[]);presentBoardItems(record,game)}
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden){const record=boardCache.get($('game-board'));if(record)cancelMotion(record,true)}else{ensureLive();poll(true);updateTimer()}});
 function boardItem(kind,icon,label,t=null){
@@ -774,14 +818,14 @@ function boardItem(kind,icon,label,t=null){
   el.title+=t.armed?' · aktif (armed)':' · belum aktif, pemilik belum meninggalkan petak';
   if(t.remainingHits>0){
    const count=E('span','board-item-badge'),value=E('b','trap-hit-count',String(t.remainingHits));
-   if(!t.armed){const lock=E('span','trap-arm-lock','🔒');lock.setAttribute('aria-hidden','true');count.append(lock)}
+
    count.append(value);el.title+=' · '+t.remainingHits+' hit tersisa';
    el.setAttribute('aria-label',el.title);count.setAttribute('aria-label',t.remainingHits+' hit tersisa');el.append(count);
   }
  }
  return el;
 }
-function renderBoardItems(cells,game){
+function renderBoardItems(cells,game,animate=false){
  const gifts=new Set(game?.boxes||[]),bombs=game?.bombs||{},freezes=game?.freezeTraps||{};
  for(const [position,cell] of Object.entries(cells)){
   const entries=[];
@@ -789,13 +833,15 @@ function renderBoardItems(cells,game){
   if(bombs[position]?.remainingHits>0)entries.push(['bomb','💣','Land Mine',bombs[position]]);
   if(freezes[position]?.remainingHits>0)entries.push(['freeze','🧊','Freeze Trap',freezes[position]]);
   const key=JSON.stringify(entries);if(cell.dataset.itemKey===key)continue;
-  const previous=new Map(Array.from(cell.children).filter(el=>el.dataset.armed!==undefined).map(el=>[el.classList.contains('bomb')?'bomb':'freeze',{armed:el.dataset.armed,owner:el.dataset.owner}]));
-  const nodes=entries.map(([kind,icon,label,trap])=>{
-   const el=boardItem(kind,icon,label,trap),old=previous.get(kind);
-   if(trap?.armed&&old?.armed==='false'&&old.owner===(trap.ownerId||''))el.classList.add('trap-just-armed');
-   return el;
-  });
-  cell.dataset.itemKey=key;cell.dataset.count=String(nodes.length);cell.replaceChildren(...nodes);
+  const old=new Map([...cell.children].map(el=>[el.dataset.kind||['gift','bomb','freeze'].find(k=>el.classList.contains(k)),el]));
+  const incoming=new Set(entries.map(x=>x[0]));
+  for(const [kind,node] of old)if(!incoming.has(kind)){if(animate)fadeRemove(node);else node.remove()}
+  for(const [kind,icon,label,trap] of entries){const fresh=boardItem(kind,icon,label,trap);let node=old.get(kind);
+   if(!node){fresh.dataset.kind=kind;cell.append(fresh);continue}
+   node.classList.remove('visual-fading');node.removeAttribute('aria-hidden');node.dataset.kind=kind;node.title=fresh.title;
+   if(trap){node.dataset.owner=fresh.dataset.owner;node.dataset.armed=fresh.dataset.armed;node.classList.toggle('unarmed',!trap.armed);node.setAttribute('aria-label',fresh.getAttribute('aria-label'));const badge=node.querySelector('.board-item-badge'),newBadge=fresh.querySelector('.board-item-badge');if(badge&&newBadge){badge.replaceChildren(...newBadge.childNodes);badge.setAttribute('aria-label',newBadge.getAttribute('aria-label'))}else if(newBadge)node.append(newBadge);}
+  }
+  cell.dataset.itemKey=key;cell.dataset.count=String(entries.length);
  }
 }
 function board(container,map,players=[],game=null){
@@ -812,7 +858,7 @@ function board(container,map,players=[],game=null){
  const cells=record.cells;
  if(game && container.id==='game-board'){
   if(!record.layer)createMotionLayer(container,record);
-  const icons=presentedPower?.matchId===game.matchId?presentedPower.game:game;const itemKey=JSON.stringify([icons.boxes,icons.bombs,icons.freezeTraps]);if(record.itemKey!==itemKey){record.itemKey=itemKey;renderBoardItems(cells,icons)}
+  const icons=presentedPower?.matchId===game.matchId?presentedPower.game:game;if(!record.presentedItems||record.matchId!==game.matchId){record.presentedItems=icons;record.itemKey=JSON.stringify([icons.boxes,icons.bombs,icons.freezeTraps]);renderBoardItems(cells,icons)}
   ensureMotionTokens(record,players,icons);receiveMotion(record,game);return;
  }
  renderBoardItems(cells,game);
@@ -1104,7 +1150,7 @@ function renderActivityLog(){
  previous.slice(0,drop).forEach(node=>node.remove());
  for(const item of items.slice(overlap))feed.append(historyEvent(item));
  feed.scrollTop=atBottom?feed.scrollHeight:Math.max(0,scroll-removed);reader.follow=atBottom;reader.height=feed.clientHeight;
- const latest=items.slice(-2);$('latest-log').replaceChildren(...latest.map((item,i)=>historyEvent(item,true,i===latest.length-1)));
+ // Live Events are rendered separately by the shared motion queue. History remains complete.
 }
 // Cosmetic preferences never appear in a room action or profile payload.
 const DIE_DEFAULT=Object.freeze({shape:'rounded',color:'#e1c79c',material:'bone',pips:'round',pipColor:'auto'});

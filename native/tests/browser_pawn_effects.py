@@ -53,7 +53,7 @@ with sync_playwright() as pw:
         assert all(['friendly-fire','4'] in x['effects'] for x in info['rows']),info
         assert all('Shield · 2 giliran pemilik' in x['title'] for x in info['rows']),info
         assert '12' in info['traps'] and info['traps'].count('1')==3,info
-        assert p.locator('#game-board .cell[data-pos="12"] .freeze[data-armed="false"] .trap-arm-lock').count()==1
+        assert p.locator('#game-board .cell[data-pos="12"] .freeze[data-armed="false"] .trap-arm-lock').count()==0
         assert p.locator('#game-board .cell[data-pos="23"] .bomb[data-armed="true"] .trap-arm-lock').count()==0
         assert info['rows'][0]['extra'] or any(x['extra'] for x in info['rows']),info
         assert all('sealed' not in x['title'] for x in info['rows'])
@@ -87,13 +87,15 @@ with sync_playwright() as pw:
         wait(p,"!sharedMotionLocked()&&!boardCache.get($('game-board')).running")
         assert remaining('friendly-fire')=='3'
         assert p.locator('#game-board .cell[data-pos="12"] .bomb .trap-hit-count').inner_text()=='11'
-        assert p.locator('#game-board .cell[data-pos="12"] .freeze[data-armed="true"].trap-just-armed').count()==1
+        assert p.locator('#game-board .cell[data-pos="12"] .freeze[data-armed="true"]').count()==1
         assert p.locator('#game-board .cell[data-pos="12"] .freeze .trap-arm-lock').count()==0
+        wait(p,"!document.querySelector('#game-board .board-item.visual-fading')")
         assert p.locator('#game-board .cell[data-pos="23"] .bomb').count()==0
         assert p.locator('#game-board .cell[data-pos="34"] .freeze').count()==0
         assert p.evaluate("""()=>document.querySelector('#game-board .motion-token[data-player-id="'+fixtureActor+'"] .pawn-effects').title.includes('Shield · 1 giliran pemilik')""")
         # Zero/expired effects disappear; concealed inventory never becomes a badge.
         p.evaluate("""()=>{const n=structuredClone(state);n.friendlyFire=0;n.players.forEach(x=>Object.assign(x,{shield:0,trapShield:0,reverse:0,breakLadder:0,freeze:0,extra:0,anchor:false,charm:0,heavy:0}));n.version++;applyState(n)}""")
+        wait(p,"!document.querySelector('#game-board .pawn-effect-badge')")
         assert p.locator('#game-board .pawn-effect-badge').count()==0
         assert not errors,errors
         print(f'PASS {width}px: six corner pawns + statuses, no plate overlap/clipping; decrement only after motion, zero effects/traps removed, blind gifts remain hidden',flush=True)
