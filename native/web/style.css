@@ -923,3 +923,12 @@ body:not(.in-room) .topbar{height:66px;background:#111925f5}
 .dice-custom-panel #dice-preview:focus-visible{outline:2px solid #f5d38b;outline-offset:4px;border-radius:14px}
 #dice-preview-hint{line-height:1.5}
 #dice-preview-next{min-height:30px;justify-self:start;padding:5px 8px;border:1px solid #536e7c;border-radius:7px}
+
+/* A roll starts locally, but the displayed face and movement remain server-authoritative. */
+body.in-room .dice.roll-awaiting{opacity:1}
+body.in-room :is(#roll,#mobile-roll)[aria-busy=true]{background:#e7c77d;color:#61451a;border-color:#d2ad56;box-shadow:0 2px 0 #ad7631}
+@media(max-width:899px){
+ /* The existing turn title carries visual status on HP; keep the live region
+    readable by assistive tech without adding another grid row or dock height. */
+ body.in-room .turn-panel #roll-help{display:block;position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+}

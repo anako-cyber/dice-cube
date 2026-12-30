@@ -340,7 +340,7 @@ function syncMotionPreference(){
 }
 function toggleMotionPreference(){
  motionPreference=gameMotionReduced()?'full':'reduced';writeLocal('rung-motion',motionPreference);syncMotionPreference();
- const r=boardCache.get($('game-board'));if(r?.running&&gameMotionReduced())cancelMotion(r,true);
+ const r=boardCache.get($('game-board'));if(gameMotionReduced()){stopRollAnticipation();if(r?.running)cancelMotion(r,true);refreshMotionControls()}
 }
 const posPoint=n=>n===0?{x:50,y:985}:cellPos(n);
 function createMotionLayer(container,record){
@@ -392,7 +392,7 @@ function positionAll(record){
  layoutPawnNames(record,visible);
 }
 function snapMotion(record){record.visual=new Map(record.authoritative);positionAll(record)}
-function cancelMotion(record,snap){record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
+function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
 function animateOnce(record,element,keyframes,options){if(!element.animate||gameMotionReduced()||document.hidden)return Promise.resolve();let a;try{a=element.animate(keyframes,options)}catch(e){console.warn('Motion fallback',e);return Promise.resolve()}record.animations.add(a);return a.finished.catch(()=>{}).finally(()=>{record.animations.delete(a);try{a.cancel()}catch{}})}
 // One anticipation–takeoff–apex–landing arc per numbered square.
 function hopFrames(record,event){
@@ -464,10 +464,60 @@ async function moveToken(record,event,speed,generation){
 // visual only; the landing orientation is determined by the server result.
 const DIE_POSES={1:[0,0],2:[-90,0],3:[0,-90],4:[0,90],5:[90,0],6:[0,180]};
 function dieTransform(x,y,z=0,height=0){return 'translate3d(0,'+(-height).toFixed(3)+'px,0) rotateX('+x.toFixed(3)+'deg) rotateY('+y.toFixed(3)+'deg) rotateZ('+z.toFixed(3)+'deg)'}
-function diceRollFrames(start,end){
+// Local anticipation never changes the displayed result, pawn, or server state.
+// It only rotates the existing die while the authoritative action is in flight.
+const ROLL_PRELUDE_MS=520;
+let rollAnticipation=null;
+function anticipationPose(p,t){
+ const u=Math.max(0,Math.min(1,t)),lift=4*4*u*(1-u);
+ return {x:p.x+360*u,y:p.y+360*u,z:360*u,height:lift};
+}
+function startRollAnticipation(){
+ const scene=$('dice'),value=Number(scene.dataset.value)||1;
+ if(!scene.querySelector('.die-cube'))renderDie(value);
+ const style=DIE_RENDERERS.get(scene)?.lost&&diceStyle.shape==='crystal'?{...diceStyle,shape:'rounded'}:diceStyle;
+ const [x,y]=diePose(value,style),p={session,matchId:state.matchId,nextRoll:state.rollNumber+1,playerId:session.playerId,x,y,started:performance.now(),animation:null,stopMesh:null,slowTimer:null};
+ rollAnticipation=p;
+ scene.classList.add('roll-awaiting');
+ for(const b of [$('roll'),$('mobile-roll'),scene])b.setAttribute('aria-busy','true');
+ const cube=scene.querySelector('.die-cube');
+ if(cube?.animate&&!gameMotionReduced()&&!document.hidden){
+  const frames=Array.from({length:17},(_,i)=>{const pose=anticipationPose(p,i/16);return{offset:i/16,transform:dieTransform(pose.x,pose.y,pose.z,pose.height)}});
+  try{p.animation=cube.animate(frames,{duration:ROLL_PRELUDE_MS,iterations:Infinity,easing:'linear'});scene.classList.add('dice-tumbling');p.stopMesh=followDieMesh(scene)}catch{p.animation=null}
+ }
+ p.slowTimer=setTimeout(()=>{if(rollAnticipation===p)refreshMotionControls()},850);
+ return p;
+}
+function stopRollAnticipation(p=rollAnticipation){
+ if(!p||rollAnticipation!==p)return null;
+ const time=p.animation?.currentTime,elapsed=Math.max(0,performance.now()-p.started);
+ // WAAPI uses linear interpolation between these sampled keyframes. Match the
+ // current lift and rotation exactly, so server handoff does not restart the die.
+ let pose=null;
+ if(Number.isFinite(time)){
+  const t=(time%ROLL_PRELUDE_MS)/ROLL_PRELUDE_MS,i=Math.floor(t*16),f=t*16-i;
+  const a=anticipationPose(p,i/16),b=anticipationPose(p,Math.min(16,i+1)/16);
+  pose={x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f,z:a.z+(b.z-a.z)*f,height:a.height+(b.height-a.height)*f,elapsed};
+ }
+ rollAnticipation=null;clearTimeout(p.slowTimer);
+ try{p.animation?.cancel()}catch{}
+ p.stopMesh?.();
+ const scene=$('dice');scene.classList.remove('roll-awaiting','dice-tumbling');
+ for(const b of [$('roll'),$('mobile-roll'),scene])b.removeAttribute('aria-busy');
+ return pose;
+}
+function consumeRollAnticipation(event,record){
+ const p=rollAnticipation;if(!p)return null;
+ const matches=p.session===session&&p.matchId===record.matchId&&event?.rollNumber===p.nextRoll&&event?.currentId===p.playerId;
+ const pose=stopRollAnticipation(p);return matches?pose:null;
+}
+function diceRollFrames(start,end,from=null){
  const style=DIE_RENDERERS.get($('dice'))?.lost&&diceStyle.shape==='crystal'?{...diceStyle,shape:'rounded'}:diceStyle;
- const [sx,sy]=diePose(start,style),[ex,ey]=diePose(end,style);
- const targetX=ex+720,targetY=ey+360,targetZ=360;
+ const [oldX,oldY]=diePose(start,style),[ex,ey]=diePose(end,style);
+ const sx=from?.x??oldX,sy=from?.y??oldY,sz=from?.z??0,sh=from?.height??0;
+ const targetX=from?ex+360*(Math.ceil((sx-ex)/360)+1):ex+720;
+ const targetY=from?ey+360*(Math.ceil((sy-ey)/360)+1):ey+360;
+ const targetZ=from?360*(Math.floor(sz/360)+1):360;
  const frames=[];
  // Parabolic vertical paths with progressively smaller bounces. Angular
  // displacement approaches rest continuously and lands exactly on the face.
@@ -475,19 +525,21 @@ function diceRollFrames(start,end){
   const t=i/36,p=1-Math.pow(1-t,2.35);
   let height=0;
   for(const [lo,hi,h] of [[0,.48,10],[.48,.76,4],[.76,.92,1.4]])if(t>=lo&&t<=hi){const u=(t-lo)/(hi-lo);height=4*h*u*(1-u);break}
-  frames.push({offset:t,transform:dieTransform(sx+(targetX-sx)*p,sy+(targetY-sy)*p,targetZ*p,height)});
+  frames.push({offset:t,transform:dieTransform(sx+(targetX-sx)*p,sy+(targetY-sy)*p,sz+(targetZ-sz)*p,height+sh*Math.pow(1-t,4))});
  }
  return frames;
 }
-async function applyDiceFace(value,animate=false,record=null){
- if(!animate||!record||gameMotionReduced()||document.hidden){renderDie(value);return}
- const generation=record.generation,duration=MOTION.dice*(record.tempoFactor||TEMPO_FACTOR.relaxed);
+async function applyDiceFace(value,animate=false,record=null,event=null){
+ if(!animate||!record||gameMotionReduced()||document.hidden){stopRollAnticipation();renderDie(value);return}
+ const from=consumeRollAnticipation(event,record),generation=record.generation;
+ const fullDuration=MOTION.dice*(record.tempoFactor||TEMPO_FACTOR.relaxed);
+ const duration=from?Math.max(280,fullDuration-Math.min(from.elapsed,fullDuration*.55)):fullDuration;
  const scene=$('dice'),previous=Number(scene.dataset.value)||1;
  if(!scene.querySelector('.die-cube'))renderDie(previous);
  const cube=scene.querySelector('.die-cube');if(!cube)return;
  scene.setAttribute('aria-label','Dadu sedang bergulir');scene.classList.add('dice-tumbling');
  const stopMesh=followDieMesh(scene);
- try{await animateOnce(record,cube,diceRollFrames(previous,value),{duration,easing:'linear',fill:'none'})}
+ try{await animateOnce(record,cube,diceRollFrames(previous,value,from),{duration,easing:'linear',fill:'none'})}
  finally{stopMesh();scene.classList.remove('dice-tumbling');if(generation===record.generation)renderDie(value)}
 }
 function refreshMotionControls(){
@@ -497,22 +549,28 @@ function refreshMotionControls(){
  $('ready').classList.toggle('ready-locked',!!me?.ready);
  $('start').disabled=!lobby||!isHost||busy||isButtonBusy($('start'))||state.players.length<2||state.players.some(p=>p.id!==state.hostId&&!p.ready);
  const allowed=!!me&&state.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited&&!busyMotion&&!busy;
- $('roll').disabled=!allowed||isButtonBusy($('roll'));$('mobile-roll').disabled=!allowed||isButtonBusy($('mobile-roll'));$('dice').disabled=!allowed;$('dice').title=allowed?'Klik dadu untuk roll (atau Spasi)':'Menunggu giliran';$('dice').setAttribute('aria-label',allowed?'Roll dadu · hasil terakhir '+(state.dice??'belum ada'):'Hasil dadu '+(state.dice??'belum ada'));$('clear-inventory').disabled=!allowed||!me?.inventory.length||isButtonBusy($('clear-inventory'));
+ $('roll').disabled=!allowed||isButtonBusy($('roll'));$('mobile-roll').disabled=!allowed||isButtonBusy($('mobile-roll'));$('dice').disabled=!allowed;$('dice').title=allowed?'Klik dadu untuk roll (atau Spasi)':'Menunggu giliran';$('dice').setAttribute('aria-label',rollAnticipation||$('dice').classList.contains('dice-tumbling')?'Dadu sedang bergulir':allowed?'Roll dadu · hasil terakhir '+(state.dice??'belum ada'):'Hasil dadu '+(state.dice??'belum ada'));$('clear-inventory').disabled=!allowed||!me?.inventory.length||isButtonBusy($('clear-inventory'));
  Array.from($('inventory-slots').children).forEach((el,i)=>{
   const filled=!!me?.inventory[i],openable=allowed&&filled&&Object.hasOwn(names,me.inventory[i]);
   el.disabled=!openable;el.classList.toggle('sealed',filled&&!openable);
   if(filled){el.title=openable?'Buka detail hadiah '+(i+1):'Hadiah tersegel hingga giliranmu';el.setAttribute('aria-label',openable?'Detail hadiah '+(i+1):'Hadiah '+(i+1)+' terkunci hingga giliranmu')}
  });
  const inventoryHint=$('inventory-hint');inventoryHint.textContent=allowed?'Ketuk hadiah untuk melihat detail.':'Hadiah hanya bisa dibuka saat giliranmu.';
- if(busyMotion){$('roll-help').textContent='Menampilkan gerakan…';if(record.displayTurn)$('turn-label').textContent='Turn '+record.displayTurn.turn+' · '+profileText(state.players.find(p=>p.id===record.displayTurn.id));}
- else $('turn-label').textContent=state.phase==='lobby'?'Siap di lobby':state.phase==='game_over'?'Pertandingan selesai':'Turn '+state.turn+' · '+profileText(state.players.find(p=>p.id===state.currentId));
- if(!busyMotion&&allowed)$('roll-help').textContent=me?.locked?'🔒 Hardcore: perlu roll 1':'Giliranmu · Tap dadu / Spasi';
- else if(!busyMotion&&state.phase==='decision')$('roll-help').textContent='Menunggu keputusan item';
- else if(!busyMotion&&state.phase==='game_over')$('roll-help').textContent='Game Over';
- else if(!busyMotion&&state.phase==='lobby')$('roll-help').textContent='Game belum dimulai';
- else if(!busyMotion&&me?.winner)$('roll-help').textContent='Kamu sudah finis!';
- else if(!busyMotion)$('roll-help').textContent='Menunggu '+profileText(state.players.find(p=>p.id===state.currentId));
- if(busy)$('roll-help').textContent='Memproses aksi…';
+ const currentName=profileText(state.players.find(p=>p.id===state.currentId));
+ let turnText=state.phase==='lobby'?'Siap di lobby':state.phase==='game_over'?'Pertandingan selesai':'Turn '+state.turn+' · '+currentName;
+ let help=busyMotion?'Menampilkan gerakan…':allowed?(me?.locked?'🔒 Hardcore: perlu roll 1':'Giliranmu · Tap dadu / Spasi'):state.phase==='decision'?'Menunggu keputusan item':state.phase==='game_over'?'Game Over':lobby?'Game belum dimulai':me?.winner?'Kamu sudah finis!':'Menunggu '+currentName;
+ if(busyMotion&&record.displayTurn)turnText='Turn '+record.displayTurn.turn+' · '+profileText(state.players.find(p=>p.id===record.displayTurn.id));
+ const waitingReward=!busyMotion&&state.phase==='decision'&&state.pending?.kind==='reward';
+ if(waitingReward)help='Menunggu '+profileText(state.players.find(p=>p.id===state.pending.playerId))+' pilih hadiah';
+ if(busy)help='Memproses aksi…';
+ if(rollAnticipation)help=performance.now()-rollAnticipation.started>=850?'Menunggu hasil server…':'Dadu bergulir…';
+ const mobileStatus=matchMedia('(max-width:899px)').matches&&(waitingReward||!!rollAnticipation);
+ if(mobileStatus)turnText=help;
+ const turnLabel=$('turn-label'),rollHelp=$('roll-help');
+ if(turnLabel.textContent!==turnText)turnLabel.textContent=turnText;
+ if(mobileStatus)turnLabel.title=turnText;else turnLabel.removeAttribute('title');
+ if(rollHelp.textContent!==help)rollHelp.textContent=help;
+
  if(!busyMotion){renderReward();renderMatchResult()}syncInventoryDetail();updateAttachmentControls();$('leave-cancel').disabled=busy;$('leave-confirm').disabled=busy;
 }
 async function runMotion(record){
@@ -523,7 +581,7 @@ async function runMotion(record){
    if(document.hidden||gameMotionReduced()||!record.layer.isConnected){record.queue.length=0;break}
    const speed=record.queue.length>8?.55:record.queue.length>4?.80:1,event=record.queue.shift();
    if(event.turn&&event.currentId){record.displayTurn={turn:event.turn,id:event.currentId};refreshMotionControls()} 
-   if(event.type==='dice'){await applyDiceFace(event.value,true,record);continue}
+   if(event.type==='dice'){await applyDiceFace(event.value,true,record,event);continue}
    if(event.type==='fx'){showMotionFx(record,event.label);continue}
    if(event.type==='move'){
     const next=record.queue[0];
@@ -544,7 +602,7 @@ function receiveMotion(record,game){
   cancelMotion(record,false);record.lastSeq=lastFrame?.seq||record.lastSeq;record.lastRoll=game.rollNumber;snapMotion(record);applyDiceFace(latestDice);return;
  }
  for(const f of frames){if(f.seq<=record.lastSeq)continue;record.lastSeq=f.seq;
-  if(f.rollNumber>record.lastRoll&&f.dice!=null){record.lastRoll=f.rollNumber;record.queue.push({type:'dice',value:f.dice,turn:f.turn,currentId:f.currentId})}
+  if(f.rollNumber>record.lastRoll&&f.dice!=null){record.lastRoll=f.rollNumber;record.queue.push({type:'dice',value:f.dice,rollNumber:f.rollNumber,turn:f.turn,currentId:f.currentId})}
   if(f.movement)record.queue.push({type:'move',movement:f.movement,turn:f.turn,currentId:f.currentId});
   else if(f.text.includes('Mystery Box')&&f.text.includes('memperoleh'))record.queue.push({type:'fx',label:'🎁 Mystery Box'});
   else if(f.text.includes('Freeze Trap aktif'))record.queue.push({type:'fx',label:'🧊 Freeze Trap'});
@@ -751,7 +809,7 @@ function renderRoom(){
  $('ranking').replaceChildren();if(!state.rankings.length)$('ranking').append(E('small','muted','Belum ada pemenang.'));state.rankings.forEach((id,i)=>{const p=state.players.find(x=>x.id===id);if(p){const r=E('div','rank-item');r.append(E('span',null,['🥇','🥈','🥉'][i]||'#'+(i+1)),token(p.profile),E('span',null,p.profile.nickname+(end&&!p.winner?(i===0?' · Menang WO':' · Kalah'):'') ));$('ranking').append(r)}});for(const id of [...(state.forfeitRank||[])].reverse()){const p=state.players.find(x=>x.id===id);if(p)$('ranking').append(E('div','rank-item',p.profile.nickname+' · OUT (Forfeit)'))}if(end){const details=E('div','tip');for(const p of state.players){details.append(E('b',null,p.profile.nickname),E('p',null,p.rolls+' roll · '+p.boxes+' box · '+p.used+' item · '+p.snakes+' ular · '+p.ladders+' tangga · '+p.traps+' trap · '+p.skipped+' skip'))}$('ranking').append(details)}
  $('rematch').classList.toggle('hidden',!end||me.forfeited||me.continuing||!state.continueDeadline);$('match-result-open').classList.toggle('hidden',!end);$('replay-open').disabled=!state.replayCount||isButtonBusy($('replay-open'));
  $('map-name').textContent=state.map.name;$('turn-label').textContent=lobby?'Siap di lobby':end?'Pertandingan selesai':'Turn '+state.turn+' · '+profileText(state.players.find(p=>p.id===state.currentId));$('ff').classList.toggle('hidden',!state.friendlyFire);$('ff').textContent='🔥 Friendly Fire aktif · '+state.friendlyFire+' turn tersisa';
- board($('game-board'),state.map,state.players,state);$('start-tokens').replaceChildren(E('span',null,'START:'));for(const p of state.players.filter(p=>p.position===0&&roomMember(p)))$('start-tokens').append(startPawn(p));$('roll').disabled=!myTurn;$('mobile-roll').disabled=!myTurn;$('roll-help').textContent=lobby?'Game belum dimulai':end?'Game Over':me.winner?'Kamu sudah finis!':state.phase==='decision'?'Menunggu keputusan item':myTurn?'Giliranmu · Tap dadu / Spasi':'Menunggu '+profileText(state.players.find(p=>p.id===state.currentId));
+ board($('game-board'),state.map,state.players,state);$('start-tokens').replaceChildren(E('span',null,'START:'));for(const p of state.players.filter(p=>p.position===0&&roomMember(p)))$('start-tokens').append(startPawn(p));$('roll').disabled=!myTurn;$('mobile-roll').disabled=!myTurn;
  const inv=state.settings.mode==='powerups'&&state.settings.tacticalInventory&&!lobby;$('inventory-panel').classList.toggle('hidden',!inv);$('mobile-inventory').disabled=!inv;$('clear-inventory').disabled=!myTurn||!me.inventory.length;$('inventory-slots').replaceChildren();
  for(let i=0;i<3;i++){
   const item=me.inventory[i],slot=E('button','inventory-slot'+(item?' filled':''));
@@ -834,7 +892,7 @@ function renderDiceSettings(){
  for(const b of $('dice-pips').children)b.setAttribute('aria-pressed',String(b.dataset.dicePips===draft.pips));
 }
 function openDiceSettings(){
- if(document.querySelector('dialog[open]'))return;
+ if(busy||document.querySelector('dialog[open]'))return;
  draftDiceStyle={...diceStyle};resetPreviewPose(false);$('dice-custom-running').classList.toggle('hidden',!session||state?.phase==='lobby'||state?.phase==='game_over');
  renderDiceSettings();$('dice-settings-dialog').showModal();applyPreviewPose(true);$('dice-render-note').classList.toggle('hidden',!DIE_RENDERERS.get($('dice-preview'))?.lost);
 }
@@ -1454,8 +1512,8 @@ function requestRoll(){
  const me=state?.players.find(p=>p.id===session?.playerId),r=boardCache.get($('game-board'));
  if(!me||state.phase!=='pre_roll'||state.currentId!==me.id||me.winner||me.forfeited||busy||r?.running||document.querySelector('dialog[open]')||$('roll').disabled)return false;
  document.body.classList.remove('drawer-chat','drawer-inventory');
- const trigger=matchMedia('(max-width:899px)').matches?$('mobile-roll'):$('roll');
- return act({type:'roll'},trigger,'Rolling…');
+ const pending=startRollAnticipation();
+ return act({type:'roll'},null).finally(()=>{if(rollAnticipation===pending){stopRollAnticipation(pending);refreshMotionControls()}});
 }
 function handleRollShortcut(event){
  if(event.code!=='Space'||event.defaultPrevented||event.isComposing||event.ctrlKey||event.altKey||event.metaKey||event.shiftKey)return;
@@ -1472,7 +1530,7 @@ function bind(){
  $('edit-color').addEventListener('input',event=>syncProfileColor('edit-color',event.target.value));
  bindDiceSettings();
  $('motion-toggle').onclick=toggleMotionPreference;syncMotionPreference();
- matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{if(motionPreference==='auto')syncMotionPreference()});
+ matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{if(motionPreference==='auto'){syncMotionPreference();if(gameMotionReduced()){stopRollAnticipation();const r=boardCache.get($('game-board'));if(r?.running)cancelMotion(r,true);refreshMotionControls()}}});
  document.addEventListener('keydown',handleRollShortcut);
  $('guide-back').onclick=()=>setTab('play');$('home-guide').onclick=()=>setTab('guide');
  document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));document.querySelector('.brand').addEventListener('click',event=>{if(session){event.preventDefault();setTab('play')}});$('mode-classic').onclick=()=>setMode('classic');$('mode-powerups').onclick=()=>setMode('powerups');$('max-players').onchange=refreshBots;$('map-select').onchange=renderHomeBoard;$('random-map').onclick=generateRandomMap;$('map-level').onchange=generateRandomMap;$('random-theme').onchange=generateRandomMap;$('editor-level').onchange=updateEditorLevel;$('editor-generate').onclick=generateEditorLevel;$('map-preview-jump').onclick=()=>$('home-board').scrollIntoView({behavior:reducedMotion()?'instant':'smooth',block:'center'});$('bomb-opt').onchange=()=> $('bomb-limit-label').classList.toggle('hidden',!$('bomb-opt').checked);$('bomb-limit').oninput=()=>$('bomb-value').value=$('bomb-limit').value;$('create').onclick=createRoom;$('join').onclick=()=>joinRoom();$('invite-form').addEventListener('submit',e=>{e.preventDefault();joinRoom(true)});$('save-preset').onclick=savePreset;$('preset-select').onchange=loadPreset;
