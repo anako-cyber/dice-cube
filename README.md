@@ -1,3 +1,5 @@
+> **STATUS RECOVERY · 30 Desember 2026:** Rust di direktori `native/` dan `edge/` adalah source baseline commit `350adc7`, **bukan** source binary produksi 32618f6. Aset frontend live dan UI refresh teruji disimpan terpisah di [recovery/](recovery/README.md). Jangan deploy baseline sebagai pengganti server live sebelum feature parity terverifikasi.
+
 # DICE-CUBE
 
 Game ular tangga multiplayer web 2–6 pemain. Rust server authoritative, lima tema arena, lima tingkat kesulitan, animasi Frog Hop, Mystery Box rahasia, inventory, GIF/WebP chat, practice bots dan Map Lab.
