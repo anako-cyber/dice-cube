@@ -1074,3 +1074,43 @@ body.in-room #start-tokens{padding-left:0;overflow-y:visible}
 .start-podium-fixed b{font-size:8px;padding:1px 2px}
 @media(max-width:540px){.start-podium-fixed span{display:none}.start-podium-fixed b{padding:2px 4px}.start-pawn .pawn-name{max-width:35px}.start-pawn{max-width:calc((90% - 30px)/6);padding:2px;gap:2px;min-width:0}}
 @media(prefers-reduced-motion:reduce){.pawn-effects .visual-fading,.board .board-item.visual-fading{animation:none!important}.board .board-item-symbol{transition:none!important}}
+
+/* Arming begins in the first take-off; finish the fade before first landing. */
+.board .board-item-symbol{transition:opacity .10s ease-out,filter .10s ease-out}
+.board .board-item[data-armed="true"] .board-item-symbol{filter:saturate(1.12) drop-shadow(0 0 3px #ffe39899)}
+.board .board-item[data-armed="true"].freeze .board-item-symbol{filter:saturate(1.1) drop-shadow(0 0 3px #a6ebff99)}
+.effect-transfer{position:absolute;left:0;top:0;font-size:clamp(15px,4cqw,25px);line-height:1;z-index:8;pointer-events:none;filter:drop-shadow(0 1px 3px #fff9);will-change:transform}
+.effect-attachment{position:absolute;left:72%;top:0;transform:translate(-25%,-20%);font-size:clamp(12px,3.5cqw,18px);line-height:1;z-index:10;pointer-events:none;filter:drop-shadow(0 0 3px #ffde9a)}
+.effect-attachment.visual-fading{animation:visual-fade-out .26s ease-out both}
+@media(prefers-reduced-motion:reduce){.effect-transfer,.effect-attachment{display:none}.board .board-item-symbol{transition:none!important}}
+.board .board-item.cue-collected .board-item-symbol{opacity:.14}
+.effect-attachment-pulse{width:14px;height:14px;border:1px solid #fff0bc;border-radius:50%;box-shadow:0 0 6px 2px #ffdc80aa;filter:none}
+.effect-attachment-pulse[data-item="freeze"]{border-color:#d0f8ff;box-shadow:0 0 6px 2px #9fe7ffbb}
+
+/* An impact stays attached to the avatar; never breaks board geometry. */
+.protection-impact{position:absolute;left:75%;top:4%;width:10px;height:10px;transform:translate(-50%,-30%);z-index:9;pointer-events:none;visibility:visible}
+.pawn-effect-icon.impact-icon-host{position:relative;visibility:hidden}
+.impact-icon-host>.protection-impact{left:50%;top:50%;width:10px;height:10px;transform:translate(-50%,-50%);visibility:visible}
+.shield-impact-art{position:absolute;inset:0;width:100%;height:100%;overflow:visible;filter:none}
+.shield-impact-shard,.ladder-badge-piece{transform-box:fill-box;transform-origin:center}
+/* Expiring attached badges use local breakup, thaw, or tumble before fading. */
+.pawn-effects .pawn-effect-badge.visual-fading{position:relative;animation:visual-fade-out .40s ease-out both;overflow:visible}
+.pawn-effects .pawn-effect-badge.visual-fading.badge-fracture{animation:badge-shell-fracture .40s ease-out both}
+.badge-fracture .pawn-effect-icon,.badge-fracture .pawn-effect-count{animation:visual-fade-out .16s ease-out both}
+.badge-fracture::before,.badge-fracture::after{content:attr(data-fade-icon);position:absolute;left:1px;top:1px;line-height:1;pointer-events:none;font-size:inherit;opacity:0}
+.badge-fracture::before{clip-path:polygon(0 0,58% 0,38% 43%,60% 50%,40% 100%,0 100%);animation:badge-shard-left .40s ease-out both}
+.badge-fracture::after{clip-path:polygon(58% 0,100% 0,100% 100%,40% 100%,60% 50%,38% 43%);animation:badge-shard-right .40s ease-out both}
+.pawn-effects .pawn-effect-badge.visual-fading.badge-thaw{animation:badge-thaw .40s ease-in both}
+.pawn-effects .pawn-effect-badge.visual-fading.badge-tumble{animation:badge-tumble .40s ease-out both}
+@keyframes badge-shell-fracture{0%{opacity:1;background-color:#344c53}100%{opacity:0;background-color:transparent;border-color:transparent}}
+@keyframes badge-shard-left{0%{opacity:0;transform:translate(0,0)}25%{opacity:1;transform:translate(-1px,-1px)}100%{opacity:0;transform:translate(-3px,2px) rotate(-18deg)}}
+@keyframes badge-shard-right{0%{opacity:0;transform:translate(0,0)}25%{opacity:1;transform:translate(1px,-1px)}100%{opacity:0;transform:translate(3px,2px) rotate(18deg)}}
+@keyframes badge-thaw{0%{opacity:1;filter:brightness(1)}45%{opacity:.85;filter:brightness(1.5);transform:translateY(1px)}100%{opacity:0;transform:translateY(2px) scale(.7,.5)}}
+@keyframes badge-tumble{0%{opacity:1}45%{opacity:.8;transform:translateY(-1px) rotate(15deg)}100%{opacity:0;transform:translateY(2px) rotate(30deg) scale(.7)}}
+@media(prefers-reduced-motion:reduce){.protection-impact{display:none!important}.pawn-effects .pawn-effect-badge.visual-fading{animation:none!important}}
+
+/* Compact map notices keep the existing pill treatment, but avoid covering
+   multiple tiles when an attached protection is triggered. */
+body.in-room .motion-notice.notice-compact{gap:3px;padding:3px 5px;max-width:min(34%,132px);border-radius:9px;box-shadow:0 2px 4px #0004}
+body.in-room .motion-notice.notice-compact .motion-notice-title{font-size:clamp(9px,.9vw,11px)}
+body.in-room .motion-notice.notice-compact .motion-notice-icon{font-size:10px}

@@ -5,11 +5,11 @@ const names={
  'friendly-fire':['🔥','Friendly Fire','Global 5–16 turn: mendarat dari roll pada pemain lain mengirim mereka ke 0.'],
  'shield':['🛡️','Shield','Lindungi dari ular selama 1–2 personal turn. Bukan bom atau Friendly Fire.'],
  'shield-trap':['⚙️','Shield Trap','Lindungi dari Land Mine dan Freeze Trap selama 1–2 personal turn.'],
- 'swap-place':['🔀','Swap Place','Tukar posisi dengan target acak yang sah. Winner dan Anchor tidak dipilih.'],
- 'teleport':['🌀','Teleport','Maju maksimal 30 atau mundur maksimal 50; tujuan langsung maksimum 90.'],
+ 'swap-place':['🔀','Swap Place','Tukar posisi dengan target acak yang sah. Peluang arah mengikuti petak: bawah cenderung maju, atas mundur. Winner dan Anchor tidak dipilih.'],
+ 'teleport':['🌀','Teleport','Maju maksimal 30 atau mundur maksimal 50; tujuan maksimum 90. Peluang arah mengikuti posisi.'],
  'freeze':['🧊','Freeze','50:50 acak setelah dipakai: Self Freeze (skip giliran pribadi berikutnya) atau pasang Freeze Trap. Jika petak tidak sah, Self Freeze.'],
  'break-ladders':['🪜','Break Ladders','Tidak dapat naik tangga selama dua roll berikutnya.'],
- 'gravity':['↕️','Gravity','Arah tersembunyi; saat dipakai, efek dan jarak diacak hingga 35 petak.'],
+ 'gravity':['↕️','Gravity','Arah dan jarak (1–35 petak) diacak saat dipakai: bawah cenderung maju, 41–59 seimbang, atas cenderung mundur.'],
  'reverse-dice':['↩️','Reverse Dice','Dadu bergerak mundur selama 2 roll.'],
  'double-dice':['🎲','Double Dice','Satu roll tambahan pada giliran pribadi berikutnya; jika Freeze, simpan sampai giliran yang bisa dimainkan.'],
  'land-mine':['💣','Land Mine','Pasang bom di petak saat ini; aktif setelah ditinggalkan, korban mundur 10.'],
@@ -193,6 +193,14 @@ function effectBadge(effect){
 function fadeRemove(el,ms=280){
  if(el.classList.contains('visual-fading'))return;
  if(gameMotionReduced()||document.hidden){el.remove();return}
+ if(el.classList.contains('pawn-effect-badge')){
+  ms=420;const icon=el.querySelector('.pawn-effect-icon')?.textContent||'';
+  el.dataset.fadeIcon=icon;
+  const breakable=['shield','shield-trap','break-ladders'].includes(el.dataset.effect);
+  if(breakable)el.classList.add('badge-fracture');
+  else if(el.dataset.effect==='freeze')el.classList.add('badge-thaw');
+  else if(['double-dice','reverse-dice','heavy-dice'].includes(el.dataset.effect))el.classList.add('badge-tumble');
+ }
  el.classList.add('visual-fading');el.setAttribute('aria-hidden','true');
  setTimeout(()=>{if(el.classList.contains('visual-fading'))el.remove()},ms);
 }
@@ -205,7 +213,7 @@ function updatePawnEffects(strip,player,global=0){
  if(effects.length>3)desired.add('more');
  for(const old of [...strip.children])if(!desired.has(old.dataset.effect))fadeRemove(old);
  for(const e of shown){let chip=[...strip.children].find(x=>x.dataset.effect===e.id);if(!chip){chip=effectBadge(e);chip.classList.add('pawn-effect-changed');strip.append(chip)}
-  chip.classList.remove('visual-fading');chip.removeAttribute('aria-hidden');chip.dataset.remaining=String(e.count);chip.title=effectDescription(e);chip.setAttribute('aria-label',chip.title);chip.querySelector('.pawn-effect-count').textContent=String(e.count);
+  chip.classList.remove('visual-fading','badge-fracture','badge-thaw','badge-tumble');chip.removeAttribute('aria-hidden');chip.dataset.remaining=String(e.count);chip.title=effectDescription(e);chip.setAttribute('aria-label',chip.title);chip.querySelector('.pawn-effect-count').textContent=String(e.count);
  }
  if(effects.length>3){const rest=ranked.slice(2);let more=strip.querySelector('[data-effect="more"]');if(!more){more=E('span','pawn-effect-more');more.dataset.effect='more';strip.append(more)}more.classList.remove('visual-fading');more.removeAttribute('aria-hidden');more.textContent='+'+rest.length;more.title=rest.map(effectDescription).join(' | ');more.setAttribute('aria-label',more.title)}
  strip.classList.remove('hidden'); // Empty overlay has no size and remaining nodes may fade out.
@@ -213,10 +221,16 @@ function updatePawnEffects(strip,player,global=0){
 function pawnPlate(p){const plate=E('div','pawn-plate');plate.append(pawnName(p.profile,!!p.locked));return plate}
 function startPawn(p,visual=p,global=0){const chip=E('span','start-pawn'+(p.locked?' hardcore-locked':''));chip.dataset.playerId=p.id;const avatar=hardcoreAvatar(p.profile,!!p.locked),effects=E('span','pawn-effects');avatar.append(effects);updatePawnEffects(effects,visual,global);chip.append(avatar,pawnName(p.profile,!!p.locked));return chip}
 
+// Shared rail cadence mirrors the server's motion settle allowance.
+const RAIL_HOP_MS=185,RAIL_GAP_MS=42,RAIL_LEAD_MS=40;
+function firstBoardLandingMs(event,duration){
+ if(event.source==='dice'&&event.from===0)return duration*365/(205*Math.max(1,Math.abs(event.to-event.from))+160);
+ return duration;
+}
 // The rail follows presented pawn positions, not a future server snapshot.
 function syncStartTokens(record,animate=false){
  if(record?.layer?.parentElement?.id!=='game-board')return;
- const rail=$('start-tokens'),transfers=record.startTransfers,visualPower=presentedPower?.matchId===record.matchId?presentedPower.game:state;
+ const rail=$('start-tokens'),transfers=record.startTransfers,visualPower=record.running&&record.presentedEffects?record.presentedEffects:presentedPower?.matchId===record.matchId?presentedPower.game:state;
  const rows=record.players.filter(p=>roomMember(p)&&(transfers.get(p.id)==='in'||(record.visual.get(p.id)===0&&transfers.get(p.id)!=='out')));
  const items=rows.map(p=>({p,effect:visualPower?.players.find(x=>x.id===p.id)||p,placeholder:transfers.get(p.id)==='in'}));
  const key=JSON.stringify([visualPower?.friendlyFire||0,items.map(({p,effect,placeholder})=>[p.id,p.profile,p.locked,activeEffects(effect,visualPower?.friendlyFire||0),placeholder])]);
@@ -230,21 +244,46 @@ function syncStartTokens(record,animate=false){
  const same=nodes.length===oldNodes.size&&nodes.every((n,i)=>rail.children[i+1]===n);
  if(!same||!title.isConnected)rail.replaceChildren(title,...nodes);
  if(animate&&!same&&!gameMotionReduced()&&!document.hidden){
-  let delay=72;const duration=155;const elapsed=motionElapsed(record.railTiming);
-  // FLIP each seat from its old position with backwards fill during delay.
-  // The next pawn cannot move until the previous one has reached its vacancy.
-  for(const chip of nodes){const old=oldPositions.get(chip.dataset.playerId);if(old===undefined||chip.classList.contains('start-flight-placeholder'))continue;
-   const dx=old-chip.getBoundingClientRect().left;if(Math.abs(dx)<1)continue;
-   if(elapsed<delay+duration)chip.animate([{transform:'translateX('+dx+'px)'},{transform:'translate('+dx*.45+'px,-4px)',offset:.48},{transform:'translate(0,0)'}],{duration,delay:delay-elapsed,fill:'backwards',easing:'cubic-bezier(.23,1,.32,1)'});delay+=duration+35;
+  // Capture the actual drawn positions above; cancel any obsolete queue
+  // animation before starting a new fill, e.g. a simultaneous Swap at 0.
+  for(const animation of record.railAnimations||[])try{animation.cancel()}catch{}
+  record.railAnimations??=new Set();
+  const elapsed=motionElapsed(record.railTiming),duration=RAIL_HOP_MS;
+  let delay=(record.railLeadMs??0)+RAIL_LEAD_MS;
+  const shifts=nodes.map(chip=>({chip,dx:(oldPositions.get(chip.dataset.playerId)??chip.getBoundingClientRect().left)-chip.getBoundingClientRect().left}))
+   .filter(({chip,dx})=>!chip.classList.contains('start-flight-placeholder')&&Math.abs(dx)>=1);
+  // A leftward vacancy fills nearest-first; a return creates space from
+  // the far end first. The next chip never starts before the preceding
+  // chip lands. Backwards fill preserves the actual empty gap.
+  const rightward=shifts.some(x=>x.dx<0)&&!shifts.some(x=>x.dx>0);
+  if(rightward)shifts.reverse();
+  for(const {chip,dx} of shifts){
+   if(elapsed<delay+duration){
+    const a=chip.animate([
+      {transform:'translateX('+dx+'px)',offset:0},
+      {transform:'translate('+dx+'px,1px) scale(1.025,.95)',offset:.12},
+      {transform:'translate('+dx*.79+'px,-4px) scale(.98,1.04)',offset:.27},
+      {transform:'translate('+dx*.42+'px,-6px)',offset:.48},
+      {transform:'translate('+dx*.10+'px,-3px)',offset:.70},
+      {transform:'translate(0,0) scale(1.035,.94)',offset:.84},
+      {transform:'translate(0,0)',offset:1}
+    ],{duration,delay:delay-elapsed,fill:'backwards',easing:'linear'});
+    record.animations.add(a);record.railAnimations.add(a);
+    a.finished.catch(()=>{}).finally(()=>{record.animations.delete(a);record.railAnimations.delete(a);try{a.cancel()}catch{}});
+   }
+   delay+=duration+RAIL_GAP_MS;
   }
  }
+
 }
 function startRailPoint(record,id){
  const rail=$('start-tokens'),chip=[...rail.querySelectorAll('.start-pawn')].find(el=>el.dataset.playerId===id),avatar=chip?.querySelector('.token');
- const board=record.layer.getBoundingClientRect(),r=rail.getBoundingClientRect(),a=avatar?.getBoundingClientRect();
- if(!a||!board.width||!board.height)return{point:{x:50,y:1020},scale:.7};
+ const board=record.layer.getBoundingClientRect(),r=rail.getBoundingClientRect(),a=avatar?.getBoundingClientRect(),fixed=rail.querySelector('.start-podium-fixed')?.getBoundingClientRect();
+ if(!a||!board.width||!board.height)return{point:{x:50,y:1020},stage:{x:50,y:1020},scale:.7};
  const x=Math.max(r.left+8,Math.min(r.right-8,a.left+a.width/2));
- return{point:{x:(x-board.left)/board.width*1000,y:(a.top+a.height/2-board.top)/board.height*1000},scale:Math.max(.45,Math.min(1,a.width/(record.tokens.get(id)?.el.offsetWidth||a.width)))};
+ const point={x:(x-board.left)/board.width*1000,y:(a.top+a.height/2-board.top)/board.height*1000};
+ const stage=fixed?{x:(fixed.left+fixed.width/2-board.left)/board.width*1000,y:(fixed.top+fixed.height*.36-board.top)/board.height*1000}:{x:50,y:point.y};
+ return{point,stage,scale:Math.max(.45,Math.min(1,a.width/(record.tokens.get(id)?.el.offsetWidth||a.width)))};
 }
 function updateProfile(){profile=getProfile();writeLocal('rung-profile',profile);renderProfile()}
 function updateInviteControls(){
@@ -471,9 +510,9 @@ function layoutPawnNames(record,visible){
  for(let row=0;row<10;row++)for(let col=0;col<10;col++)numberZones.push(rect(col*cw+1,row*ch+1,Math.min(cw*.46,17),Math.min(ch*.36,12)));
  // Only six pawns at most: measure each tag once, then solve using plain rectangles.
  for(const v of visible){const name=v.t.el.querySelector('.pawn-name'),plate=v.t.el.querySelector('.pawn-plate');if(!name||!plate)continue;
-  const group=visible.filter(o=>Math.hypot(o.center.x-v.center.x,o.center.y-v.center.y)<w*.07).length;name.style.maxWidth=(group>1?Math.min(64,Math.max(24,w*.065)):Math.min(82,Math.max(38,w*.17)))+'px';const tw=plate.offsetWidth,th=plate.offsetHeight;if(!tw||!th)continue;
+  const group=visible.filter(o=>Math.hypot(o.center.x-v.center.x,o.center.y-v.center.y)<w*.07).length;name.style.maxWidth=(group>1?Math.min(54,Math.max(22,w*.06)):Math.min(76,Math.max(20,w*.1-5)))+'px';const tw=plate.offsetWidth,th=plate.offsetHeight;if(!tw||!th)continue;
   const {x,y}=v.center,gap=2,half=v.half;let best=null,bestCost=Infinity,bestOverlap=Infinity;
-  const above=y>h*.88;const below=[x-tw/2,y+half+gap],upper=[x-tw/2,y-half-th-gap];
+  const above=y+half+th+gap>h-2;const below=[x-tw/2,y+half+gap],upper=[x-tw/2,y-half-th-gap];
   const candidates=[...(above?[upper,below]:[below,upper]),[x+half+gap,y-th/2],[x-half-tw-gap,y-th/2]];
   for(let row=1;row<=4;row++)for(const sign of [1,-1])for(const col of [0,-1,1,-2,2])candidates.push([x-tw/2+col*(tw+gap),y+(sign>0?half+gap+row*(th+gap):-half-th-gap-row*(th+gap))]);
   // Include actual edges of nearby labels/tokens to fit narrow boards. Find
@@ -481,7 +520,7 @@ function layoutPawnNames(record,visible){
   for(const o of occupied){if(Math.hypot(o.x+o.w/2-x,o.y+o.h/2-y)>Math.max(cw*1.8,68))continue;
    for(const left of [o.x,o.x+o.w-tw,o.x+o.w+gap,o.x-tw-gap])for(const top of [o.y-th-gap,o.y+o.h+gap,o.y+(o.h-th)/2])candidates.push([left,top]);
   }
-  for(const [left,top] of candidates){const r=rect(clamp(left,1,Math.max(1,w-tw-1)),clamp(top,1,Math.max(1,h-th-1)),tw,th);const collision=occupied.reduce((sum,o)=>sum+overlap(r,o),0);const distance=Math.hypot(r.x+tw/2-x,r.y+th/2-y);const preference=(above?r.y+th<=y-half:r.y>=y+half)?0:above?14:3;const score=distance+preference+numberZones.reduce((sum,o)=>sum+overlap(r,o),0)*.6;if(collision<bestOverlap-.01||(Math.abs(collision-bestOverlap)<=.01&&score<bestCost)){best=r;bestCost=score;bestOverlap=collision}}
+  for(const [left,top] of candidates){const r=rect(clamp(left,1,Math.max(1,w-tw-1)),clamp(top,1,Math.max(1,h-th-1)),tw,th);const collision=occupied.reduce((sum,o)=>sum+overlap(r,o),0);const distance=Math.hypot(r.x+tw/2-x,r.y+th/2-y);const preference=(above?r.y+th<=y-half:r.y>=y+half)?0:1;const score=distance*2+preference+Math.min(10,numberZones.reduce((sum,o)=>sum+overlap(r,o),0)*.22);if(collision<bestOverlap-.01||(Math.abs(collision-bestOverlap)<=.01&&score<bestCost)){best=r;bestCost=score;bestOverlap=collision}}
   if(!best)continue;occupied.push(rect(best.x-1,best.y-1,tw+2,th+2));
   const center=v.t.el.offsetWidth/2;v.t.el.style.setProperty('--pawn-tag-x',(center+(best.x+tw/2-x)/v.scale)+'px');v.t.el.style.setProperty('--pawn-tag-y',(center+(best.y-y)/v.scale)+'px');v.t.el.style.setProperty('--pawn-tag-inverse',String(1/v.scale));
  }
@@ -492,7 +531,7 @@ function positionAll(record){
  layoutPawnNames(record,visible);syncStartTokens(record,record.running);
 }
 function snapMotion(record){record.visual=new Map(record.authoritative);positionAll(record)}
-function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();if(record.layer.parentElement?.id==='game-board')hideMapNotice();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
+function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();record.mineAttachment?.remove();record.mineAttachment=null;for(const a of [...record.layer.querySelectorAll('.effect-attachment'),...$('start-tokens').querySelectorAll('.effect-attachment')])a.remove();record.presentedEffects=null;if(record.layer.parentElement?.id==='game-board')hideMapNotice();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
 function animateOnce(record,element,keyframes,options,timing=null){
  if(!element.animate||gameMotionReduced()||document.hidden)return Promise.resolve();
  const elapsed=motionElapsed(timing);if(elapsed>=options.duration)return Promise.resolve();
@@ -504,21 +543,34 @@ function hopFrames(record,event,transfer=null){
  const dir=event.to>event.from?1:-1,count=Math.abs(event.to-event.from),frames=[];
  if(!count)return [{transform:transformAt(record,posPoint(event.from)),offset:0},{transform:transformAt(record,posPoint(event.to)),offset:1}];
  const total=count*205+(transfer?160:0);let elapsed=0;
- for(let i=0;i<count;i++){
-  const from=event.from+dir*i,to=from+dir,a=from===0&&transfer?transfer.point:posPoint(from),b=to===0&&transfer?transfer.point:posPoint(to);
-  const crossesStart=!!transfer&&(from===0||to===0),step=205+(crossesStart?160:0);
-  const arc=crossesStart?Math.min(105,Math.max(44,Math.hypot(b.x-a.x,b.y-a.y)*.24)):Math.min(38,Math.max(27,Math.hypot(b.x-a.x,b.y-a.y)*.34));
+ const hop=(a,b,step,fromScale,toScale,arc)=>{
   const sample=(time,u,height,sx,sy)=>{
-   const fromScale=from===0&&transfer?transfer.scale:1,toScale=to===0&&transfer?transfer.scale:1,scale=fromScale+(toScale-fromScale)*u;
+   const scale=fromScale+(toScale-fromScale)*u;
    frames.push({offset:(elapsed+time*step)/total,transform:transformAt(record,{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u-height},sx*scale,sy*scale),opacity:1});
   };
-  if(i===0)sample(0,0,0,1,1);
+  if(!frames.length)sample(0,0,0,1,1);
   sample(.13,0,-3,1.12,.82);
   sample(.27,.18,arc*.62,.89,1.12);
   sample(.46,.46,arc,.94,1.07);
   sample(.64,.75,arc*.72,1,1.02);
   sample(.82,1,0,1.15,.84);
   sample(1,1,0,1,1);elapsed+=step;
+ };
+ for(let i=0;i<count;i++){
+  const from=event.from+dir*i,to=from+dir,a=from===0&&transfer?transfer.point:posPoint(from),b=to===0&&transfer?transfer.point:posPoint(to);
+  const crossesStart=!!transfer&&(from===0||to===0);
+  if(from===0&&transfer?.stage){
+   // Use the existing 160ms podium allowance as a real staging hop to
+   // the permanent 0 marker, then the normal 205ms first board-square hop.
+   const stage=transfer.stage;
+   const arc1=Math.min(110,Math.max(30,Math.hypot(stage.x-a.x,stage.y-a.y)*.26));
+   const arc2=Math.min(70,Math.max(35,Math.hypot(b.x-stage.x,b.y-stage.y)*.4));
+   hop(a,stage,160,transfer.scale,transfer.scale,arc1);
+   hop(stage,b,205,transfer.scale,1,arc2);
+  }else{
+   const arc=crossesStart?Math.min(105,Math.max(44,Math.hypot(b.x-a.x,b.y-a.y)*.24)):Math.min(38,Math.max(27,Math.hypot(b.x-a.x,b.y-a.y)*.34));
+   hop(a,b,205+(crossesStart?160:0),from===0&&transfer?transfer.scale:1,to===0&&transfer?transfer.scale:1,arc);
+  }
  }
  return frames;
 }
@@ -573,16 +625,24 @@ async function moveToken(record,event,speed,generation,timing=null){
  const t=record.tokens.get(event.playerId);if(!t)return;
  const isBoard=record.layer.parentElement?.id==='game-board',fromStart=isBoard&&event.from===0,toStart=isBoard&&event.to===0;
  const fallback=movementPoints(record,event),visualDuration=timing?.durationMs??Math.max(65,fallback.duration*speed*(record.tempoFactor||1.75));
- if(timing&&motionElapsed(timing)>=visualDuration){armDeparture(record,event);record.visual.set(event.playerId,event.to);positionAll(record);return}
+ if(timing&&motionElapsed(timing)>=visualDuration){
+  if(fromStart&&motionElapsed(timing)<visualDuration+(timing.settleMs||0)){
+   syncStartTokens(record);record.startTransfers.set(event.playerId,'out');
+   record.railTiming=timing;record.railLeadMs=firstBoardLandingMs(event,visualDuration);syncStartTokens(record,true);
+   record.railTiming=null;record.railLeadMs=null;record.startTransfers.delete(event.playerId);
+  }
+  armDeparture(record,event);record.visual.set(event.playerId,event.to);positionAll(record);return
+ }
  let transfer=null;
  if(fromStart){syncStartTokens(record);transfer=startRailPoint(record,event.playerId);record.startTransfers.set(event.playerId,'out');}
- else if(toStart){record.startTransfers.set(event.playerId,'in');syncStartTokens(record,true);transfer=startRailPoint(record,event.playerId);}
+ else if(toStart){record.startTransfers.set(event.playerId,'in');record.railTiming=timing;record.railLeadMs=0;syncStartTokens(record,true);record.railTiming=null;record.railLeadMs=null;transfer=startRailPoint(record,event.playerId);}
  if(transfer)record.layer.parentElement.classList.add('start-flight');
  const {points,teleport}=movementPoints(record,event,transfer);
  record.visual.set(event.playerId,event.from);t.el.classList.remove('motion-hidden');t.el.classList.add('motion-moving');t.el.style.transform=transformAt(record,points[0],fromStart?transfer.scale:1);t.el.style.opacity='1';t.el.dataset.motionSource=event.source;
  // The moving pawn begins at the same pixel as the old podium avatar; only
- // now does the queue close its gap. Remaining podiums hop forward.
- if(fromStart){record.railTiming=timing;syncStartTokens(record,true);record.railTiming=null;}
+ // the queue keeps its vacancy until the first numbered tile is reached.
+ // Remaining podiums then hop forward individually.
+ if(fromStart){record.railTiming=timing;record.railLeadMs=firstBoardLandingMs(event,visualDuration);syncStartTokens(record,true);record.railTiming=null;record.railLeadMs=null;}
  const fx=['Ular','Tangga'].includes(event.source)?motionLabels[event.source]:null;if(fx)showMotionFx(record,fx,points[0]);
  if(event.source==='Land Mine')showMineBurst(record,event,timing,visualDuration);
  let keyframes;
@@ -596,13 +656,13 @@ async function moveToken(record,event,speed,generation,timing=null){
  const bounds=record.layer.getBoundingClientRect(),pw=plate.offsetWidth,ph=plate.offsetHeight;
  const follow=()=>{if(!tracking||generation!==record.generation)return;const box=t.el.getBoundingClientRect(),scaleX=box.width/t.el.offsetWidth||1,scaleY=box.height/t.el.offsetHeight||1,center=box.left+box.width/2;
   const left=Math.max(bounds.left+pw*scaleX/2+6,Math.min(bounds.right-pw*scaleX/2-6,center));
-  const above=box.bottom+ph*scaleY+3>bounds.bottom||box.top>bounds.top+bounds.height*.88;
+  const above=box.bottom+ph*scaleY+3>bounds.bottom;
   t.el.style.setProperty('--moving-tag-x',(t.el.offsetWidth/2+(left-center)/scaleX)+'px');
   t.el.style.setProperty('--moving-tag-y',above?(-ph-2)+'px':(t.el.offsetHeight+2)+'px');
   raf=requestAnimationFrame(follow);
  };
  follow();
- const stepFraction=event.source==='dice'?205/(205*Math.max(1,Math.abs(event.to-event.from))+(transfer?160:0)):1;
+ const stepFraction=event.source==='dice'?.32*(205+(fromStart?160:0))/(205*Math.max(1,Math.abs(event.to-event.from))+(transfer?160:0)):.25;
  const armDelay=Math.max(0,visualDuration*stepFraction-motionElapsed(timing));
  const armTimer=setTimeout(()=>{if(generation===record.generation)armDeparture(record,event)},armDelay);
  try{await animateOnce(record,t.el,keyframes,{duration:visualDuration,easing:['dice','Land Mine'].includes(event.source)?'linear':event.source==='Ular'?'cubic-bezier(.38,.08,.65,.98)':'cubic-bezier(.32,.05,.25,1)',fill:'none'},timing)}
@@ -698,6 +758,10 @@ function sharedNotice(text){
  if(text.includes('Mystery Box')&&text.includes('memperoleh'))return ['🎁','Mystery Box',text];
  if(text.includes('Freeze Trap aktif')||(text.endsWith(' kehilangan satu roll karena Freeze')||text.endsWith(' kehilangan satu giliran karena Freeze')))return ['🧊','Freeze',text];
  if(text.startsWith('🔓'))return ['🔓','Hardcore terbuka',text];
+ if(/Shield Trap memblokir Land Mine/.test(text))return ['🛡️','Bom tertahan',text];
+ if(/Shield Trap memblokir Freeze Trap/.test(text))return ['🛡️','Freeze tertahan',text];
+ if(/Break Ladders .*memblokir tangga/.test(text))return ['🪜','Tangga gagal',text];
+ if(/Shield .*memblokir ular/.test(text))return ['🛡️','Shield aktif',text];
  if(text.includes('memblokir'))return ['🛡️','Efek perlindungan',text];
  if(text.startsWith('Land Mine meledak'))return ['💥','Land Mine',text];
  if(text.startsWith('Friendly Fire aktif pada'))return ['🔥','Friendly Fire',text];
@@ -709,14 +773,14 @@ function sharedNotice(text){
 function noticeEvent(record,frame){
  const notice=sharedNotice(frame.text);if(!notice)return null;
  const used=frame.text.lastIndexOf(' menggunakan '),actor=used>=0?record.players.find(p=>profileText(p)===frame.text.slice(0,used)):null;
- return {type:'fx',notice,motion:frame.motion,playerId:actor?.id||frame.currentId,itemUse:used>=0&&Object.hasOwn(names,frame.text.slice(used+13)),minePosition:/^Land Mine meledak di petak (\d+)$/.exec(frame.text)?.[1]};
+ return {type:'fx',notice,motion:frame.motion,playerId:frame.effectCue?.playerId||actor?.id||frame.currentId,itemUse:used>=0&&Object.hasOwn(names,frame.text.slice(used+13)),minePosition:/^Land Mine meledak di petak (\d+)$/.exec(frame.text)?.[1]};
 }
 function hideMapNotice(){clearTimeout(staticNoticeTimer);staticNoticeTimer=null;$('motion-notice').classList.add('hidden')}
 function paintMapNotice(record,event){
  clearTimeout(staticNoticeTimer);staticNoticeTimer=null;
  const notice=$('motion-notice'),[icon,title,detail]=event.notice;
  const copy=E('b','motion-notice-title',title);notice.replaceChildren(E('span','motion-notice-icon',icon),copy);
- notice.title=detail;notice.setAttribute('aria-label',title+' · '+detail);notice.classList.remove('hidden');
+ notice.title=detail;notice.setAttribute('aria-label',title+' · '+detail);notice.classList.toggle('notice-compact',event.effectCue?.origin==='blocked'||detail.includes('memblokir'));notice.classList.remove('hidden');
  const board=record.layer.getBoundingClientRect(),shell=notice.parentElement.getBoundingClientRect();
  const position=Number(event.minePosition)||(record.visual.get(event.playerId)??0);
  const point=posPoint(position),w=notice.offsetWidth,h=notice.offsetHeight;
@@ -732,11 +796,90 @@ function paintMapNotice(record,event){
 function showStaticNotice(record,event){
  const notice=paintMapNotice(record,event);staticNoticeTimer=setTimeout(()=>notice.classList.add('hidden'),1300);
 }
+function cueTarget(record,id){
+ const t=record.tokens.get(id)?.el;
+ if(t&&!t.classList.contains('motion-hidden'))return t;
+ return [...$('start-tokens').querySelectorAll('.start-pawn')].find(x=>x.dataset.playerId===id)?.querySelector('.hardcore-avatar');
+}
+const ATTACHING_ITEMS=new Set(['shield','shield-trap','friendly-fire','break-ladders','reverse-dice','double-dice','anchor','lucky-charm','heavy-dice','cleanse']);
+async function transferEffectCue(record,event,notice,duration){
+ const cue=event.effectCue;if(!cue||cue.origin==='blocked')return;
+ if(cue.origin==='notice'&&!ATTACHING_ITEMS.has(cue.item)&&cue.item!=='gift')return;
+ const target=cueTarget(record,cue.playerId);if(!target)return;
+ const icon=cue.item==='gift'?'🎁':names[cue.item]?.[0];if(!icon)return;
+ const generation=record.generation;
+ const bounds=record.layer.getBoundingClientRect(),targetBox=target.getBoundingClientRect();
+ const kind=cue.item==='land-mine'?'bomb':cue.item==='freeze'?'freeze':'gift';
+ const source=cue.origin==='trap'||cue.origin==='gift'?record.cells[cue.position]?.querySelector('.'+kind+' .board-item-symbol'):notice.querySelector('.motion-notice-icon');
+ const a=(source||notice).getBoundingClientRect(),ax=a.left+a.width/2-bounds.left,ay=a.top+a.height/2-bounds.top;
+ const bx=targetBox.left+targetBox.width*.70-bounds.left,by=targetBox.top+targetBox.height*.22-bounds.top;
+ const fly=E('span','effect-transfer',icon);fly.dataset.item=cue.item;fly.setAttribute('aria-hidden','true');record.fx.append(fly);
+ const remaining=event.boardItems;
+ if(source&&remaining&&(cue.origin==='trap'||cue.origin==='gift')){
+  const consumed=kind==='bomb'?!remaining.bombs?.[cue.position]:kind==='freeze'?!remaining.freezeTraps?.[cue.position]:!remaining.boxes?.includes(cue.position);
+  if(consumed)source.parentElement.classList.add('cue-collected');
+ }
+ const transform=(x,y,k)=>'translate3d('+x+'px,'+y+'px,0) translate(-50%,-50%) scale('+k+')';
+ const time=Math.min(430,duration*.48);
+ try{
+  await animateOnce(record,fly,[{transform:transform(ax,ay,.9),opacity:.75},{transform:transform((ax+bx)/2,(ay+by)/2-12,1.2),opacity:1,offset:.47},{transform:transform(bx,by,.62),opacity:1}],{duration:time,easing:'ease-out'},event.motion);
+ }finally{fly.remove()}
+ if(generation!==record.generation)return;
+ // The transient cue is a child of the pawn, so it really follows its motion.
+ const attached=E('span','effect-attachment',icon);attached.dataset.item=cue.item;attached.setAttribute('aria-hidden','true');target.append(attached);
+ presentEffectState(record,event.effectState);
+ if(target.querySelector('.pawn-effect-badge[data-effect="'+cue.item+'"]')){
+  attached.textContent='';attached.classList.add('effect-attachment-pulse');
+ }
+ if(cue.item==='land-mine'){record.mineAttachment?.remove();record.mineAttachment=attached}
+ else {const remain=Math.max(150,(event.motion?.startAtMs??serverNowMs())+duration-serverNowMs());setTimeout(()=>fadeRemove(attached),remain)}
+}
+// The underlying board and the authoritative status are never damaged by FX.
+async function showProtectionImpact(record,event,duration){
+ const cue=event.effectCue;if(cue?.origin!=='blocked'||gameMotionReduced()||document.hidden)return;
+ const effectDuration=Math.min(360,duration);
+ const elapsed=motionElapsed(event.motion);if(elapsed>=effectDuration)return;
+ const target=cueTarget(record,cue.playerId);
+ // A blocked action is presented only after the authoritative pawn has landed.
+ if(!target||target.classList.contains('motion-moving')||record.visual.get(cue.playerId)!==cue.position)return;
+ const phase=event.motion,animations=[];
+ const impact=E('span','protection-impact');impact.dataset.item=cue.item;impact.setAttribute('aria-hidden','true');
+ // Animate the actual small badge icon. When it is hidden in the +N group,
+ // use a badge-sized fallback that still overlaps the avatar.
+ const iconHost=target.querySelector('.pawn-effect-badge[data-effect="'+cue.item+'"] .pawn-effect-icon');
+ if(iconHost){iconHost.classList.add('impact-icon-host');iconHost.append(impact)}else target.append(impact);
+ const cleanup=()=>{impact.remove();iconHost?.classList.remove('impact-icon-host')};
+ // All fragments use a bounded one-shot compositor animation and are removed.
+ if(cue.item==='break-ladders'){
+  const svg=svgEl('svg',{class:'shield-impact-art ladder-badge-impact',viewBox:'0 0 48 54','aria-hidden':'true'});
+  const paths=['M14 3V24 M34 3V19 M14 8H34 M14 16H34','M14 30V51 M34 27V51 M14 36H34 M14 44H34'];
+  paths.forEach((d,i)=>{const g=svgEl('g',{class:'ladder-badge-piece'});g.append(svgEl('path',{d,fill:'none',stroke:'#58331c','stroke-width':7,'stroke-linecap':'round'}),svgEl('path',{d,fill:'none',stroke:'#edbd79','stroke-width':4,'stroke-linecap':'round'}));svg.append(g);
+   const dx=i?4:-4,dy=i?5:-4,rot=i?10:-10;
+   animations.push(animateOnce(record,g,[{opacity:0,transform:'scale(.8)'},{opacity:1,transform:'scale(1)',offset:.18},{opacity:1,transform:'scale(1)',offset:.4},{opacity:.9,transform:'translate('+dx+'px,'+dy+'px) rotate('+rot+'deg)',offset:.65},{opacity:0,transform:'translate('+dx*1.6+'px,'+dy*1.6+'px) rotate('+rot*1.5+'deg)'}],{duration:effectDuration,easing:'linear'},phase))
+  });
+  const crack=svgEl('path',{d:'M9 23 L20 26 L16 20 L29 28 L26 22 L39 25',stroke:'#fff1aa','stroke-width':2.5,fill:'none','stroke-linecap':'round'});svg.append(crack);impact.append(svg);
+  animations.push(animateOnce(record,crack,[{opacity:0},{opacity:0,offset:.14},{opacity:1,offset:.29},{opacity:0,offset:.66},{opacity:0}],{duration:effectDuration,easing:'linear'},phase));
+  try{await Promise.all(animations)}finally{cleanup()}
+  return;
+ }
+ const svg=svgEl('svg',{class:'shield-impact-art',viewBox:'0 0 48 54','aria-hidden':'true'});
+ const shapes=['M24 3 L43 10 L40 26 L24 23 Z','M24 3 L5 10 L8 31 L24 23 Z','M24 23 L40 26 Q36 43 24 51 Z','M8 31 L24 23 L24 51 Q12 45 8 31 Z'];
+ const vectors=[[5,-3,10],[-5,-3,-10],[4,4,12],[-4,4,-12]];
+ const tint=cue.item==='shield-trap'?(event.text.includes('Freeze')?'#82d8ff':'#ffc96c'):'#8cf4dd';
+ shapes.forEach((d,i)=>{const part=svgEl('path',{d,fill:tint,'fill-opacity':.68,stroke:'#fffce1','stroke-width':1.5,'stroke-linejoin':'round',class:'shield-impact-shard'});svg.append(part);
+  const [dx,dy,rot]=vectors[i];animations.push(animateOnce(record,part,[{opacity:0,transform:'scale(.8)'},{opacity:1,transform:'scale(1)',offset:.18},{opacity:1,transform:'scale(1.08)',offset:.38},{opacity:.85,transform:'translate('+dx+'px,'+dy+'px) rotate('+rot+'deg)',offset:.63},{opacity:0,transform:'translate('+dx*1.7+'px,'+dy*1.7+'px) rotate('+rot*1.6+'deg)'}],{duration:effectDuration,easing:'linear'},phase));
+ });
+ const crack=svgEl('path',{d:'M24 3 L21 17 L26 23 L18 31 L24 51 M5 10 L24 23 L43 10 M8 31 L24 23 L40 26',fill:'none',stroke:'#fff','stroke-width':2.4,'stroke-linecap':'round'});svg.append(crack);
+ animations.push(animateOnce(record,crack,[{opacity:0},{opacity:0,offset:.15},{opacity:1,offset:.28},{opacity:1,offset:.4},{opacity:0,offset:.7},{opacity:0}],{duration:effectDuration,easing:'linear'},phase));
+ impact.append(svg);
+ try{await Promise.all(animations)}finally{cleanup()}
+}
 async function showSharedNotice(record,event){
  const duration=event.motion?.durationMs||900,generation=record.generation;
  if(event.motion&&motionElapsed(event.motion)>=duration)return;
  const notice=paintMapNotice(record,event);
  const list=[animateOnce(record,notice,[{opacity:0,transform:'translateY(4px) scale(.96)'},{opacity:1,transform:'translateY(0) scale(1)',offset:.13},{opacity:1,transform:'translateY(0) scale(1)',offset:.87},{opacity:0,transform:'translateY(-3px) scale(1)'}],{duration,easing:'linear'},event.motion)];
+ list.push(transferEffectCue(record,event,notice,duration),showProtectionImpact(record,event,duration));
  const bomb=event.minePosition?record.cells[event.minePosition]?.querySelector('.bomb[data-armed="true"] .board-item-symbol'):null;
  if(bomb)list.push(animateOnce(record,bomb,[{opacity:1,transform:'scale(1)'},{opacity:.42,transform:'scale(.92)',offset:.25},{opacity:1,transform:'scale(1.12)',offset:.5},{opacity:.5,transform:'scale(.94)',offset:.75},{opacity:1,transform:'scale(1.08)'}],{duration,easing:'linear'},event.motion));
  try{await Promise.all(list)}finally{if(generation===record.generation)notice.classList.add('hidden')}
@@ -746,7 +889,29 @@ function paintLiveEvents(record,items){
  const key=JSON.stringify(record.liveTexts);if(el.dataset.liveKey===key)return;el.dataset.liveKey=key;
  el.replaceChildren(...record.liveTexts.map((text,i)=>historyEvent(text,true,i===record.liveTexts.length-1)));
 }
-function publishMotionEvent(record,event){if(event.text)paintLiveEvents(record,[...(record.liveTexts||[]),event.text])}
+function publishMotionEvent(record,event){
+ if(!event.text)return;
+ let text=event.text;
+ const walk=event.type==='dice'?record.queue.find(e=>e.type==='move'&&e.movement.source==='dice'):event.type==='move'&&event.movement.source==='dice'?event:null;
+ if(walk){
+   const m=walk.movement,ix=event===walk?-1:record.queue.indexOf(walk);
+   const hit=record.queue.slice(ix+1).find(e=>e.type==='move'||e.effectCue?.origin==='blocked');
+   const portal=hit?.movement?.playerId===m.playerId&&hit.movement.from===m.to&&['Ular','Tangga'].includes(hit.movement.source)?hit.movement.source:
+     hit?.effectCue?.playerId===m.playerId&&hit.effectCue.position===m.to&&hit.effectCue.origin==='blocked'?({shield:'Ular','break-ladders':'Tangga'}[hit.effectCue.item]):null;
+   if(portal)text=profileText(record.players.find(p=>p.id===m.playerId))+' '+(portal==='Ular'?'kena ular':'kena tangga')+' di petak '+m.to+(event.type==='dice'?' · roll '+event.value:'');
+ }
+ if(event.type==='move'&&['Ular','Tangga'].includes(event.movement.source)){
+   const m=event.movement;text=profileText(record.players.find(p=>p.id===m.playerId))+': '+(m.source==='Ular'?'Ular, turun ke ':'Tangga, naik ke ')+'petak '+m.to+' (dari '+m.from+')';
+ }
+ if(record.liveTexts?.at(-1)!==text)paintLiveEvents(record,[...(record.liveTexts||[]),text]);
+}
+function presentEffectState(record,visual){
+ if(!visual)return;
+ record.presentedEffects=visual;
+ const byId=new Map(visual.players.map(p=>[p.id,p]));
+ for(const [id,t] of record.tokens){const p=byId.get(id);updatePawnEffects(t.el.querySelector('.pawn-effects'),p,visual.friendlyFire||0)}
+ syncStartTokens(record);
+}
 function presentBoardItems(record,items){
  if(!items)return;const key=JSON.stringify([items.boxes,items.bombs,items.freezeTraps]);
  if(record.itemKey===key)return;record.itemKey=key;record.presentedItems=items;renderBoardItems(record.cells,items,true);
@@ -758,7 +923,7 @@ function armDeparture(record,event){
  if(changed)presentBoardItems(record,next);
 }
 async function runMotion(record){
- if(record.running||!record.queue.length)return;record.running=true;record.layer.parentElement?.setAttribute('data-motion-running','true');const generation=record.generation;
+ if(record.running||!record.queue.length)return;record.running=true;record.presentedEffects=presentedPower?.game||state;record.layer.parentElement?.setAttribute('data-motion-running','true');const generation=record.generation;
  try{
   refreshMotionControls();
   while(record.queue.length&&generation===record.generation){
@@ -767,24 +932,26 @@ async function runMotion(record){
    if(!await waitForSharedMotion(event.motion,record,generation))break;
    if(event.turn&&event.currentId){record.displayTurn={turn:event.turn,id:event.currentId};refreshMotionControls()}
    publishMotionEvent(record,event);
-   if(event.type==='dice'){await applyDiceFace(event.value,true,record,event);presentBoardItems(record,event.boardItems);continue}
+   if(event.type==='dice'){await applyDiceFace(event.value,true,record,event);presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState);continue}
    if(event.type==='fx'){
     await showSharedNotice(record,event);
     // Keep the mine visible for its existing pre-explosion notice. Consume at
     // the beginning of the corresponding bounce, with the same fade timing.
     if(event.minePosition&&record.queue[0]?.movement?.source==='Land Mine')record.queue[0].beforeItems=event.boardItems;
     else presentBoardItems(record,event.boardItems);
+    presentEffectState(record,event.effectState);
     continue;
    }
    if(event.type==='move'){
     if(event.beforeItems)presentBoardItems(record,event.beforeItems);
     const next=record.queue[0];
-    if(event.movement.source==='Swap'&&next?.type==='move'&&next.movement.source==='Swap'&&event.movement.from===next.movement.to&&event.movement.to===next.movement.from&&event.movement.playerId!==next.movement.playerId){record.queue.shift();publishMotionEvent(record,next);await Promise.all([moveToken(record,event.movement,speed,generation,event.motion),moveToken(record,next.movement,speed,generation,next.motion)]);presentBoardItems(record,next.boardItems||event.boardItems)}
-    else {await moveToken(record,event.movement,speed,generation,event.motion);presentBoardItems(record,event.boardItems)}
-    if(!event.motion&&record.tempo==='relaxed'&&record.queue.length<5&&generation===record.generation)await new Promise(resolve=>setTimeout(resolve,110));
-   }else presentBoardItems(record,event.boardItems);
+    if(event.movement.source==='Swap'&&next?.type==='move'&&next.movement.source==='Swap'&&event.movement.from===next.movement.to&&event.movement.to===next.movement.from&&event.movement.playerId!==next.movement.playerId){record.queue.shift();publishMotionEvent(record,next);await Promise.all([moveToken(record,event.movement,speed,generation,event.motion),moveToken(record,next.movement,speed,generation,next.motion)]);presentBoardItems(record,next.boardItems||event.boardItems);presentEffectState(record,next.effectState||event.effectState)}
+    else {await moveToken(record,event.movement,speed,generation,event.motion);presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState);if(event.movement.source==='Land Mine'&&record.mineAttachment){fadeRemove(record.mineAttachment);record.mineAttachment=null}}
+    const settle=event.motion?Math.max(0,event.motion.startAtMs+event.motion.durationMs+(event.motion.settleMs??170)-serverNowMs()):170;
+    if(settle>0&&generation===record.generation)await new Promise(resolve=>setTimeout(resolve,settle));
+   }else {presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState)}
   }
- }catch(e){console.warn('Motion queue recovered',e);record.queue.length=0;renderDie(state?.dice??null)}finally{if(generation===record.generation){record.running=false;record.layer.parentElement?.removeAttribute('data-motion-running');snapMotion(record);if(state?.matchId===record.matchId){presentBoardItems(record,state);paintLiveEvents(record,state.log||[]);if(presentedPower?.deferred)renderRoom()}refreshMotionControls();updateTimer()}}
+ }catch(e){console.warn('Motion queue recovered',e);record.queue.length=0;renderDie(state?.dice??null)}finally{if(generation===record.generation){record.running=false;record.presentedEffects=null;record.mineAttachment?.remove();record.mineAttachment=null;record.layer.parentElement?.removeAttribute('data-motion-running');snapMotion(record);if(state?.matchId===record.matchId){presentBoardItems(record,state);presentEffectState(record,state);record.presentedEffects=null;paintLiveEvents(record,state.log||[]);if(presentedPower?.deferred)renderRoom()}refreshMotionControls();updateTimer()}}
 }
 function receiveMotion(record,game){
  record.tempoFactor=TEMPO_FACTOR[game.settings.tempo]||TEMPO_FACTOR.relaxed;record.tempo=game.settings.tempo||'relaxed';
@@ -799,7 +966,7 @@ function receiveMotion(record,game){
   if(fresh.length&&!document.hidden&&selectedTab==='play')showStaticNotice(record,[...fresh].reverse().find(event=>event.itemUse)||fresh.at(-1));return;
  }
  for(const f of frames){if(f.seq<=record.lastSeq)continue;record.lastSeq=f.seq;
-  const common={text:f.text,turn:f.turn,currentId:f.currentId,motion:f.motion,boardItems:f.boardItems};
+  const common={text:f.text,turn:f.turn,currentId:f.currentId,motion:f.motion,boardItems:f.boardItems,effectState:f.effectState,effectCue:f.effectCue};
   if(f.rollNumber>record.lastRoll&&f.dice!=null){record.lastRoll=f.rollNumber;record.queue.push({...common,type:'dice',value:f.dice,rollNumber:f.rollNumber});continue}
   if(f.movement)record.queue.push({...common,type:'move',movement:f.movement});
   else {const event=noticeEvent(record,f);record.queue.push({...common,...(event||{type:'log'})});}
@@ -838,7 +1005,7 @@ function renderBoardItems(cells,game,animate=false){
   for(const [kind,node] of old)if(!incoming.has(kind)){if(animate)fadeRemove(node);else node.remove()}
   for(const [kind,icon,label,trap] of entries){const fresh=boardItem(kind,icon,label,trap);let node=old.get(kind);
    if(!node){fresh.dataset.kind=kind;cell.append(fresh);continue}
-   node.classList.remove('visual-fading');node.removeAttribute('aria-hidden');node.dataset.kind=kind;node.title=fresh.title;
+   node.classList.remove('visual-fading','cue-collected');node.removeAttribute('aria-hidden');node.dataset.kind=kind;node.title=fresh.title;
    if(trap){node.dataset.owner=fresh.dataset.owner;node.dataset.armed=fresh.dataset.armed;node.classList.toggle('unarmed',!trap.armed);node.setAttribute('aria-label',fresh.getAttribute('aria-label'));const badge=node.querySelector('.board-item-badge'),newBadge=fresh.querySelector('.board-item-badge');if(badge&&newBadge){badge.replaceChildren(...newBadge.childNodes);badge.setAttribute('aria-label',newBadge.getAttribute('aria-label'))}else if(newBadge)node.append(newBadge);}
   }
   cell.dataset.itemKey=key;cell.dataset.count=String(entries.length);
@@ -859,7 +1026,7 @@ function board(container,map,players=[],game=null){
  if(game && container.id==='game-board'){
   if(!record.layer)createMotionLayer(container,record);
   const icons=presentedPower?.matchId===game.matchId?presentedPower.game:game;if(!record.presentedItems||record.matchId!==game.matchId){record.presentedItems=icons;record.itemKey=JSON.stringify([icons.boxes,icons.bombs,icons.freezeTraps]);renderBoardItems(cells,icons)}
-  ensureMotionTokens(record,players,icons);receiveMotion(record,game);return;
+  ensureMotionTokens(record,players,record.running&&record.presentedEffects?record.presentedEffects:icons);receiveMotion(record,game);return;
  }
  renderBoardItems(cells,game);
  // Replay uses the same named pawn layout without animating historic frames.

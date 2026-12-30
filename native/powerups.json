@@ -62,16 +62,12 @@
       "weight": 6
     },
     {
-      "direction": "random_on_use",
+      "direction": "position_biased_random_on_use",
       "id": "gravity",
       "maxBackward": 35,
       "maxForward": 35,
       "maxTarget": 94,
       "type": "instant-movement",
-      "upChancePercentRange": [
-        0,
-        100
-      ],
       "weight": 7
     },
     {
@@ -152,5 +148,60 @@
   "missIncrement": 0.015,
   "powerUpsModeOnly": true,
   "successReduction": 0.05,
-  "version": 2
+  "version": 2,
+  "movementDirectionBias": {
+    "upChancePercentByPosition": [
+      {
+        "min": 0,
+        "max": 10,
+        "upPercent": 90
+      },
+      {
+        "min": 11,
+        "max": 20,
+        "upPercent": 80
+      },
+      {
+        "min": 21,
+        "max": 30,
+        "upPercent": 70
+      },
+      {
+        "min": 31,
+        "max": 40,
+        "upPercent": 60
+      },
+      {
+        "min": 41,
+        "max": 59,
+        "upPercent": 50
+      },
+      {
+        "min": 60,
+        "max": 69,
+        "upPercent": 40
+      },
+      {
+        "min": 70,
+        "max": 79,
+        "upPercent": 30
+      },
+      {
+        "min": 80,
+        "max": 89,
+        "upPercent": 20
+      },
+      {
+        "min": 90,
+        "max": 100,
+        "upPercent": 10
+      }
+    ],
+    "fallback": "use-only-legal-direction",
+    "items": [
+      "gravity",
+      "teleport",
+      "swap-place"
+    ]
+  }
 }

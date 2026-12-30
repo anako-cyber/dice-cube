@@ -46,6 +46,32 @@ pub fn random_token() -> String {
 fn rng(lo: u8, hi: u8) -> u8 {
     OsRng.gen_range(lo..=hi)
 }
+// The direction is chosen on use by the server, never while the item
+// is held in inventory. A broad midpoint keeps the central board fair.
+fn upward_chance(position: u8) -> u8 {
+    match position {
+        0..=10 => 90,
+        11..=20 => 80,
+        21..=30 => 70,
+        31..=40 => 60,
+        41..=59 => 50,
+        60..=69 => 40,
+        70..=79 => 30,
+        80..=89 => 20,
+        _ => 10,
+    }
+}
+
+// Return a legal direction only. An unavailable direction never turns a
+// power-up into a no-op if the other direction has a valid target.
+fn biased_direction(position: u8, can_up: bool, can_down: bool, draw: u8) -> Option<bool> {
+    match (can_up, can_down) {
+        (true, true) => Some(draw < upward_chance(position)),
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        (false, false) => None,
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Map {
@@ -395,6 +421,7 @@ const EFFECT_NOTICE_MS: u64 = 900;
 pub struct MotionTiming {
     pub start_at_ms: u64,
     pub duration_ms: u64,
+    pub settle_ms: u64,
 }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -419,6 +446,19 @@ pub struct Frame {
     pub movement: Option<Movement>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub board_items: Option<BoardItems>,
+    // Only public status counters, never inventory, token or pending reward.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect_state: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect_cue: Option<EffectCue>,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectCue {
+    pub player_id: String,
+    pub item: String,
+    pub position: u8,
+    pub origin: String,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -814,7 +854,7 @@ impl Room {
             Tempo::Fast => 0.9,
         };
         // Effect announcements have a stable readable interval, even at fast tempo.
-        let duration_ms = if fx && !new_roll {
+        let mut duration_ms = if fx && !new_roll {
             EFFECT_NOTICE_MS
         } else {
             (base * factor).round() as u64
@@ -822,21 +862,30 @@ impl Room {
         let start_at_ms = self
             .motion_until_ms
             .max(now_ms().saturating_add(MOTION_LEAD_MS));
-        let mut settle = if movement.is_some() && self.settings.tempo == Tempo::Relaxed {
-            110
+        let mut settle = if movement.is_some() {
+            170
         } else {
             0
         };
-        if movement.is_some_and(|m| m.from == 0 && m.to != 0) {
-            let waiting = self
-                .players
-                .iter()
-                .filter(|p| p.member() && p.position == 0)
-                .count() as u64;
-            // All viewers use the same start epoch; leave enough time for the
-            // single-file podium queue, without slowing the actual first hop.
-            let rail_duration = 72 + 190 * waiting;
-            settle = settle.max(rail_duration.saturating_sub(duration_ms));
+        if let Some(m) = movement.filter(|m| m.from == 0 || m.to == 0) {
+            // Match the browser's 185ms hop, 42ms vacancy gap and 40ms lead.
+            // Start filling only after a departing pawn has reached its first
+            // board square. A returning pawn gives the rail time to open a seat.
+            let waiting = self.players.iter()
+                .filter(|p| p.member() && p.position == 0).count() as u64;
+            if m.to == 0 || m.source == "Swap" {
+                let neighbors = if m.to == 0 { waiting.saturating_sub(1) } else { waiting };
+                duration_ms = duration_ms.max(40 + 227 * neighbors);
+            }
+            if m.from == 0 && m.to != 0 {
+                let landing = if m.source == "dice" {
+                    duration_ms.saturating_mul(365) / (205 * u64::from(m.to.max(1)) + 160)
+                } else {
+                    duration_ms
+                };
+                let rail_end = landing + 40 + 227 * waiting;
+                settle = settle.max(rail_end.saturating_add(40).saturating_sub(duration_ms));
+            }
         }
         self.motion_until_ms = start_at_ms
             .saturating_add(duration_ms)
@@ -844,7 +893,28 @@ impl Room {
         Some(MotionTiming {
             start_at_ms,
             duration_ms,
+            settle_ms: settle,
         })
+    }
+    fn public_effect_state(&self) -> serde_json::Value {
+        serde_json::json!({
+            "friendlyFire": self.friendly_fire,
+            "players": self.players.iter().map(|p| serde_json::json!({
+                "id":p.id, "shield":p.shield, "trapShield":p.trap_shield,
+                "reverse":p.reverse, "breakLadder":p.break_ladder, "freeze":p.freeze,
+                "extra":p.extra, "extraNext":p.extra_next, "anchor":p.anchor,
+                "charm":p.charm, "heavy":p.heavy, "winner":p.winner,
+                "forfeited":p.forfeited, "departed":p.departed
+            })).collect::<Vec<_>>()
+        })
+    }
+    fn effect_note(&mut self, i: usize, item: &str, origin: &str, text: String) {
+        let cue = EffectCue { player_id: self.players[i].id.clone(), item: item.into(),
+            position: self.players[i].position, origin: origin.into() };
+        self.note(text);
+        if let Some(last) = self.recent_frames.back_mut() {
+            last.effect_cue = Some(cue);
+        }
     }
     fn record_event(&mut self, text: String, movement: Option<Movement>) {
         self.version += 1;
@@ -881,6 +951,8 @@ impl Room {
                 motion,
                 movement,
                 board_items,
+                effect_state: Some(self.public_effect_state()),
+                effect_cue: None,
             };
             if self.recent_frames.len() >= 48 {
                 self.recent_frames.pop_front();
@@ -888,6 +960,7 @@ impl Room {
             self.recent_frames.push_back(frame.clone());
             if self.replay.len() < 20_000 {
                 frame.board_items = None;
+                frame.effect_state = None;
                 self.replay.push(frame);
             }
         }
@@ -1226,7 +1299,7 @@ impl Room {
                     self.step(i, to, "Ular");
                     continue;
                 } else {
-                    self.note(format!(
+                    self.effect_note(i, "shield", "blocked", format!(
                         "Shield {} memblokir ular",
                         self.players[i].profile.nickname
                     ));
@@ -1238,7 +1311,7 @@ impl Room {
                     self.step(i, to, "Tangga");
                     continue;
                 } else {
-                    self.note(format!(
+                    self.effect_note(i, "break-ladders", "blocked", format!(
                         "Break Ladders {} memblokir tangga",
                         self.players[i].profile.nickname
                     ));
@@ -1252,11 +1325,11 @@ impl Room {
                 }
                 self.players[i].traps += 1;
                 if self.players[i].trap_shield == 0 {
-                    self.note(format!("Land Mine meledak di petak {p}"));
+                    self.effect_note(i, "land-mine", "trap", format!("Land Mine meledak di petak {p}"));
                     self.step(i, p.saturating_sub(10), "Land Mine");
                     continue;
                 } else {
-                    self.note("Shield Trap memblokir Land Mine".into());
+                    self.effect_note(i, "shield-trap", "blocked", "Shield Trap memblokir Land Mine".into());
                 }
             }
             if self.freeze_traps.get(&p).is_some_and(|t| t.armed) {
@@ -1264,9 +1337,9 @@ impl Room {
                 self.players[i].traps += 1;
                 if self.players[i].trap_shield == 0 {
                     self.players[i].freeze = self.players[i].freeze.saturating_add(1);
-                    self.note("Freeze Trap aktif".into());
+                    self.effect_note(i, "freeze", "trap", "Freeze Trap aktif".into());
                 } else {
-                    self.note("Shield Trap memblokir Freeze Trap".into());
+                    self.effect_note(i, "shield-trap", "blocked", "Shield Trap memblokir Freeze Trap".into());
                 }
             }
             if self.settings.power() {
@@ -1285,7 +1358,7 @@ impl Room {
         }
         let item = draw_item(self.players[i].locked).to_string();
         self.players[i].boxes += 1;
-        self.note(format!(
+        self.effect_note(i, "gift", if source == "Board" { "gift" } else { "notice" }, format!(
             "{} memperoleh {} Mystery Box",
             self.players[i].profile.nickname, source
         ));
@@ -1590,10 +1663,12 @@ impl Room {
             return;
         }
         self.players[i].used += 1;
-        self.note(format!(
+        self.effect_note(i, item, "notice", format!(
             "{} menggunakan {}",
             self.players[i].profile.nickname, item
         ));
+        let use_seq = self.version;
+        let freeze_before = self.players[i].freeze;
         let p = self.players[i].position;
         match item {
             "friendly-fire" => self.friendly_fire = self.friendly_fire.max(rng(5, 16)),
@@ -1622,7 +1697,22 @@ impl Room {
                             && (self.players[i].locked || !self.players[j].locked)
                     })
                     .collect();
-                if let Some(&j) = targets.choose(&mut OsRng) {
+                let up: Vec<_> = targets
+                    .iter()
+                    .copied()
+                    .filter(|&j| self.players[j].position > p)
+                    .collect();
+                let down: Vec<_> = targets
+                    .iter()
+                    .copied()
+                    .filter(|&j| self.players[j].position < p)
+                    .collect();
+                let pool = match biased_direction(p, !up.is_empty(), !down.is_empty(), rng(0, 99)) {
+                    Some(true) => &up,
+                    Some(false) => &down,
+                    None => &targets,
+                };
+                if let Some(&j) = pool.choose(&mut OsRng) {
                     let q = self.players[j].position;
                     // Both positions change before either landing resolves.
                     self.step(i, q, "Swap");
@@ -1646,24 +1736,10 @@ impl Room {
                 let back = (p.saturating_sub(50), p.saturating_sub(1).min(90));
                 let f = p < 90 && forward.0 <= forward.1;
                 let b = p > 0 && back.0 <= back.1;
-                let chance = match p {
-                    0..=10 => 0.9,
-                    11..=20 => 0.8,
-                    21..=30 => 0.7,
-                    31..=40 => 0.6,
-                    41..=50 => 0.5,
-                    51..=60 => 0.45,
-                    61..=69 => 0.35,
-                    70..=79 => 0.25,
-                    80..=89 => 0.15,
-                    _ => 0.0,
-                };
-                let to = if f && (!b || OsRng.gen_bool(chance)) {
-                    Some(rng(forward.0, forward.1))
-                } else if b {
-                    Some(rng(back.0, back.1))
-                } else {
-                    None
+                let to = match biased_direction(p, f, b, rng(0, 99)) {
+                    Some(true) => Some(rng(forward.0, forward.1)),
+                    Some(false) => Some(rng(back.0, back.1)),
+                    None => None,
                 };
                 if let Some(q) = to {
                     if q > 0 {
@@ -1680,25 +1756,15 @@ impl Room {
             }
             "break-ladders" => self.players[i].break_ladder = self.players[i].break_ladder.max(2),
             "gravity" => {
-                // Each activation draws a fresh secret 0–100% upward chance,
-                // then independently resolves the direction. Nothing is sampled or
-                // serialized in the gift or inventory beforehand.
-                let up_chance = rng(0, 100);
-                let up = rng(0, 99) < up_chance;
                 if self.players[i].locked {
                     self.note("Gravity: Hardcore Lock masih aktif".into());
                 } else {
-                    let limit = if up {
-                        94u8.saturating_sub(p).min(35)
-                    } else {
-                        p.min(35)
-                    };
-                    if limit > 0 {
-                        let distance = rng(1, limit);
-                        let q = if up { p + distance } else { p - distance };
-                        self.move_to(i, q, "Gravity");
-                    } else {
-                        self.note("Gravity: arah acak mencapai batas papan".into());
+                    let up_limit = 94u8.saturating_sub(p).min(35);
+                    let down_limit = p.min(35);
+                    match biased_direction(p, up_limit > 0, down_limit > 0, rng(0, 99)) {
+                        Some(true) => self.move_to(i, p + rng(1, up_limit), "Gravity"),
+                        Some(false) => self.move_to(i, p - rng(1, down_limit), "Gravity"),
+                        None => self.note("Gravity: tidak ada tujuan sah".into()),
                     }
                 }
             }
@@ -1752,6 +1818,18 @@ impl Room {
                 p.freeze = p.freeze.saturating_sub(1);
             }
             _ => {}
+        }
+        let visual = self.public_effect_state();
+        if item == "freeze" && self.players[i].freeze > freeze_before {
+            if let Some(frame) = self.recent_frames.iter_mut().find(|f| f.seq == use_seq) {
+                if let Some(cue) = frame.effect_cue.as_mut() {
+                    cue.origin = "self".into();
+                }
+                frame.effect_state = Some(visual.clone());
+            }
+        }
+        if let Some(frame) = self.recent_frames.back_mut() {
+            frame.effect_state = Some(visual);
         }
     }
     fn resolve_freeze(&mut self, i: usize, choice: &str) {
@@ -2325,6 +2403,43 @@ mod tests {
         assert!(r.replay.last().unwrap().board_items.is_none());
     }
     #[test]
+    fn public_effect_cues_identify_victim_and_protection() {
+        let mut r = room(true, false);
+        let i = r.current;
+        let j = (i + 1) % 2;
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        r.players[j].position = 12;
+        r.freeze_traps.insert(13, Trap {
+            owner_id: r.players[i].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1,
+        });
+        r.move_to(j, 13, "dice");
+        let trap = r.recent_frames.back().unwrap();
+        let cue = trap.effect_cue.as_ref().unwrap();
+        assert_eq!(cue.player_id, r.players[j].id);
+        assert_eq!(cue.origin, "trap");
+        let public = trap.effect_state.as_ref().unwrap();
+        assert_eq!(public["players"][j]["freeze"], 1);
+        assert!(public["players"][j].get("inventory").is_none());
+        assert!(public["players"][j].get("token").is_none());
+        let movement = r.recent_frames.iter().rev().find(|f| f.movement.is_some()).unwrap().motion.unwrap();
+        assert!(trap.motion.unwrap().start_at_ms >= movement.start_at_ms + movement.duration_ms + 170);
+        r.map.snakes.insert(14, 10);
+        r.players[j].shield = 1;
+        r.move_to(j, 14, "dice");
+        let blocked = r.recent_frames.back().unwrap();
+        assert_eq!(blocked.effect_cue.as_ref().unwrap().origin, "blocked");
+        assert_eq!(blocked.effect_cue.as_ref().unwrap().player_id, r.players[j].id);
+        assert_eq!(r.players[j].position, 14);
+        r.apply_item(j, "freeze", Some("self"));
+        let use_frame = r.recent_frames.iter().rev().find(|f| f.text.ends_with("menggunakan freeze")).unwrap();
+        assert_eq!(use_frame.effect_cue.as_ref().unwrap().origin, "self");
+        assert_eq!(use_frame.effect_state.as_ref().unwrap()["players"][j]["freeze"], 2);
+    }
+    #[test]
     fn old_powerups_and_counters() {
         let mut r = room(true, false);
         r.map.ladders.clear();
@@ -2432,6 +2547,41 @@ mod tests {
         assert!(r.log.iter().any(|x| x.ends_with(" menggunakan shield")));
     }
     #[test]
+    fn movement_direction_is_position_biased_and_legal() {
+        for (position, expected) in [(0, 90), (10, 90), (20, 80), (30, 70), (40, 60),
+            (41, 50), (50, 50), (59, 50), (60, 40), (70, 30), (80, 20), (90, 10), (99, 10)] {
+            // Exhaust all possible random rolls: no statistically flaky assertion.
+            let up_count = (0..100)
+                .filter(|&draw| biased_direction(position, true, true, draw) == Some(true))
+                .count();
+            assert_eq!(up_count, expected);
+            for draw in 0..100 {
+                assert_eq!(biased_direction(position, true, false, draw), Some(true));
+                assert_eq!(biased_direction(position, false, true, draw), Some(false));
+                assert_eq!(biased_direction(position, false, false, draw), None);
+            }
+        }
+        let mut r = room(true, false);
+        let i = r.current;
+        r.map.ladders.clear();
+        r.map.snakes.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        r.players[i].locked = false;
+        for _ in 0..20 {
+            r.players[i].position = 0;
+            r.apply_item(i, "gravity", None);
+            assert!((1..=35).contains(&r.players[i].position));
+            r.players[i].position = 94;
+            r.apply_item(i, "gravity", None);
+            assert!((59..=93).contains(&r.players[i].position));
+            r.players[i].position = 90;
+            r.apply_item(i, "teleport", None);
+            assert!((40..=89).contains(&r.players[i].position));
+        }
+    }
+    #[test]
     fn gravity_bidirectional_bounds_and_lock() {
         let mut r = room(true, false);
         let i = r.current;
@@ -2516,6 +2666,27 @@ mod tests {
                     r.phase
                 );
             }
+        }
+    }
+    #[test]
+    fn podium_queue_respects_first_landing_and_full_cadence() {
+        for tempo in [Tempo::Fast, Tempo::Normal, Tempo::Relaxed] {
+            let mut r = room(false, false);
+            for k in 2..6 {
+                r.players.push(Player::new(profile(k), true));
+            }
+            r.settings.tempo = tempo;
+            let i = r.current;
+            r.step(i, 1, "dice");
+            let first = r.recent_frames.back().unwrap().motion.unwrap();
+            // All five waiting players have room for a complete serial hop.
+            assert!(first.settle_ms >= 40 + 227*5);
+            r.step(i, 2, "dice");
+            let next = r.recent_frames.back().unwrap().motion.unwrap();
+            assert!(next.start_at_ms >= first.start_at_ms + first.duration_ms + first.settle_ms);
+            r.step(i, 0, "Land Mine");
+            let back = r.recent_frames.back().unwrap().motion.unwrap();
+            assert!(back.duration_ms >= 40 + 227*5);
         }
     }
     #[test]

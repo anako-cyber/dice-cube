@@ -1,0 +1,315 @@
+"""Deterministic browser presentation QA for every published power-up (plus variants).
+
+Creates a genuine local room with five bots, then feeds public snapshot frames to
+the ordinary browser rendering path. Fixtures are representative legal outcomes,
+not 16 random production draws and not six separately connected human clients.
+No server test route or gameplay API modifications. Only local loopback allowed.
+"""
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+from PIL import Image, ImageDraw, ImageFont
+from playwright.sync_api import sync_playwright
+
+BASE = sys.argv[1] if len(sys.argv)>1 else "http://127.0.0.1:8785"
+assert BASE.startswith("http://127.0.0.1:")
+OUT = Path(os.environ.get("QA_OUTPUT", "/tmp/v10-all-effects"))
+OUT.mkdir(parents=True, exist_ok=True)
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+F = ImageFont.truetype(FONT, 13)
+FB = ImageFont.truetype(BOLD, 15)
+FS = ImageFont.truetype(FONT, 11)
+NAMES = ["Ayu", "Bima", "Cici", "Deni", "Eka", "Fani"]
+# Actual public engine names and state field names. Each scene is isolated and
+# selected deliberately so direction/landing is not left to RNG.
+FIELDS = dict(shield=0,trapShield=0,reverse=0,breakLadder=0,freeze=0,
+              extra=0,extraNext=0,anchor=False,charm=0,heavy=0)
+
+def wait(page,expr,timeout=12000):
+    end=time.monotonic()+timeout/1000
+    while time.monotonic()<end:
+        if page.evaluate("()=>Boolean("+expr+")"):return
+        page.wait_for_timeout(20)
+    raise AssertionError(expr)
+
+def notice(item, *, actor=0, text=None, duration=900, origin="notice", pos=None,**change):
+    result={"type":"notice","item":item,"actor":actor,"text":text or NAMES[actor]+" menggunakan "+item,
+            "duration":duration,"origin":origin,**change}
+    if pos is not None:result["pos"]=pos
+    return result
+
+def move(actor,frm,to,source="dice",duration=650,**change):
+    return dict(type="move",actor=actor,frm=frm,to=to,source=source,duration=duration,**change)
+
+def log(text,**change):
+    return dict(type="log",text=text,duration=0,**change)
+
+def patch(i,**fields):
+    return {str(i):fields}
+
+def scene(key,item,title,desc,positions=(32,46,55,64,74,85),effects=None,
+          board=None,events=(),checks=(),capture=None):
+    return dict(key=key,item=item,title=title,description=desc,positions=list(positions),
+                effects=effects or {},board=board or {},events=list(events),checks=list(checks),
+                capture=capture)
+
+def mine(owner,armed=True,hits=1):
+    return dict(owner=owner,armed=armed,remainingHits=hits,initialHits=hits)
+
+def make_scenes():
+    # The room uses the standard Emerald Meadow map. Its snake at 54 and
+    # ladder foot at 38 give unambiguous, actual drawn portal geometries.
+    return [
+      scene("01-friendly-fire","friendly-fire","Friendly Fire","Global aktif; Bima kembali ke podium.",
+        positions=(32,34,55,64,74,85),
+        events=[notice("friendly-fire",globalPower=5),move(0,32,34,duration=620),
+                notice("friendly-fire",actor=1,text="Friendly Fire aktif pada Bima"),
+                move(1,34,0,"Friendly Fire",740)],
+        checks=["transfer:friendly-fire","badge:0:friendly-fire","move:1:Friendly Fire","pos:1:0"],capture="move:1:Friendly Fire"),
+      scene("02-shield","shield","Shield","Ular tertahan; efek pecah melekat pada Ayu.",
+        positions=(52,46,55,64,74,85),
+        events=[notice("shield",effects=patch(0,shield=1)),
+                move(0,52,54,duration=620),
+                notice("shield",text="Shield Ayu memblokir ular",origin="blocked"),
+                log("Shield habis setelah giliran",effects=patch(0,shield=0))],
+        checks=["transfer:shield","badge:0:shield","impact:shield","fade:shield","pos:0:54"],capture="impact:shield"),
+      scene("03-shield-trap-bom","shield-trap","Shield Trap: bom","Bom habis, avatar tetap di petak 52.",
+        positions=(50,46,55,64,74,85),board={"bombs":{"52":mine(1)}},
+        events=[notice("shield-trap",effects=patch(0,trapShield=2)),move(0,50,52,duration=620),
+                notice("shield-trap",text="Shield Trap memblokir Land Mine",origin="blocked",board={"bombs":{}})],
+        checks=["transfer:shield-trap","badge:0:shield-trap","impact:shield-trap","pos:0:52","absent:bomb:52"],capture="impact:shield-trap"),
+      scene("04-shield-trap-freeze","shield-trap","Shield Trap: freeze","Freeze Trap habis; Ayu tidak membeku.",
+        positions=(50,46,55,64,74,85),effects=patch(0,trapShield=1),board={"freezeTraps":{"52":mine(1)}},
+        events=[move(0,50,52,duration=620),notice("shield-trap",text="Shield Trap memblokir Freeze Trap",origin="blocked",board={"freezeTraps":{}})],
+        checks=["impact:shield-trap","pos:0:52","absent:freeze:52","no-badge:0:freeze"],capture="impact:shield-trap"),
+      scene("05-swap-place","swap-place","Swap Place","Ayu dan Bima bertukar petak serentak.",
+        events=[notice("swap-place"),move(0,32,46,"Swap",750,pair=True),move(1,46,32,"Swap",750)],
+        checks=["notice:Swap Place","move:0:Swap","move:1:Swap","pos:0:46","pos:1:32","swap-together"],capture="swap-together"),
+      scene("06-teleport","teleport","Teleport","Ayu berpindah 32 ke 56.",
+        events=[notice("teleport"),move(0,32,56,"Teleport",760)],
+        checks=["notice:Teleport","move:0:Teleport","pos:0:56"],capture="move:0:Teleport"),
+      scene("07-freeze-self","freeze","Freeze: diri","Giliran ini tetap jalan; efek skip berikutnya.",
+        events=[notice("freeze",origin="self",effects=patch(0,freeze=1)),
+                move(0,32,34,duration=620),
+                notice("freeze",text="Ayu kehilangan satu giliran karena Freeze",origin="notice",effects=patch(0,freeze=0))],
+        checks=["transfer:freeze","badge:0:freeze","move:0:dice","fade:freeze","pos:0:34"],capture="badge:0:freeze"),
+      scene("08-freeze-trap","freeze","Freeze: jebakan","Ikon aktif saat lompat; Bima terkena es.",
+        positions=(52,50,55,64,74,85),
+        events=[notice("freeze"),log("Freeze Trap dipasang di 52",board={"freezeTraps":{"52":mine(0,False)}}),
+                move(0,52,53,duration=700,board={"freezeTraps":{"52":mine(0)}}),
+                move(1,50,52,duration=620),
+                notice("freeze",actor=1,text="Freeze Trap aktif",origin="trap",board={"freezeTraps":{}},effects=patch(1,freeze=1))],
+        checks=["trap:freeze:52:false","trap:freeze:52:true","transfer:freeze","badge:1:freeze","absent:freeze:52"],capture="badge:1:freeze"),
+      scene("09-break-ladders","break-ladders","Break Ladders","Tangga gagal dinaiki; efek menempel di avatar.",
+        positions=(36,46,55,64,74,85),
+        events=[notice("break-ladders",effects=patch(0,breakLadder=2)),move(0,36,38,duration=620),
+                notice("break-ladders",text="Break Ladders Ayu memblokir tangga",origin="blocked"),
+                log("Break Ladders habis",effects=patch(0,breakLadder=0))],
+        checks=["transfer:break-ladders","badge:0:break-ladders","impact:break-ladders","fade:break-ladders","pos:0:38"],capture="impact:break-ladders"),
+      scene("10-gravity","gravity","Gravity","45 turun ke 23, lalu tangga naik ke 45.",
+        positions=(45,46,55,64,74,85),
+        events=[notice("gravity"),move(0,45,23,"Gravity",760),move(0,23,45,"Tangga",920)],
+        checks=["notice:Gravity","move:0:Gravity","move:0:Tangga","pos:0:45","event:Gravity","event:Tangga"],capture="move:0:Gravity"),
+      scene("11-reverse-dice","reverse-dice","Reverse Dice","Roll mundur dari 32 ke 28.",
+        events=[notice("reverse-dice",effects=patch(0,reverse=2)),
+                notice("reverse-dice",text="Reverse Dice aktif · Ayu"),move(0,32,28,duration=850,effects=patch(0,reverse=1))],
+        checks=["transfer:reverse-dice","badge:0:reverse-dice","move:0:dice","pos:0:28"],capture="move:0:dice"),
+      scene("12-double-dice","double-dice","Double Dice","Bonus tersimpan; aktif di giliran berikutnya.",
+        events=[notice("double-dice",effects=patch(0,extraNext=1)),log("Giliran pribadi berikutnya"),
+                notice("double-dice",text="Double Dice: kesempatan roll ekstra aktif",effects=patch(0,extraNext=0,extra=1)),
+                move(0,32,34,duration=620,effects=patch(0,extra=0))],
+        checks=["transfer:double-dice","badge:0:double-dice","pending-extra","active-extra","fade:double-dice"],capture="pending-extra"),
+      scene("13-land-mine","land-mine","Land Mine: pasang dan kena","Bom redup, menyala, menempel, korban mundur 10.",
+        positions=(52,50,55,64,74,85),
+        events=[notice("land-mine"),log("Land Mine di 52, durability 1 (belum armed)",board={"bombs":{"52":mine(0,False)}}),
+                move(0,52,53,duration=700,board={"bombs":{"52":mine(0)}}),move(1,50,52,duration=620),
+                notice("land-mine",actor=1,text="Land Mine meledak di petak 52",origin="trap",board={"bombs":{}}),
+                move(1,52,42,"Land Mine",820)],
+        checks=["notice:Land Mine","trap:bomb:52:false","trap:bomb:52:true","transfer:land-mine","attachment:land-mine","move:1:Land Mine","pos:1:42","absent:bomb:52"],capture="attachment:land-mine"),
+      scene("14-dash","dash","Dash","Ayu maju 6 petak, 32 ke 38 lalu tangga.",
+        events=[notice("dash"),move(0,32,38,"Dash",760),move(0,38,57,"Tangga",920)],
+        checks=["notice:Dash","move:0:Dash","move:0:Tangga","pos:0:57"],capture="move:0:Dash"),
+      scene("15-anchor","anchor","Anchor","Ayu dilindungi dari target Swap hingga turn.",
+        events=[notice("anchor",effects=patch(0,anchor=True)),
+                log("Anchor berakhir di awal giliran pemilik",effects=patch(0,anchor=False))],
+        checks=["transfer:anchor","badge:0:anchor","fade:anchor"],capture="badge:0:anchor"),
+      scene("16-lucky-charm","lucky-charm","Lucky Charm","Bonus Lucky Mystery Box dua roll.",
+        events=[notice("lucky-charm",effects=patch(0,charm=2)),
+                move(0,32,34,duration=620,effects=patch(0,charm=1)),
+                notice("gift",text="Ayu memperoleh Lucky Mystery Box",origin="notice",effects=patch(0,charm=1))],
+        checks=["transfer:lucky-charm","badge:0:lucky-charm","notice:Mystery Box","transfer:gift","attachment:gift"],capture="notice:Mystery Box"),
+      scene("17-heavy-dice","heavy-dice","Heavy Dice","Dadu berat satu roll; efek memudar setelah roll.",
+        events=[notice("heavy-dice",effects=patch(0,heavy=1)),
+                notice("heavy-dice",text="Heavy Dice aktif · Ayu"),
+                move(0,32,34,duration=620,effects=patch(0,heavy=0))],
+        checks=["transfer:heavy-dice","badge:0:heavy-dice","move:0:dice","fade:heavy-dice"],capture="badge:0:heavy-dice"),
+      scene("18-cleanse","cleanse","Cleanse","Reverse, Heavy dan Freeze dibersihkan.",
+        effects=patch(0,reverse=2,heavy=1,freeze=1),
+        events=[notice("cleanse",effects=patch(0,reverse=0,heavy=0,freeze=0))],
+        checks=["transfer:cleanse","attachment:cleanse","fade:reverse-dice","fade:heavy-dice","fade:freeze"],capture="attachment:cleanse"),
+      scene("19-mystery-box","gift","Mystery Box: hadiah","Hadiah bergerak dari petak 34 ke avatar Ayu.",
+        board={"boxes":[34]},events=[move(0,32,34,duration=620),
+                notice("gift",text="Ayu memperoleh Board Mystery Box",origin="gift",board={"boxes":[]})],
+        checks=["transfer:gift","attachment:gift","absent:gift:34","pos:0:34"],capture="attachment:gift"),
+    ]
+
+INIT_JS = """()=>{
+ busy=true;stopLive();motionPreference='reduced';syncMotionPreference();
+ window.qaSetup=(scene)=>{
+  hideMapNotice();motionPreference='reduced';syncMotionPreference();let n=structuredClone(state);
+  n.players.forEach((p,i)=>Object.assign(p,{position:scene.positions[i],locked:false,winner:false,departed:false,forfeited:false,shield:0,trapShield:0,reverse:0,breakLadder:0,freeze:0,extra:0,extraNext:0,anchor:false,charm:0,heavy:0,profile:{...p.profile,nickname:['Ayu','Bima','Cici','Deni','Eka','Fani'][i]}},scene.effects[i]||{}));
+  window.qaIds=n.players.map(p=>p.id);
+  const board=(data)=>{const o={...data};for(const k of ['bombs','freezeTraps'])if(o[k])o[k]=Object.fromEntries(Object.entries(o[k]).map(([tile,t])=>[tile,{...t,ownerId:qaIds[t.owner]}]));return o};window.qaBoard=board;
+  Object.assign(n,{boxes:[],bombs:{},freezeTraps:{},friendlyFire:0,phase:'pre_roll',pending:null,motionUntilMs:0,currentId:qaIds[0],deadline:Math.floor(Date.now()/1000)+90},board(scene.board));
+  n.log=['Simulasi lokal', 'Giliran Ayu'];n.version++;applyState(n);motionPreference='full';syncMotionPreference();
+ };
+ window.qaInject=(scene)=>{
+  const n=structuredClone(state),record=boardCache.get($('game-board'));let at=serverNowMs()+350,seq=record.lastSeq+1;const frames=[];
+  let sameStart=null;
+  const effects=()=>({friendlyFire:n.friendlyFire,players:n.players.map(p=>Object.fromEntries(['id','shield','trapShield','reverse','breakLadder','freeze','extra','extraNext','anchor','charm','heavy','winner','forfeited','departed'].map(k=>[k,p[k]])))});
+  for(const e of scene.events){
+   const actor=e.actor||0,id=qaIds[actor],p=n.players[actor],position=e.pos??p.position;
+   if(e.effects)for(const [i,c] of Object.entries(e.effects))Object.assign(n.players[i],c);
+   if(e.globalPower!==undefined)n.friendlyFire=e.globalPower;
+   if(e.board)Object.assign(n,qaBoard(e.board));
+   let text=e.text,move=null;
+   if(e.type==='move'){if(p.position!==e.frm)throw Error('Invalid fixture position '+scene.key+': '+p.position+' vs '+e.frm);p.position=e.to;move={playerId:id,from:e.frm,to:e.to,source:e.source};text=p.profile.nickname+': '+e.frm+' → '+e.to+' ('+e.source+')';}
+   let start=at;if(sameStart!==null){start=sameStart;sameStart=null}
+   if(e.pair)sameStart=start;
+   const motion=e.duration?{startAtMs:start,durationMs:e.duration,settleMs:move?170:0}:null;
+   frames.push({seq:seq++,turn:n.turn,currentId:id,rollNumber:n.rollNumber,text,movement:move,motion,effectState:effects(),...(e.board?{boardItems:{boxes:n.boxes,bombs:n.bombs,freezeTraps:n.freezeTraps}}:{}),...(e.type==='notice'?{effectCue:{playerId:id,item:e.item,position,origin:e.origin}}:{})});
+   at=Math.max(at,start+e.duration+(move?170:0));
+  }
+  n.motionUntilMs=at;n.recentFrames=[...n.recentFrames,...frames].slice(-48);n.log=[...n.log,...frames.map(f=>f.text)].slice(-75);n.version+=frames.length+1;applyState(n);
+ };
+ window.qaSample=()=>{
+  const r=boardCache.get($('game-board')),a=new Set(),board=$('game-board').getBoundingClientRect(),nodes=[...r.tokens.values()].map(t=>t.el),note=$('motion-notice');
+  if(!note.classList.contains('hidden'))a.add('notice:'+note.querySelector('b')?.textContent);
+  for(const e of document.querySelectorAll('.effect-transfer'))a.add('transfer:'+e.dataset.item);
+  for(const e of document.querySelectorAll('.effect-attachment'))a.add('attachment:'+e.dataset.item);
+  for(const e of document.querySelectorAll('.protection-impact'))a.add('impact:'+e.dataset.item);
+  for(const e of document.querySelectorAll('.pawn-effect-badge.visual-fading'))a.add('fade:'+e.dataset.effect);
+  for(const [i,id] of qaIds.entries()){
+   const token=r.tokens.get(id).el;const p=r.visual.get(id);
+   if(!r.running)a.add('pos:'+i+':'+p);
+   if(token.dataset.motionSource)a.add('move:'+i+':'+token.dataset.motionSource);
+   for(const b of token.querySelectorAll('.pawn-effect-badge:not(.visual-fading)'))a.add('badge:'+i+':'+b.dataset.effect);
+   if(!token.querySelector('.pawn-effect-badge[data-effect="freeze"]:not(.visual-fading)'))a.add('no-badge:'+i+':freeze');
+  }
+  for(const item of document.querySelectorAll('#game-board .board-item[data-armed]')){
+   const k=item.classList.contains('bomb')?'bomb':'freeze';a.add('trap:'+k+':'+item.closest('.cell').dataset.pos+':'+item.dataset.armed);
+  }
+  for(const k of ['bomb','freeze','gift'])if(!document.querySelector('#game-board .cell[data-pos="'+(k==='gift'?34:52)+'"] .'+k))a.add('absent:'+k+':'+(k==='gift'?34:52));
+  const live=$('latest-log').querySelector('.latest-highlight')?.textContent||'';
+  if(live.includes('Gravity'))a.add('event:Gravity');if(live.includes('Tangga'))a.add('event:Tangga');
+  if(nodes.filter(x=>x.dataset.motionSource==='Swap').length===2)a.add('swap-together');
+  const ex=r.presentedEffects?.players.find(p=>p.id===qaIds[0])||state.players[0];
+  if(ex.extraNext>0&&!ex.extra)a.add('pending-extra');if(ex.extra>0&&!ex.extraNext)a.add('active-extra');
+  const target=document.querySelector('.protection-impact,.effect-attachment')?.closest('.motion-token')||nodes.find(t=>t.dataset.motionSource)||nodes[0];
+  const ar=target?.getBoundingClientRect();
+  return {marks:[...a],running:r.running||sharedMotionLocked(),live,board:{x:board.x,y:board.y,w:board.width,h:board.height},focus:ar?{x:ar.x+ar.width/2,y:ar.y+ar.height/2}:null};
+ };
+}"""
+
+def compose(raw,sc,st,number):
+    im=Image.open(io.BytesIO(raw)).convert("RGB")
+    b=st["board"];x,y,w,h=(round(b[k]) for k in ("x","y","w","h"))
+    board=im.crop((x,y,x+w,y+h));board.thumbnail((370,370),Image.Resampling.LANCZOS)
+    canvas=Image.new("RGB",(390,550),"#17211f");d=ImageDraw.Draw(canvas)
+    d.text((12,8),f"{number:02}  {sc['title']}",font=FB,fill="#e7f8ea")
+    d.text((12,29),"SIMULASI LOKAL | viewport 390 px",font=FS,fill="#a6cdc0")
+    canvas.paste(board,((390-board.width)//2,51))
+    # Actual screenshot pixels, enlarged around the focused pawn.
+    f=st["focus"]
+    if f:
+        cx,cy=round(f["x"]),round(f["y"])
+        zoom=im.crop((max(x,cx-37),max(y,cy-37),min(x+w,cx+37),min(y+h,cy+37)))
+        if zoom.width>4 and zoom.height>4:
+            zoom.thumbnail((118,118),Image.Resampling.LANCZOS)
+            zoom=zoom.resize((118,118),Image.Resampling.NEAREST)
+            canvas.paste(zoom,(10,424));d.rectangle((9,423,129,543),outline="#a6cdc0")
+    d.text((139,428),"Detail avatar (zoom)",font=FS,fill="#a6cdc0")
+    live=st["live"] or sc["description"]
+    # Convert unsupported emoji to standard text only in the external captions.
+    live="".join(c for c in live if ord(c)<0x1F000).strip()
+    def wrap(s,max_width=235):
+        lines=[]
+        for word in s.split():
+            if not lines or d.textlength(lines[-1]+" "+word,font=F)>max_width:lines.append(word)
+            else:lines[-1]+=" "+word
+        return lines[:5]
+    for i,line in enumerate(wrap(live)):d.text((139,446+16*i),line,font=F,fill="#e7f8ea")
+    return canvas
+
+def save_gif(images,path,duration=130):
+    # Fixed palette shared by all frames improves both size and animation.
+    palette=images[len(images)//2].quantize(colors=128,method=Image.Quantize.MEDIANCUT)
+    frames=[im.quantize(palette=palette,dither=Image.Dither.NONE) for im in images]
+    frames[0].save(path,save_all=True,append_images=frames[1:],duration=duration,loop=0,optimize=True,disposal=1)
+
+def main():
+  scenes=make_scenes()
+  manifest=[]
+  groups=[[],[],[],[]]
+  with sync_playwright() as pw:
+    browser=pw.chromium.launch(executable_path=os.environ["CHROMIUM_EXECUTABLE"],args=["--no-sandbox","--disable-dev-shm-usage"])
+    page=browser.new_page(viewport={"width":390,"height":844},has_touch=True,device_scale_factor=1)
+    errors=[];page.on("pageerror",lambda err:errors.append(str(err)))
+    page.goto(BASE);page.wait_for_selector("#home-board .cell")
+    page.locator("#nickname").fill("Ayu")
+    page.locator("#mode-powerups").click();page.locator("#max-players").select_option("6")
+    page.locator("#bots").select_option("5");page.locator("#create").click()
+    wait(page,"state?.phase==='lobby'");page.locator("#start").click()
+    wait(page,"state?.phase==='pre_roll'");page.evaluate(INIT_JS)
+    map_info=page.evaluate("({id:state.map.id,snakes:state.map.snakes,ladders:state.map.ladders})")
+    assert map_info["id"]=="emerald-meadow" and map_info["snakes"]["54"]==34 and map_info["ladders"]["38"]==57,map_info
+    for num,sc in enumerate(scenes,1):
+      if os.environ.get("QA_ONLY") and sc["key"] not in os.environ["QA_ONLY"].split(","):continue
+      page.evaluate("qaSetup",sc);page.wait_for_timeout(180)
+      page.locator("#game-board").scroll_into_view_if_needed()
+      page.evaluate("qaInject",sc)
+      all_marks=set();images=[];selected=None;selected_composite=None
+      start=time.monotonic();done_at=None;sample_interval=.12
+      while time.monotonic()-start<13:
+        st=page.evaluate("qaSample()");all_marks.update(st["marks"])
+        raw=page.screenshot();image=compose(raw,sc,st,num);images.append(image)
+        if sc["capture"] in st["marks"] and selected is None:
+          selected=raw;selected_composite=image
+        if not st["running"]:
+          done_at=done_at or time.monotonic()
+          if time.monotonic()-done_at>=.6:break
+        else:done_at=None
+        page.wait_for_timeout(max(0,int(sample_interval*1000-25)))
+      missing=set(sc["checks"])-all_marks
+      if missing:
+        print("FAIL",sc["key"],"missing",sorted(missing),"marks",sorted(all_marks),flush=True)
+        raise AssertionError(sc["key"]+" missing "+str(sorted(missing)))
+      assert selected is not None,sc["key"]
+      (OUT/(sc["key"]+".png")).write_bytes(selected)
+      selected_composite.save(OUT/(sc["key"]+"-detail.png"))
+      save_gif(images,OUT/(sc["key"]+".gif"))
+      # A short still pause between scenes gives the reader the heading.
+      g=groups[min((num-1)//5,3)];g.extend([images[0]]*3+images+[images[-1]]*2)
+      manifest.append(dict(key=sc["key"],item=sc["item"],title=sc["title"],description=sc["description"],checks=sc["checks"],observed=sorted(all_marks),frames=len(images)))
+      print("PASS",sc["key"],len(images),"frames",flush=True)
+    assert not errors,errors
+    browser.close()
+  for i,g in enumerate(groups,1):
+    if g:save_gif(g,OUT/f"Dice-Cube-effects-group-{i}.gif")
+  if manifest:
+    # 4-column contact sheet using the enlarged real screenshot detail.
+    thumbw,thumbh=195,275;cols=4;rows=(len(manifest)+cols-1)//cols
+    sheet=Image.new("RGB",(cols*thumbw,rows*thumbh),"#17211f")
+    for i,m in enumerate(manifest):
+      detail=Image.open(OUT/(m["key"]+"-detail.png")).convert("RGB").resize((thumbw,thumbh),Image.Resampling.LANCZOS)
+      sheet.paste(detail,((i%cols)*thumbw,(i//cols)*thumbh))
+    sheet.save(OUT/"Dice-Cube-effects-contact-sheet.png",optimize=True)
+  (OUT/"manifest.json").write_text(json.dumps({"method":"real local room UI + deterministic public frame fixtures, mobile browser emulation; NOT production RNG trials","scenes":manifest},indent=2,ensure_ascii=False))
+  print("PASS",len(manifest),"scenes; results in",OUT,flush=True)
+
+if __name__=="__main__":main()

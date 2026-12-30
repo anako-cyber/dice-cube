@@ -13,7 +13,7 @@ def wait(p,expr,timeout=10000):
     raise AssertionError(expr)
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox','--disable-dev-shm-usage'])
-    for width in (1440,390,320):
+    for width in map(int,os.environ.get("QA_WIDTHS","1440,390,320").split(",")):
         p=browser.new_page(viewport={'width':width,'height':900},has_touch=width<900)
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
         p.goto(base);p.wait_for_selector('#home-board .cell')
@@ -32,13 +32,13 @@ with sync_playwright() as pw:
             const r=original.call(this,frames,opts);
             if(this.classList.contains('mine-burst-ring'))window.startTrace.push({kind:'burst',at:Date.now()});
             if(this.closest('.bomb')&&this.classList.contains('board-item-symbol'))window.startTrace.push({kind:'blink',at:Date.now()});
-            if(this.classList.contains('start-pawn')||this.classList.contains('motion-token'))window.startTrace.push({kind:this.classList.contains('start-pawn')?'rail':'pawn',id:this.dataset.playerId,at:Date.now(),first:frames[0]?.transform,mid:frames[1]?.transform});
+            if(this.classList.contains('start-pawn')||this.classList.contains('motion-token'))window.startTrace.push({kind:this.classList.contains('start-pawn')?'rail':'pawn',id:this.dataset.playerId,at:Date.now(),first:frames[0]?.transform,mid:frames[2]?.transform,duration:opts.duration,delay:opts.delay||0,keys:this.classList.contains('motion-token')?frames.map(f=>({offset:f.offset,transform:f.transform})):[]});
             return r;
           }
           const n2=structuredClone(state),record=boardCache.get($('game-board')),actor=n2.players.find(x=>x.id===middle);actor.position=1;actor.locked=false;
           const start=serverNowMs()+300,seq=Math.max(record.lastSeq,...n2.recentFrames.map(f=>f.seq))+1;
-          n2.rollNumber++;n2.dice=1;n2.version++;n2.motionUntilMs=start+1000;
-          n2.recentFrames=[...n2.recentFrames,{seq,turn:n2.turn,currentId:actor.id,rollNumber:n2.rollNumber,dice:1,text:'P3 roll 1',motion:{startAtMs:start,durationMs:450}},{seq:seq+1,turn:n2.turn,currentId:actor.id,rollNumber:n2.rollNumber,dice:1,text:'P3: 0 → 1 (dice)',movement:{playerId:actor.id,from:0,to:1,source:'dice'},motion:{startAtMs:start+450,durationMs:550}}].slice(-48);
+          n2.rollNumber++;n2.dice=1;n2.version++;n2.motionUntilMs=start+1800;
+          n2.recentFrames=[...n2.recentFrames,{seq,turn:n2.turn,currentId:actor.id,rollNumber:n2.rollNumber,dice:1,text:'P3 roll 1',motion:{startAtMs:start,durationMs:450}},{seq:seq+1,turn:n2.turn,currentId:actor.id,rollNumber:n2.rollNumber,dice:1,text:'P3: 0 → 1 (dice)',movement:{playerId:actor.id,from:0,to:1,source:'dice'},motion:{startAtMs:start+450,durationMs:550,settleMs:800}}].slice(-48);
           applyState(n2)
         }""")
         assert p.locator('#start-tokens .start-pawn').count()==6,(width,'premature START removal')
@@ -47,14 +47,22 @@ with sync_playwright() as pw:
         info=p.evaluate("""()=>{
           const layer=$('game-board').querySelector('.motion-token-layer').getBoundingClientRect(),entries=[...$('start-tokens').querySelectorAll('.start-pawn')].map(x=>x.dataset.playerId);
           const pawn=startTrace.find(x=>x.kind==='pawn'),moved=startTrace.filter(x=>x.kind==='rail');
-          return{entries,expected:railBefore.filter(x=>x!==middle),head:railBefore[0],pawn,moved,flight:$('game-board').classList.contains('start-flight'),h:layer.height}
+          return{entries,expected:railBefore.filter(x=>x!==middle),head:railBefore[0],pawn,moved,flight:$('game-board').classList.contains('start-flight'),h:layer.height,fixedX:$('start-tokens').querySelector('.start-podium-fixed').getBoundingClientRect().left+$('start-tokens').querySelector('.start-podium-fixed').getBoundingClientRect().width/2-layer.left}
         }""")
         assert info['entries']==info['expected'] and info['head'] in info['entries'] and info['flight'],(width,info)
         # First keyframe is below the board (actual podium coordinate).
         import re
         y=float(re.search(r'translate3d\([^,]+,([-\d.]+)px',info['pawn']['first'])[1])
         assert y>info['h'],(width,y,info['h'])
+        # The first 160ms part of a starting hop reaches the permanent 0
+        # marker before the normal 205ms step to square 1.
+        stage=min(info['pawn']['keys'],key=lambda f:abs(f['offset']-160/365))
+        stage_x=float(re.search(r'translate3d\(([-\d.]+)px',stage['transform'])[1])
+        assert abs(stage['offset']-160/365)<.001 and abs(stage_x-info['fixedX'])<1.5,(width,stage,info['fixedX'])
         assert info['moved'] and all(x['id'] in info['entries'] and '-4px' in x['mid'] for x in info['moved']),info
+        # No waiting avatar moves until the departing pawn lands at square 1.
+        assert info['moved'][0]['delay']>=550-40,info
+        assert all(b['delay']>=a['delay']+a['duration'] for a,b in zip(info['moved'],info['moved'][1:])),info
         # An unrelated snapshot update mid-flight must preserve the rail nodes.
         same=p.evaluate("""()=>{
           const old=[...$('start-tokens').querySelectorAll('.start-pawn')],n=structuredClone(state);
@@ -71,8 +79,8 @@ with sync_playwright() as pw:
         p.evaluate("""()=>{
           const prior=structuredClone(state);prior.bombs={1:{armed:true,remainingHits:1,ownerId:'other'}};prior.version++;applyState(prior);
           const n=structuredClone(state),record=boardCache.get($('game-board')),actor=n.players.find(x=>x.id===middle),start=serverNowMs()+200;
-          actor.position=0;delete n.bombs[1];n.version++;n.motionUntilMs=start+1550;
-          n.recentFrames=[...n.recentFrames,{seq:record.lastSeq+1,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'Land Mine meledak di petak 1',motion:{startAtMs:start,durationMs:900}},{seq:record.lastSeq+2,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'P3: 1 → 0 (Land Mine)',movement:{playerId:actor.id,from:1,to:0,source:'Land Mine'},motion:{startAtMs:start+900,durationMs:650}}].slice(-48);
+          actor.position=0;delete n.bombs[1];n.version++;n.motionUntilMs=start+2050;
+          n.recentFrames=[...n.recentFrames,{seq:record.lastSeq+1,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'Land Mine meledak di petak 1',motion:{startAtMs:start,durationMs:900}},{seq:record.lastSeq+2,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'P3: 1 → 0 (Land Mine)',movement:{playerId:actor.id,from:1,to:0,source:'Land Mine'},motion:{startAtMs:start+900,durationMs:1050,settleMs:100}}].slice(-48);
           applyState(n)
         }""")
         wait(p,"startTrace.some(x=>x.kind==='blink')")
@@ -93,7 +101,65 @@ with sync_playwright() as pw:
         if width in (1440,390):
             folder=pathlib.Path(os.environ.get('QA_OUTPUT','/tmp'));folder.mkdir(exist_ok=True,parents=True)
             p.locator('#start-tokens').screenshot(path=str(folder/f'podium-{width}.png'))
+        # Capture compositor frames instead of slow full-page screenshots.
+        screencast=None;capture=[]
+        if width==390:
+            import base64,io
+            from PIL import Image
+            screencast=p.context.new_cdp_session(p)
+            def frame(e):
+                capture.append((e["metadata"].get("timestamp",time.monotonic()),e["data"]))
+                screencast.send("Page.screencastFrameAck",{"sessionId":e["sessionId"]})
+            screencast.on("Page.screencastFrame",frame)
+            try:screencast.send("Page.startScreencast",{"format":"jpeg","quality":86,"maxWidth":390,"maxHeight":900,"everyNthFrame":1})
+            except Exception:screencast=None
+        # Now animate a complete six-seat queue with the front departing.
+        p.evaluate("""()=>{
+          motionPreference='reduced';syncMotionPreference();let n=structuredClone(state);n.players.forEach(x=>{x.position=0;x.locked=false});n.motionUntilMs=0;n.version++;applyState(n);
+          window.frontRail=[...$('start-tokens').querySelectorAll('.start-pawn')].map(el=>({id:el.dataset.playerId,x:el.getBoundingClientRect().left}));window.fixed=$('start-tokens').querySelector('.start-podium-fixed');
+          motionPreference='full';syncMotionPreference();window.startTrace=[];const r=boardCache.get($('game-board')),a=n.players[0],start=serverNowMs()+300;
+          n=structuredClone(state);n.players.find(x=>x.id===a.id).position=3;n.version++;n.motionUntilMs=start+1500+500;
+          n.recentFrames=[...n.recentFrames,{seq:r.lastSeq+1,turn:n.turn,currentId:a.id,rollNumber:n.rollNumber,text:'P1: 0 → 3 (dice)',movement:{playerId:a.id,from:0,to:3,source:'dice'},motion:{startAtMs:start,durationMs:1500,settleMs:500}}].slice(-48);applyState(n);
+        }""")
+        wait(p,"startTrace.filter(x=>x.kind==='rail').length===5")
+        queue=p.evaluate("startTrace.filter(x=>x.kind==='rail')")
+        first_landing=1500*365/(205*3+160)
+        assert queue[0]['delay']>=first_landing-30,(width,queue)
+        assert all(b['delay']>=a['delay']+a['duration']+30 for a,b in zip(queue,queue[1:])),queue
+        # During first flight the empty slot is visible, every waiting pawn is
+        # still located at its previous screen position.
+        assert p.evaluate("frontRail.slice(1).every(x=>Math.abs(document.querySelector('#start-tokens .start-pawn[data-player-id=\"'+x.id+'\"]').getBoundingClientRect().left-x.x)<2)")
+        if width==390:
+            folder=pathlib.Path(os.environ.get('QA_OUTPUT','/tmp'));folder.mkdir(exist_ok=True,parents=True)
+            bounds=p.locator('#game-board').bounding_box();rail=p.locator('#start-tokens').bounding_box()
+            crop=(0,max(0,int(bounds['y']+bounds['height']-110)),width,min(900,int(rail['y']+rail['height']+14)))
+            if screencast:
+                p.wait_for_timeout(2150)
+                screencast.send("Page.stopScreencast")
+                screencast.detach()
+            images=[];durations=[]
+            if len(capture)>8:
+                for i,(t,data) in enumerate(capture):
+                    im=Image.open(io.BytesIO(base64.b64decode(data))).convert('RGB')
+                    if im.size!=(width,900):im=im.resize((width,900))
+                    images.append(im.crop(crop))
+                    dt=(capture[i+1][0]-t)*1000 if i+1<len(capture) else 250
+                    durations.append(max(20,min(450,round(dt))))
+            else:
+                # Fallback if the Chromium backend does not expose screencast.
+                begin=time.monotonic()
+                while time.monotonic()-begin<1.97:
+                    t0=time.monotonic();im=Image.open(io.BytesIO(p.screenshot())).convert('RGB')
+                    images.append(im.crop(crop));p.wait_for_timeout(40);durations.append(max(40,round((time.monotonic()-t0)*1000)))
+            assert len(images)>4
+            images[0].save(folder/'Dice-Cube-podium-chain-390.gif',save_all=True,append_images=images[1:],duration=durations,loop=0,optimize=True)
+            images[min(2,len(images)-1)].save(folder/'Dice-Cube-podium-vacancy-390.png')
+            print('Captured',len(images),'browser frames',flush=True)
+        wait(p,"!sharedMotionLocked()&&!boardCache.get($('game-board'))?.running")
+        wait(p,"!Array.from($('start-tokens').querySelectorAll('.start-pawn')).some(e=>e.getAnimations().some(a=>a.playState==='running'))")
+        assert p.evaluate("fixed===$('start-tokens').querySelector('.start-podium-fixed')")
+        assert p.locator('#start-tokens .start-pawn').count()==5
         assert not errors,errors
-        print(f'PASS {width}px: middle locked queue, from real podium coordinate, neighboring hop, mid-flight chat preserved DOM, mine blink→burst→bounce and return-to-zero podium restored',flush=True)
+        print(f'PASS {width}px: middle locked queue, from real podium coordinate through fixed 0, neighboring hop, mid-flight chat preserved DOM, mine bounce return, five sequential hops only after first tile landing',flush=True)
         p.close()
     browser.close()
