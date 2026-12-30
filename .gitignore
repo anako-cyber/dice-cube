@@ -4,3 +4,7 @@ dist/
 .env.*
 *.log
 edge/.openai/hosting.json
+
+# Local Python QA bytecode
+__pycache__/
+*.py[cod]

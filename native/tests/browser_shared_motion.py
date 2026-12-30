@@ -29,6 +29,7 @@ with sync_playwright() as pw:
                 const a=original.call(this,frames,opts);
                 const kind=this.classList.contains('die-cube')?'dice':this.classList.contains('motion-token')?'pawn':null;
                 if(kind){const at=Date.now();queueMicrotask(()=>window.motionTrace.push({kind,at,duration:opts.duration,seek:Number(a.currentTime)||0,end:Date.now()+opts.duration-(Number(a.currentTime)||0)}))}
+                if(kind==='pawn'&&window.chatDuringStart){window.chatDuringStart=false;queueMicrotask(()=>act({type:'chat',text:'QA during start hop'}))}
                 return a;
               };
             }""")
@@ -44,6 +45,8 @@ with sync_playwright() as pw:
         for p in pages:wait(p,"state.phase==='pre_roll'&&realtime.ready")
         actor=next(p for p in pages if p.evaluate('state.currentId===session.playerId'))
         watcher=next(p for p in pages if p is not actor)
+        watcher.evaluate('window.chatDuringStart=true')
+        for p in pages:assert p.locator('#start-tokens .start-pawn').count()==2
         if extra_delay:
             watcher.evaluate("""(delay)=>{const receive=applyLiveState;applyLiveState=next=>{
               if(next.rollNumber===1)setTimeout(()=>receive(next),delay);else receive(next)
@@ -59,6 +62,7 @@ with sync_playwright() as pw:
         actor.wait_for_timeout(100)
         assert len(held)==1 and not trace(actor) and not trace(watcher), ('early shared animation',trace(actor),trace(watcher))
         assert actor.evaluate("state.rollNumber===0&&$('roll').disabled&&$('dice').classList.contains('roll-awaiting')")
+        assert actor.locator('#start-tokens .start-pawn').count()==2
         actor.evaluate("()=>{requestRoll();requestRoll();requestRoll()}")
         assert len(held)==1
         # Send the real REST mutation but delay its response; WSS acknowledgement should already animate actor.
@@ -85,6 +89,9 @@ with sync_playwright() as pw:
             assert p.evaluate("state.rollNumber===1&&Number($('dice').dataset.value)===([...(state.recentFrames||[])].reverse().find(f=>f.dice!=null)?.dice??state.dice)")
             assert p.evaluate("$('latest-log').getBoundingClientRect().top<$('game-board').getBoundingClientRect().top")
             assert p.locator(".history-roll .history-number").count()>0
+        for p in pages:
+            wait(p,"state.chat.some(c=>c.text==='QA during start hop')")
+            assert p.locator('#start-tokens .start-pawn').count()==1 and p.locator('#game-board.start-flight').count()==0
         pawn=[next(e for e in trace(p) if e['kind']=='pawn') for p in pages]
         assert abs(pawn[0]['end']-pawn[1]['end'])<200,pawn
         print(f'PASS two-player shared timeline delay={extra_delay}ms: dice start Δ={abs(observed[0]["at"]-observed[1]["at"])}ms, end Δ={abs(observed[0]["end"]-observed[1]["end"])}ms, pawn end Δ={abs(pawn[0]["end"]-pawn[1]["end"])}ms; early roll rejected',flush=True)

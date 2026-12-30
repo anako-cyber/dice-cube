@@ -1023,3 +1023,29 @@ body[data-motion-mode="full"] .pawn-effect-changed{animation:pawn-status-change 
 .motion-token>.pawn-tether{position:absolute;left:50%;top:50%;width:var(--pawn-link-length,0);height:1.5px;background:var(--pawn-link-color,#fff);box-shadow:0 0 1px 1px #10152288;transform:rotate(var(--pawn-link-angle,0deg));transform-origin:left center;opacity:.8;pointer-events:none;z-index:0}
 .motion-token>.token{position:relative;z-index:1}
 .motion-token.motion-moving>.pawn-tether{display:none}
+
+/* The successful reward card cannot linger in a discrete exit transition
+   behind its receipt. The next real card removes the class before opening. */
+#reward-dialog.receipt-resolved,#item-dialog.receipt-resolved{display:none!important;opacity:0!important;transition:none!important}
+#reward-dialog.receipt-resolved::backdrop,#item-dialog.receipt-resolved::backdrop{display:none!important;transition:none!important}
+/* START podiums stay in the rail until shared pawn motion starts. */
+body.in-room #start-tokens{height:28px;min-height:28px;max-height:28px;align-items:center;padding:2px 4px;gap:5px}
+.start-label{display:inline-flex;align-items:center;gap:3px;color:#f1dcb0;font-size:8px;font-weight:800;letter-spacing:.04em;white-space:nowrap;flex:none}
+.start-label b{background:#e4c58d;color:#3e2b1c;border-radius:3px;padding:1px 3px;font-size:9px}
+.start-pawn{position:relative;padding:2px 5px 3px;gap:3px;background:linear-gradient(180deg,#564b3b,#33291f);border:1px solid #92764c;border-bottom:3px solid #211b15;border-radius:5px;box-shadow:0 1px 1px #0007;flex:none}
+.start-pawn .hardcore-avatar{align-self:center}
+.start-pawn .hardcore-avatar::after{content:"";position:absolute;bottom:-3px;left:1px;right:1px;height:3px;background:linear-gradient(#f4d9a4,#9d7748);border-radius:2px;z-index:0}
+.start-pawn .token{position:relative;z-index:1}
+.start-pawn.start-flight-placeholder{visibility:hidden}
+body.in-room .board-shell:has(#game-board.start-flight){z-index:8}
+body.in-room #game-board.start-flight{overflow:visible}
+/* Six empty-status podiums fit even on a narrow phone. Long nicknames
+   truncate instead of displacing another player's seat. Badge-heavy rails
+   retain horizontal scrolling so their counters stay readable. */
+@media(max-width:540px){
+ .start-pawn:not(:has(.pawn-effect-badge)){max-width:calc((100% - 76px)/6);padding-inline:2px;gap:1px}
+ .start-pawn:not(:has(.pawn-effect-badge)) .pawn-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
+}
+/* The podium avatar already carries the Hardcore lock; do not spend scarce
+   nameplate width on a second lock glyph. */
+.start-pawn .pawn-name-locked::before{content:none}

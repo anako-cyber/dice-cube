@@ -783,7 +783,10 @@ impl Room {
             let b = point(m.to);
             let distance = (b.0 - a.0).hypot(b.1 - a.1);
             match m.source.as_str() {
-                "dice" => 205.0 * f64::from(m.from.abs_diff(m.to).max(1)),
+                "dice" => {
+                    205.0 * f64::from(m.from.abs_diff(m.to).max(1))
+                        + if m.from == 0 || m.to == 0 { 160.0 } else { 0.0 }
+                }
                 "Ular" => (1120.0 * distance / 620.0).clamp(790.0, 1580.0),
                 "Tangga" => (730.0 * distance / 580.0).clamp(530.0, 1000.0),
                 "Teleport" => 440.0,

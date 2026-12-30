@@ -47,6 +47,13 @@ with sync_playwright() as pw:
         if data and data.get('action',{}).get('type')=='decision':held.append(route)
         else:route.continue_()
     owner.route('**/api/action/**',capture)
+    owner.evaluate("""()=>{
+      window.rewardOverlap=false;window.rewardFirstPaint=false;
+      const observe=()=>{const f=$('reward-feedback'),d=$('reward-dialog'),shown=!f.classList.contains('hidden');
+        if(shown){window.rewardFirstPaint=true;const css=getComputedStyle(d);if(css.display!=='none'&&Number(css.opacity)>0)window.rewardOverlap=true;}
+        if(!window.rewardFirstPaint)requestAnimationFrame(observe);
+      };requestAnimationFrame(observe);
+    }""")
     owner.locator('#reward-actions [data-choice=keep]').click()
     owner.wait_for_timeout(80)
     assert len(held)==1 and owner.locator('#reward-actions [data-choice=keep]').is_disabled()
@@ -54,7 +61,8 @@ with sync_playwright() as pw:
     response=held[0].fetch();assert response.ok,response.text()
     wait(owner,"pendingAction?.confirmed&&pendingAction.receiptShown")
     wait(owner,"!$('reward-dialog').open")
-    wait(owner,"!$('reward-feedback').classList.contains('hidden')")
+    wait(owner,"!$('reward-feedback').classList.contains('hidden')&&window.rewardFirstPaint")
+    assert owner.evaluate("!window.rewardOverlap&&getComputedStyle($('reward-dialog')).display==='none'")
     receipt=owner.evaluate("state.ackRewardReceipt")
     assert receipt['outcome']=='kept' and receipt['item']=='sealed',receipt
     assert observer.evaluate("state.ackRewardReceipt===null")
