@@ -1,6 +1,6 @@
 # DICE-CUBE recovery checkpoint
 
-Source native dan edge di root repo berasal dari exact commit
+Source baseline awal native dan edge berasal dari exact commit
 `350adc785203c2c7ad86b56191f1d21a94843c16`. Riwayat commit itu dipertahankan.
 Server live tetap menggunakan binary Rust `32618f6` dan **tidak** diubah oleh
 checkpoint ini. Source Rust exact rilis tersebut belum ditemukan.
@@ -15,7 +15,7 @@ checkpoint ini. Source Rust exact rilis tersebut belum ditemukan.
   **tidak** dimasukkan ke repo publik. Jangan menganggap zip source lama sebagai
   source rilis 32618f6.
 
-## Recovery berikutnya
+## Rencana recovery yang telah dijalankan
 Rebuild backend dari baseline pada branch recovery; gunakan executable asli
 sebagai oracle perilaku di lingkungan terisolasi. Pulihkan kontrak dan aturan
 server sebelum memasang aset terbaru: Ready locked, late join / invite status,
@@ -42,3 +42,6 @@ receipt and failure fixture. Live game test confirmed auto-Keep at reward
 timeout with free inventory. Full-inventory discard documented, not separately
 verified on production. No deployment, new binary, or complete backend parity
 is asserted by this checkpoint.
+
+## Hasil terbaru
+Native telah direkonstruksi dan UI refresh diintegrasikan. Lihat [hasil verifikasi, cakupan dan batasan](RECOVERY-REPORT.md). Edge tetap baseline historis; production tidak berubah.

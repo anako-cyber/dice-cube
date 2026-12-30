@@ -64,7 +64,13 @@ try:
         expect(page.locator('#attachment')).to_be_hidden()
         assert page.locator('.chat-image').first.get_attribute('src')==image_url
         page.wait_for_function("document.querySelectorAll('.chat-image')[1]?.naturalWidth > 0")
-        gif_blob=page.locator('.chat-image').last.evaluate("async img=>Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer()))")
+        # Strict CSP permits image blobs, not fetching blob URLs. Read the same authenticated media endpoint.
+        gif_blob=page.evaluate("""async ()=>{
+            const id=state.chat.filter(c=>c.kind==='media').at(-1).mediaId;
+            const response=await fetch('/api/media/'+session.code+'/'+id,{headers:{Authorization:'Bearer '+session.token}});
+            if(!response.ok)throw Error('media fetch failed');
+            return Array.from(new Uint8Array(await response.arrayBuffer()));
+        }""")
         assert bytes(gif_blob)==gif
         # Resize the real browser viewport to mobile and open the chat drawer.
         page.set_viewport_size({'width':390,'height':844})

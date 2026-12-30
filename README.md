@@ -1,16 +1,16 @@
-> **STATUS RECOVERY · 30 Desember 2026:** Rust di direktori `native/` dan `edge/` adalah source baseline commit `350adc7`, **bukan** source binary produksi 32618f6. Aset frontend live dan UI refresh teruji disimpan terpisah di [recovery/](recovery/README.md). Jangan deploy baseline sebagai pengganti server live sebelum feature parity terverifikasi.
+> **STATUS RECOVERY · 30 Desember 2026:** Native Rust telah direkonstruksi, dites terhadap binary produksi 32618f6 dan diintegrasikan dengan UI terbaru. Ini source revision baru, bukan source asli yang hilang; belum dideploy. Lihat [laporan recovery](recovery/RECOVERY-REPORT.md). Edge merupakan adapter historis, bukan release realtime native.
 
 # DICE-CUBE
 
 Game ular tangga multiplayer web 2–6 pemain. Rust server authoritative, lima tema arena, lima tingkat kesulitan, animasi Frog Hop, Mystery Box rahasia, inventory, GIF/WebP chat, practice bots dan Map Lab.
 
-**Public beta:** https://dice-cube-beta.bos-bobi-8370.chatgpt.site (sementara, link aktif selama jendela uji coba).
+**Produksi:** https://dice.tch.my.id/ (release 32618f6; belum diganti oleh kandidat recovery).
 
 ## Mulai bermain
 1. Buat profil dan pilih Classic atau Power Ups, 2–6 pemain, tema dan level.
 2. Klik Buat Room; teman masuk dengan kode room yang sama. Tambahkan bot untuk bermain sendiri.
 3. Pemain lain klik Ready lalu host Mulai Game. Roll saat giliran dan capai petak 100 tepat.
-4. Mystery Box menutupi isi sebelum keputusan. Use Now membuka + memakai; Keep membuka + menyimpan; Discard membuang tanpa mengetahui isi. Inventori bisa memakai satu item, tetapi menghapus item hanya dengan Clear All. Gravity menyembunyikan arah sampai digunakan: peluang naik 0–100% diacak setiap aktivasi, jarak maksimal 35, tidak langsung mencapai 100.
+4. Mystery Box menutupi isi sebelum keputusan. Use Now membuka + memakai; Keep menyimpan hadiah tersegel; Discard membuang; detail inventory hanya dapat dibuka saat giliran pemilik. Inventori bisa memakai satu item, tetapi menghapus item hanya dengan Clear All. Gravity menyembunyikan arah sampai digunakan: peluang naik 0–100% diacak setiap aktivasi, jarak maksimal 35, tidak langsung mencapai 100.
 5. Buka tab Panduan untuk aturan, level dan FAQ.
 
 ## Struktur
@@ -36,4 +36,4 @@ cp .openai/hosting.example.json .openai/hosting.json
 node scripts/build.mjs
 node scripts/test-edge.mjs
 ```
-19 unit tests native & edge, 200 random maps; 25 theme/level combos, private sessions and inventory, blind gift, Clear All only, bidirectional gravity, media validation, and multiplayer HTTP/Worker integration tests.
+24 native unit tests; 19 historis edge (adapter lama), 200 random maps; 25 theme/level combos, private sessions and inventory, blind gift, Clear All only, bidirectional gravity, media validation, and multiplayer HTTP/Worker integration tests.

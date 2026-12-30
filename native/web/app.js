@@ -44,7 +44,7 @@ function markButtonBusy(button,label='Proses…'){
   }
  }
  const layer=E('span','button-busy-layer'),spinner=E('span','button-busy-spinner'),text=E('span','button-busy-label',label);
- layer.setAttribute('aria-hidden','true');layer.append(spinner,text);button.append(layer);
+ layer.setAttribute('aria-hidden','true');for(let i=0;i<3;i++)spinner.append(E('i','busy-dot'));layer.append(spinner,text);button.append(layer);
  button.disabled=true;button.setAttribute('aria-busy','true');button.dataset.loadingLabel=label;button.setAttribute('aria-label',label||'Memproses…');button.classList.add('action-pending');
  function fitLoader(){
   layer.classList.toggle('compact',!label);
@@ -103,8 +103,8 @@ function selectedMap(){return roomMaps().find(m=>m.id===$('map-select').value)||
 function syncRoomClass(){const active=selectedTab==='play'&&!!session&&!!state;document.body.classList.toggle('in-room',active);document.body.classList.toggle('game-active',active&&state.phase!=='lobby');if(active){document.body.dataset.mapTheme=themeFor(state.map).type}else{delete document.body.dataset.mapTheme;document.body.classList.remove('drawer-inventory','drawer-chat')}}
 function setTab(tab){if(session&&tab!=='play'){toast('Keluar dari room dahulu untuk membuka fitur lain.');return false}selectedTab=tab;document.querySelectorAll('nav button').forEach(b=>{const locked=!!session&&b.dataset.tab!=='play';b.disabled=locked;b.title=locked?'Keluar dari room dahulu':'';b.classList.toggle('navactive',b.dataset.tab===tab);if(b.dataset.tab===tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});$('home').classList.toggle('hidden',tab!=='play'||!!session||!!inviteCode);$('invite-screen').classList.toggle('hidden',tab!=='play'||!!session||!inviteCode);$('room-screen').classList.toggle('hidden',tab!=='play'||!session);$('editor-screen').classList.toggle('hidden',tab!=='editor');$('codex-screen').classList.toggle('hidden',tab!=='codex');$('guide-screen').classList.toggle('hidden',tab!=='guide');if(tab==='editor')previewEditor();if(tab!=='play'){const r=boardCache.get($('game-board'));if(r?.layer)cancelMotion(r,true)}syncRoomClass();window.scrollTo(0,0)}
 function option(el,value,label=value){const op=E('option',null,label);op.value=value;el.append(op)}
-function setMode(mode){roomMode=mode;$('mode-classic').classList.toggle('selected',mode==='classic');$('mode-powerups').classList.toggle('selected',mode==='powerups');$('power-options').classList.toggle('hidden',mode==='classic');$('bomb-limit-label').classList.toggle('hidden',!$('bomb-opt').checked);if(config&&$('map-select').value)renderHomeBoard()}
-function refreshBots(){const max=+$('max-players').value,old=+$('bots').value||0;$('bots').replaceChildren();option($('bots'),0,'0 — main dengan teman');for(let i=1;i<max;i++)option($('bots'),i,i+' bot');$('bots').value=Math.min(old,max-1)}
+function setMode(mode){roomMode=mode;$('mode-classic').setAttribute('aria-pressed',String(mode==='classic'));$('mode-powerups').setAttribute('aria-pressed',String(mode==='powerups'));$('mode-classic').classList.toggle('selected',mode==='classic');$('mode-powerups').classList.toggle('selected',mode==='powerups');$('power-options').classList.toggle('hidden',mode==='classic');$('bomb-limit-label').classList.toggle('hidden',!$('bomb-opt').checked);if(config&&$('map-select').value)renderHomeBoard()}
+function refreshBots(){const max=+$('max-players').value,old=+$('bots').value||0;$('bots').replaceChildren();option($('bots'),0,'0 — Tanpa bot');for(let i=1;i<max;i++)option($('bots'),i,i+' bot');$('bots').value=Math.min(old,max-1)}
 const mapIcons={'emerald-meadow':'🌿','jungle-ruins':'🏛️','frozen-peaks':'❄️','neon-district':'✦','volcanic-forge':'🌋'};
 function refreshMaps(){const old=$('map-select').value;$('map-select').replaceChildren();for(const m of roomMaps())option($('map-select'),m.id,m.name+' · '+m.difficulty);if(roomMaps().some(m=>m.id===old))$('map-select').value=old;renderMapPresets();renderHomeBoard()}
 const LEVELS={easy:{label:'Easy',factor:1},medium:{label:'Medium',factor:2},hard:{label:'Hard',factor:3},very_hard:{label:'Very Hard',factor:4},extreme:{label:'Extreme',factor:5}};
@@ -132,7 +132,7 @@ function previewArena(map,mode=roomMode){
  return{boxes:[],bombs:Object.fromEntries((map.startingMines||[]).map(p=>[p,{armed:true,remainingHits:1}])),freezeTraps:Object.fromEntries((map.startingFreezeTraps||[]).map(p=>[p,{armed:true}]))}
 }
 function renderHomeBoard(){
- const m=selectedMap();board($('home-board'),m,[],previewArena(m));board($('preset-board'),m,[],previewArena(m));
+ const m=selectedMap();board($('home-board'),m,[],previewArena(m));
  $('home-map-label').textContent=m.name+' / '+levelLabel(m.difficulty);updatePresetSelection(m);
  const levelled=m.id.startsWith('random-')||m.difficulty.startsWith('custom-');
  $('map-summary').textContent=(levelled?levelLabel(m.difficulty)+' · ':'')+m.name+' · '+Object.keys(m.snakes).length+' ular · '+Object.keys(m.ladders).length+' tangga'+(levelled?(roomMode==='powerups'?' · '+(m.startingMines||[]).length+' bom · '+(m.startingFreezeTraps||[]).length+' freeze':' · Classic tanpa jebakan'):'');
@@ -163,7 +163,7 @@ function updateInviteControls(){
 function syncProfileColor(id,color){const input=$(id);if(input.value!==color)input.value=color;$(id+'-hex').textContent=color.toUpperCase()}
 function renderProfile(){
  const preview=$('profile-preview');preview.replaceChildren(token(profile),E('b',null,profile.nickname||'Player'));
- for(const b of $('avatars').children)b.classList.toggle('selected',b.dataset.value===profile.avatar);
+ for(const b of $('avatars').children){const selected=b.dataset.value===profile.avatar;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected))}
  for(const b of $('colors').children){const selected=b.dataset.value===profile.color;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected))}
  syncProfileColor('profile-color',profile.color);syncProfileColor('invite-color',profile.color);
  if(document.activeElement!==$('invite-name'))$('invite-name').value=profile.nickname;
@@ -251,7 +251,7 @@ function initProfile(){
  writeLocal('rung-profile',profile);
  $('nickname').value=profile.nickname;setSelect($('shape'),config.shapes);$('shape').value=profile.shape;
  for(const a of config.avatars){
-  const b=E('button',null,a);b.type='button';b.dataset.value=a;b.addEventListener('click',()=>{profile.avatar=a;updateProfile()});$('avatars').append(b);
+  const b=E('button',null,a);b.type='button';b.dataset.value=a;b.setAttribute('aria-label','Avatar '+a);b.addEventListener('click',()=>{profile.avatar=a;updateProfile()});$('avatars').append(b);
   const choice=E('button',null,a);choice.type='button';choice.dataset.value=a;choice.setAttribute('aria-label','Avatar '+a);choice.addEventListener('click',()=>{profile.avatar=a;updateProfile()});$('invite-avatars').append(choice);
  }
  for(const c of config.colors){const b=E('button');b.type='button';b.style.background=c;b.dataset.value=c;b.setAttribute('aria-label','Warna '+c);b.addEventListener('click',()=>{profile.color=c;updateProfile()});$('colors').append(b)}
@@ -612,7 +612,7 @@ function announceMembership(previous,next){
 }
 function applyState(newState){if(!newState)return;if(session&&newState.code!==session.code)return;if(state&&newState.version<state.version)return;const previous=state,changed=!state||state.version!==newState.version||state.matchId!==newState.matchId;state=newState;if(changed){renderRoom();announceMembership(previous,newState)}}
 function sessionStart(data){const adjusted=data.state.players.find(p=>p.id===data.playerId)?.profile.color!==profile.color;if(inviteCode===data.code)clearInviteLink();session={code:data.code,token:data.token,playerId:data.playerId};writeLocal('rung-session',session);state=null;lastChat=-1;applyState(data.state);setTab('play');startLive();toast('Room '+data.code+' siap'+(adjusted?' · Warna pion otomatis disesuaikan':''))}
-function resetSession(){stopLive();closeDiceSettings();const r=boardCache.get($('game-board'));if(r?.layer){cancelMotion(r,false);r.matchId=null}session=null;state=null;hideRewardFeedback();hideMemberNotice();$('leave-dialog').close();$('result-dialog').close();resultShown=null;$('item-dialog').close();inventoryDetail=null;clearAttachment();$('media-dialog').close();$('media-large').removeAttribute('src');writeLocal('rung-session',null);$('reward-dialog').close();lastChat=-1;for(const url of mediaUrls.values())URL.revokeObjectURL(url);mediaUrls.clear();$('chat-feed').replaceChildren();setTab('play');if(inviteCode)checkInvite()}
+function resetSession(){cancelRewardReceiptTransition();stopLive();closeDiceSettings();const r=boardCache.get($('game-board'));if(r?.layer){cancelMotion(r,false);r.matchId=null}session=null;state=null;hideRewardFeedback();hideMemberNotice();$('leave-dialog').close();$('result-dialog').close();resultShown=null;$('item-dialog').close();inventoryDetail=null;clearAttachment();$('media-dialog').close();$('media-large').removeAttribute('src');writeLocal('rung-session',null);$('reward-dialog').close();lastChat=-1;for(const url of mediaUrls.values())URL.revokeObjectURL(url);mediaUrls.clear();$('chat-feed').replaceChildren();setTab('play');if(inviteCode)checkInvite()}
 async function createRoom(){if(entryBusy||$('create').disabled)return;entryBusy=true;$('join').disabled=true;const clear=markButtonBusy($('create'),'Membuat…');try{updateProfile();const m=selectedMap();sessionStart(await api('/api/rooms','POST',{profile:getProfile(),settings:settings(),mapId:m.id,customMap:customMaps.find(x=>x.id===m.id)||null}));}catch(e){toast(e.message,true)}finally{clear();entryBusy=false;$('join').disabled=false}}
 async function joinRoom(fromInvite=false){
  const button=$(fromInvite?'invite-join':'join');if(entryBusy||session||button.disabled)return;
@@ -738,7 +738,7 @@ async function act(action,trigger=null,label='Proses…'){
   const r=await api('/api/action/'+active.code,'POST',{actionId:uniqueId(),matchId:state.matchId,version:state.version,action},true);
   if(session!==active)return false;
   if(r.left){resetSession();toast(inviteCode?'Undangan room '+inviteCode+' siap dibuka':'Kembali ke Home');return true}
-  applyState(r.state);if(r.rewardReceipt)showRewardFeedback(r.rewardReceipt);return true;
+  if(r.rewardReceipt)beginRewardReceipt(r.rewardReceipt);applyState(r.state);return true;
  }catch(e){if(session===active){showActionError(e.message);if(e.status===401||e.status===404){resetSession();toast(e.message,true)}}return false}
  finally{busy=false;clear();flushLiveState();if(session&&state){refreshMotionControls();syncInventoryDetail()}poll()}
 }
@@ -823,6 +823,7 @@ function setDieAppearance(scene,style){
 }
 function renderDiceSettings(){
  const draft=draftDiceStyle;renderDie(Number($('dice-preview').dataset.value)||5,$('dice-preview'),draft);
+ applyPreviewPose(true);
  $('dice-preview-name').textContent=(DIE_PRESETS.find(p=>p[1]===draft.color)?.[0]||'Custom')+' · '+draft.shape[0].toUpperCase()+draft.shape.slice(1);
  $('dice-custom-color').value=draft.color;$('dice-custom-hex').textContent=draft.color.toUpperCase();
  $('dice-pip-color').value=draft.pipColor==='auto'?(draft.material==='neon'?'#55ffb8':colorLum(draft.color)<125?'#fff5e3':'#33251c'):draft.pipColor;
@@ -834,8 +835,8 @@ function renderDiceSettings(){
 }
 function openDiceSettings(){
  if(document.querySelector('dialog[open]'))return;
- draftDiceStyle={...diceStyle};$('dice-custom-running').classList.toggle('hidden',!session||state?.phase==='lobby'||state?.phase==='game_over');
- renderDiceSettings();$('dice-settings-dialog').showModal();$('dice-render-note').classList.toggle('hidden',!DIE_RENDERERS.get($('dice-preview'))?.lost);
+ draftDiceStyle={...diceStyle};resetPreviewPose(false);$('dice-custom-running').classList.toggle('hidden',!session||state?.phase==='lobby'||state?.phase==='game_over');
+ renderDiceSettings();$('dice-settings-dialog').showModal();applyPreviewPose(true);$('dice-render-note').classList.toggle('hidden',!DIE_RENDERERS.get($('dice-preview'))?.lost);
 }
 function closeDiceSettings(){const dialog=$('dice-settings-dialog');if(dialog.open)dialog.close()}
 function bindDiceSettings(){
@@ -847,14 +848,79 @@ function bindDiceSettings(){
  for(const b of $('dice-shapes').children)b.onclick=()=>{draftDiceStyle.shape=b.dataset.diceShape;renderDiceSettings()};
  for(const b of $('dice-materials').children)b.onclick=()=>{draftDiceStyle.material=b.dataset.diceMaterial;renderDiceSettings()};
  for(const b of $('dice-pips').children)b.onclick=()=>{draftDiceStyle.pips=b.dataset.dicePips;renderDiceSettings()};
- $('dice-preview-next').onclick=()=>{const n=Number($('dice-preview').dataset.value)||5;renderDie(n%6+1,$('dice-preview'),draftDiceStyle)};
+ $('dice-preview-next').onclick=()=>resetPreviewPose();bindDicePreviewGestures();
  $('dice-custom-color').oninput=event=>{draftDiceStyle.color=event.target.value;renderDiceSettings()};
  $('dice-pip-color').oninput=event=>{draftDiceStyle.pipColor=event.target.value;renderDiceSettings()};
  $('dice-pip-auto').onclick=()=>{draftDiceStyle.pipColor='auto';renderDiceSettings()};
  $('home-dice-settings').onclick=openDiceSettings;$('dice-settings').onclick=openDiceSettings;$('dice-settings-close').onclick=closeDiceSettings;
- $('dice-settings-reset').onclick=()=>{draftDiceStyle={...DIE_DEFAULT};renderDiceSettings()};
+ $('dice-settings-reset').onclick=()=>{draftDiceStyle={...DIE_DEFAULT};resetPreviewPose(false);renderDiceSettings()};
  $('dice-settings-save').onclick=()=>{diceStyle=validDieStyle(draftDiceStyle);writeLocal('rung-dice-style',diceStyle);renderDie(Number($('dice').dataset.value)||0,$('dice'),diceStyle);closeDiceSettings();toast('Tampilan dadu disimpan')};
  setDieAppearance($('dice'),diceStyle);
+}
+// Cosmetic-only 3D orbit. Pointer capture confines touch gestures to the preview;
+// rendering stops as soon as the pointer/pose settles. The game dice is untouched.
+const previewGesture={x:0,y:0,hx:0,hy:0,shownX:0,shownY:0,frame:0,drag:null};
+function previewBasePose(){
+ const scene=$('dice-preview'),value=Number(scene.dataset.value)||5;
+ return diePose(value,DIE_RENDERERS.get(scene)?.lost&&draftDiceStyle.shape==='crystal'?{...draftDiceStyle,shape:'rounded'}:draftDiceStyle);
+}
+function applyPreviewPose(immediate=false){
+ const g=previewGesture,scene=$('dice-preview'),cube=scene.querySelector('.die-cube');
+ if(!cube)return;const [bx,by]=previewBasePose(),tx=g.x+g.hx,ty=g.y+g.hy;
+ if(immediate||reducedMotion()){g.shownX=tx;g.shownY=ty}
+ cube.style.transform=dieTransform(bx+g.shownX,by+g.shownY);
+ drawDieMesh(scene);
+}
+function schedulePreviewPose(){
+ const g=previewGesture;if(g.frame)return;
+ let last=0,interval=0;
+ function step(now){
+  if(!$('dice-settings-dialog').open){g.frame=0;return}
+  if(last&&now-last<interval){g.frame=requestAnimationFrame(step);return}
+  last=now;const tx=g.x+g.hx,ty=g.y+g.hy,dx=tx-g.shownX,dy=ty-g.shownY;
+  const settled=Math.abs(dx)+Math.abs(dy)<.18;
+  if(settled||reducedMotion()){g.shownX=tx;g.shownY=ty}else{g.shownX+=dx*.40;g.shownY+=dy*.40}
+  const t=performance.now();applyPreviewPose(false);interval=performance.now()-t>10?30:0;
+  if(settled||reducedMotion())g.frame=0;else g.frame=requestAnimationFrame(step);
+ }
+ g.frame=requestAnimationFrame(step);
+}
+function resetPreviewPose(draw=true){
+ const g=previewGesture,scene=$('dice-preview');cancelAnimationFrame(g.frame);g.frame=0;
+ if(g.drag&&scene.hasPointerCapture(g.drag.id))scene.releasePointerCapture(g.drag.id);
+ Object.assign(g,{x:0,y:0,hx:0,hy:0,shownX:0,shownY:0,drag:null});scene.classList.remove('is-dragging');
+ if(draw)applyPreviewPose(true);
+}
+function bindDicePreviewGestures(){
+ const scene=$('dice-preview'),g=previewGesture,dialog=$('dice-settings-dialog');
+ scene.addEventListener('pointerdown',e=>{
+  if(g.drag||!e.isPrimary||(e.pointerType==='mouse'&&e.button!==0))return;
+  g.drag={id:e.pointerId,x:e.clientX,y:e.clientY};g.hx=0;g.hy=0;
+  scene.setPointerCapture(e.pointerId);scene.classList.add('is-dragging');schedulePreviewPose();
+ });
+ scene.addEventListener('pointermove',e=>{
+  if(g.drag){
+   if(e.pointerId!==g.drag.id)return;
+   g.x+=(e.clientY-g.drag.y)*.95;g.y+=(e.clientX-g.drag.x)*.95;g.drag.x=e.clientX;g.drag.y=e.clientY;
+   schedulePreviewPose();return;
+  }
+  // A gentle, bounded tilt when the pointer hovers; no synthetic hover on touch.
+  if(e.pointerType!=='mouse'||reducedMotion())return;
+  const r=scene.getBoundingClientRect();g.hx=-(e.clientY-r.top-r.height/2)/Math.max(1,r.height/2)*14;g.hy=(e.clientX-r.left-r.width/2)/Math.max(1,r.width/2)*17;
+  g.hx=Math.max(-14,Math.min(14,g.hx));g.hy=Math.max(-17,Math.min(17,g.hy));schedulePreviewPose();
+ });
+ function release(e){
+  if(g.drag?.id!==e.pointerId)return;g.drag=null;scene.classList.remove('is-dragging');
+  if(scene.hasPointerCapture(e.pointerId))scene.releasePointerCapture(e.pointerId);g.hx=g.hy=0;schedulePreviewPose();
+ }
+ for(const event of ['pointerup','pointercancel','lostpointercapture'])scene.addEventListener(event,release);
+ scene.addEventListener('pointerleave',()=>{if(!g.drag){g.hx=g.hy=0;schedulePreviewPose()}});
+ scene.addEventListener('keydown',e=>{
+  const dir={ArrowUp:[-18,0],ArrowDown:[18,0],ArrowLeft:[0,-18],ArrowRight:[0,18]}[e.key];
+  if(e.key==='Home'){e.preventDefault();resetPreviewPose();return}
+  if(!dir)return;e.preventDefault();g.x+=dir[0];g.y+=dir[1];g.hx=g.hy=0;applyPreviewPose(true);
+ });
+ dialog.addEventListener('close',()=>resetPreviewPose(false));
 }
 const PIP_MAP={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]};
 function paintDicePips(face,value){const active=PIP_MAP[value||6]||[];Array.from(face.children).forEach((pip,i)=>pip.classList.toggle('on',active.includes(i)))}
@@ -885,7 +951,7 @@ function renderDie(value,scene=$('dice'),appearance=diceStyle){
  }
  const [x,y]=diePose(shown,appearance);cube.style.transform=dieTransform(x,y);
  scene.dataset.value=String(actual);scene.classList.toggle('die-waiting',!actual);
- scene.setAttribute('aria-label',actual?'Hasil dadu '+actual:'Belum roll');
+ if(scene.id!=='dice-preview')scene.setAttribute('aria-label',actual?'Hasil dadu '+actual:'Belum roll');
  updateDieMesh(scene,appearance);
  if(appearance.shape==='crystal'&&DIE_RENDERERS.get(scene)?.lost){const [fx,fy]=DIE_POSES[shown]||DIE_POSES[1];cube.style.transform=dieTransform(fx,fy)}
 }
@@ -1036,7 +1102,7 @@ function followDieMesh(scene){
 
 function updateContinueTimer(){const deadline=state?.continueDeadline;$('result-timer').textContent=deadline?'Pilih dalam '+secondsRemaining(deadline)+' detik · tidak memilih = Exit':'';}
 function updateTimer(){
- updateContinueTimer();
+ updateContinueTimer();updateRewardTimeout();
  const timer=$('timer'),deadline=state?.deadline;
  if(!deadline){timer.textContent='–';timer.classList.remove('timer-urgent');timer.removeAttribute('title');return}
  const shown=secondsRemaining(deadline);
@@ -1047,7 +1113,7 @@ function hideRewardFeedback(){
  clearTimeout(rewardFeedbackTimer);const card=$('reward-feedback');card.classList.add('hidden');document.body.append(card);
 }
 function placeRewardFeedback(){
- const card=$('reward-feedback'),dialog=document.querySelector('dialog[open]');
+ const card=$('reward-feedback'),dialog=document.querySelector('dialog[open]:not(#reward-dialog)');
  if(card.classList.contains('hidden'))return;
  const destination=dialog||document.body;
  if(card.parentElement!==destination)destination.append(card);
@@ -1065,6 +1131,41 @@ function showRewardFeedback(receipt){
  card.classList.remove('hidden');placeRewardFeedback();
  if(!reducedMotion())card.animate([{opacity:0,transform:'translate(-50%,-6px)'},{opacity:1,transform:'translate(-50%,0)'}],{duration:150,easing:'ease-out'});
  rewardFeedbackTimer=setTimeout(hideRewardFeedback,2800);
+}
+// Presentation only: never modify the authoritative server deadline, queue, or outcome.
+let rewardReceiptTransition=null;
+function cancelRewardReceiptTransition(){
+ if(rewardReceiptTransition){clearTimeout(rewardReceiptTransition.showTimer);clearTimeout(rewardReceiptTransition.nextTimer);rewardReceiptTransition=null}
+}
+function beginRewardReceipt(receipt){
+ cancelRewardReceiptTransition();hideRewardFeedback();
+ const current=session,gate={showTimer:null,nextTimer:null};rewardReceiptTransition=gate;
+ // Successful server acknowledgement: remove the resolved box before any toast or next box.
+ for(const id of ['reward-dialog','item-dialog'])if($(id).open)$(id).close();
+ gate.showTimer=setTimeout(()=>{
+  if(rewardReceiptTransition!==gate||session!==current){cancelRewardReceiptTransition();return}
+  showRewardFeedback(receipt);
+  const pending=state?.pending,nextForMe=!!pending&&pending.playerId===session?.playerId;
+  const seconds=state?.deadline?secondsRemaining(state.deadline):30;
+  const hold=nextForMe?Math.min(1000,Math.max(0,(seconds-2)*1000)):0;
+  const finish=()=>{
+   if(rewardReceiptTransition!==gate)return;
+   const next=state?.pending;
+   if(next&&next.playerId===session?.playerId)hideRewardFeedback();
+   rewardReceiptTransition=null;
+   if(session&&state){refreshMotionControls();updateRewardTimeout()}
+  };
+  if(hold>0)gate.nextTimer=setTimeout(finish,hold);else finish();
+ },reducedMotion()?0:90);
+}
+function updateRewardTimeout(){
+ const p=state?.pending,el=$('reward-timeout'),deadline=state?.deadline,own=p&&session&&p.playerId===session.playerId&&p.kind==='reward'&&deadline;
+ el.classList.toggle('hidden',!own);if(!own)return;
+ const count=state.players.find(x=>x.id===session.playerId)?.inventory?.length||0;
+ $('reward-timeout-label').textContent=count>=3?'Waktu habis: otomatis buang':'Waktu habis: otomatis simpan';
+ const remaining=secondsRemaining(deadline);
+ const seconds=$('reward-timeout-seconds');if(seconds.textContent!==remaining+'s')seconds.textContent=remaining+'s';
+ el.classList.toggle('urgent',remaining<=5);
 }
 function canInspectInventory(me){
  return !!me&&!!session&&state?.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited&&!me.departed&&!state.pending;
@@ -1099,7 +1200,7 @@ function renderMatchResult(force=false){
  const dialog=$('result-dialog');
  if(!state||!session||state.phase!=='game_over'){if(dialog.open)dialog.close();resultShown=null;return}
  if(!force&&resultShown===state.matchId&&!dialog.open)return;
- if(boardCache.get($('game-board'))?.running||$('reward-dialog').open)return;
+ if(boardCache.get($('game-board'))?.running||$('reward-dialog').open||rewardReceiptTransition)return;
  const ids=[...state.rankings,...[...(state.forfeitRank||[])].reverse().filter(id=>!state.rankings.includes(id))];
  const top=state.players.find(p=>p.id===ids[0]),rank=ids.indexOf(session.playerId)+1;
  $('result-title').textContent=rank===1?'Kamu menang!':'Match selesai';
@@ -1114,7 +1215,7 @@ function renderMatchResult(force=false){
  $('result-hint').textContent=me?.forfeited?'Kamu sudah keluar dari match.':!state.continueDeadline?'Sesi selesai. Continue membutuhkan minimal dua peserta dari ronde ini.':me?.continuing?'Menunggu pilihan pemain lain.':'Continue untuk membawa hadiah tersisa ke match berikutnya.';
  $('result-continue-count').textContent=ready+'/'+eligible.length+' siap lanjut · minimal 2 pemain'+(me?.inventory.length?' · 🎁 '+me.inventory.length+' tersisa':'');
  updateContinueTimer();
- resultShown=state.matchId;if(!dialog.open)dialog.showModal();placeRewardFeedback();
+ resultShown=state.matchId;if(!dialog.open){hideRewardFeedback();dialog.showModal()}updateRewardTimeout();placeRewardFeedback();
 }
 $('match-result-open').onclick=()=>renderMatchResult(true);
 $('result-close').onclick=()=>$('result-dialog').close();
@@ -1136,6 +1237,7 @@ $('item-dialog').addEventListener('close',placeRewardFeedback);
 function renderReward(){
  if(!state||!session)return;
  const motion=boardCache.get($('game-board')),p=state.pending,dialog=$('reward-dialog');
+ if(rewardReceiptTransition){if(dialog.open)dialog.close();return}
  if(motion?.running){if(dialog.open)dialog.close();placeRewardFeedback();return}
  if(!p||p.playerId!==session.playerId){if(dialog.open)dialog.close();placeRewardFeedback();return}
  closeDiceSettings();
@@ -1158,7 +1260,7 @@ function renderReward(){
  }
  for(const b of $('reward-actions').children)b.disabled=busy||(b.dataset.choice==='keep'&&inventory.length>=3);
  if($('item-dialog').open)$('item-dialog').close();
- if(!dialog.open)dialog.showModal();placeRewardFeedback();
+ if(!dialog.open){hideRewardFeedback();dialog.showModal()}updateRewardTimeout();placeRewardFeedback();
 }
 $('reward-dialog').addEventListener('cancel',e=>e.preventDefault());
 // Keep existing chat nodes and object URLs stable so animated emotes do not restart on every message.
@@ -1372,7 +1474,7 @@ function bind(){
  $('motion-toggle').onclick=toggleMotionPreference;syncMotionPreference();
  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{if(motionPreference==='auto')syncMotionPreference()});
  document.addEventListener('keydown',handleRollShortcut);
- $('guide-back').onclick=()=>setTab('play');
+ $('guide-back').onclick=()=>setTab('play');$('home-guide').onclick=()=>setTab('guide');
  document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));document.querySelector('.brand').addEventListener('click',event=>{if(session){event.preventDefault();setTab('play')}});$('mode-classic').onclick=()=>setMode('classic');$('mode-powerups').onclick=()=>setMode('powerups');$('max-players').onchange=refreshBots;$('map-select').onchange=renderHomeBoard;$('random-map').onclick=generateRandomMap;$('map-level').onchange=generateRandomMap;$('random-theme').onchange=generateRandomMap;$('editor-level').onchange=updateEditorLevel;$('editor-generate').onclick=generateEditorLevel;$('map-preview-jump').onclick=()=>$('home-board').scrollIntoView({behavior:reducedMotion()?'instant':'smooth',block:'center'});$('bomb-opt').onchange=()=> $('bomb-limit-label').classList.toggle('hidden',!$('bomb-opt').checked);$('bomb-limit').oninput=()=>$('bomb-value').value=$('bomb-limit').value;$('create').onclick=createRoom;$('join').onclick=()=>joinRoom();$('invite-form').addEventListener('submit',e=>{e.preventDefault();joinRoom(true)});$('save-preset').onclick=savePreset;$('preset-select').onchange=loadPreset;
  $('roll').onclick=requestRoll;$('mobile-roll').onclick=requestRoll;$('dice').onclick=requestRoll;$('mobile-inventory').onclick=()=>{document.body.classList.remove('drawer-chat');document.body.classList.toggle('drawer-inventory')};$('mobile-chat').onclick=()=>{document.body.classList.remove('drawer-inventory');document.body.classList.toggle('drawer-chat')};document.querySelectorAll('[data-close-drawer]').forEach(b=>b.addEventListener('click',()=>document.body.classList.remove('drawer-chat','drawer-inventory')));$('ready').onclick=()=>{const me=state?.players.find(x=>x.id===session?.playerId);if(state?.phase==='lobby'&&me&&!me.ready&&me.id!==state.hostId&&!$('ready').disabled)act({type:'ready',ready:true},$('ready'),'Memproses…')};$('start').onclick=()=>act({type:'start'},$('start'),'Mulai…');$('leave').onclick=openLeaveDialog;$('rematch').onclick=()=>act({type:'continue'},$('rematch'),'Menunggu…');$('clear-inventory').onclick=()=>{if(confirm('Hapus semua item?'))act({type:'clear_inventory'},$('clear-inventory'),'Menghapus…')};
  $('copy-room').onclick=()=>withButtonBusy($('copy-room'),'Menyalin…',async()=>{const link=location.origin+'/?room='+state.code;try{await navigator.clipboard.writeText(link);toast('Invite link disalin')}catch{prompt('Copy invite link:',link)}});
