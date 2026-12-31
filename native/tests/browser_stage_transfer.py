@@ -64,15 +64,15 @@ with sync_playwright() as pw:
         if width==390:
             p.locator('#game-board').screenshot(path=str(pathlib.Path(os.environ['QA_OUTPUT'])/'Dice-Cube-freeze-attach-390.png'))
         wait(p,"!boardCache.get($('game-board')).running")
-        # Mine attaches before the bounce and follows victim through it; a gift
+        # Mine detonates locally, never attaches through the bounce; a gift
         # also flies from the board but its hidden contents never appear.
         if width==390:
             p.evaluate("""()=>{setup(23,2,{bombs:{23:{armed:true,ownerId:other,remainingHits:1}}});const items={boxes:[],bombs:{},freezeTraps:{}};
-              inject([{text:'Land Mine meledak di petak 23',d:1250,frame:{effectCue:{playerId:actor,item:'land-mine',position:23,origin:'trap'},effectState:fixtureStatus(state),boardItems:items}},
+              inject([{text:'Land Mine meledak di petak 23',d:110,frame:{effectCue:{playerId:actor,item:'land-mine',position:23,origin:'trap'},effectState:fixtureStatus(state),boardItems:items}},
               {text:'A: 23 → 13 (Land Mine)',d:900,gap:340,frame:{movement:motion(23,13,'Land Mine')}}],n=>{Object.assign(n,items);n.players[0].position=13})}""")
-            wait(p,"!!document.querySelector('.effect-transfer[data-item=land-mine]')")
-            wait(p,"!!document.querySelector('.motion-token.motion-moving .effect-attachment[data-item=land-mine]')")
-            assert p.evaluate("!!document.querySelector('.motion-token.motion-moving[data-player-id=\"'+actor+'\"] .effect-attachment[data-item=land-mine]')")
+            wait(p,"!!document.querySelector('.mine-burst')")
+            wait(p,"[...document.querySelectorAll('.motion-token.motion-moving')].some(x=>x.dataset.motionSource==='Land Mine')")
+            assert p.evaluate("!document.querySelector('.effect-attachment[data-item=land-mine],.effect-transfer[data-item=land-mine]')")
             wait(p,"!boardCache.get($('game-board')).running")
             wait(p,"!document.querySelector('.effect-attachment[data-item=land-mine]')")
             p.evaluate("""()=>{setup(13,2,{boxes:[13]});inject([{text:'Player memperoleh Board Mystery Box',d:1250,frame:{effectCue:{playerId:actor,item:'gift',position:13,origin:'gift'},boardItems:{boxes:[],bombs:{},freezeTraps:{}}}}],n=>n.boxes=[])}""")

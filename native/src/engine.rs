@@ -434,6 +434,8 @@ const MOTION_LEAD_MS: u64 = 280;
 const EFFECT_NOTICE_MS: u64 = 1250;
 const MOVEMENT_SETTLE_MS: u64 = 340;
 const CHAIN_LANDING_PAUSE_MS: u64 = 750;
+const MINE_CONTACT_MS: u64 = 90;
+const MINE_CUE_MS: u64 = 110;
 const RAIL_HOP_MS: u64 = 250;
 const RAIL_GAP_MS: u64 = 90;
 const RAIL_LEAD_MS: u64 = 70;
@@ -843,6 +845,7 @@ impl Room {
                 }
             }
         }
+        let mine_hit = fx && text.starts_with("Land Mine meledak");
         // A follow-up movement or visible effect in the SAME resolution must
         // leave a readable landing beat. Ordinary moves and next-turn rolls
         // retain the shorter settle. Extend the already-planned frame before
@@ -851,21 +854,28 @@ impl Room {
             let prior = self.recent_frames.iter().rev().find(|f| f.motion.is_some())
                 .filter(|f| f.turn == self.turn && f.movement.is_some())
                 .and_then(|f| f.motion);
-            if let Some(t) = prior.filter(|t| t.settle_ms < CHAIN_LANDING_PAUSE_MS) {
-                let extended = t.start_at_ms.saturating_add(t.duration_ms).saturating_add(CHAIN_LANDING_PAUSE_MS);
-                self.motion_until_ms = self.motion_until_ms.max(extended);
-                let turn = self.turn;
-                let extend = |frame: &mut Frame| {
-                    if frame.turn == turn && frame.movement.is_some() {
-                        if let Some(m) = &mut frame.motion {
-                            if m.start_at_ms == t.start_at_ms && m.duration_ms == t.duration_ms {
-                                m.settle_ms = m.settle_ms.max(CHAIN_LANDING_PAUSE_MS);
+            if let Some(t) = prior {
+                // A live mine detonates at contact, not after a long portal
+                // anticipation. Never shorten an extended podium rail budget.
+                let end = t.start_at_ms.saturating_add(t.duration_ms);
+                let next_settle = if mine_hit {
+                    if t.settle_ms == MOVEMENT_SETTLE_MS && self.motion_until_ms == end.saturating_add(t.settle_ms) { MINE_CONTACT_MS } else { t.settle_ms }
+                } else { t.settle_ms.max(CHAIN_LANDING_PAUSE_MS) };
+                if next_settle != t.settle_ms {
+                    self.motion_until_ms = if mine_hit { end.saturating_add(next_settle) } else { self.motion_until_ms.max(end.saturating_add(next_settle)) };
+                    let turn = self.turn;
+                    let extend = |frame: &mut Frame| {
+                        if frame.turn == turn && frame.movement.is_some() {
+                            if let Some(m) = &mut frame.motion {
+                                if m.start_at_ms == t.start_at_ms && m.duration_ms == t.duration_ms {
+                                    m.settle_ms = next_settle;
+                                }
                             }
                         }
-                    }
-                };
-                self.recent_frames.iter_mut().rev().for_each(extend);
-                self.replay.iter_mut().rev().take(48).for_each(extend);
+                    };
+                    self.recent_frames.iter_mut().rev().for_each(extend);
+                    self.replay.iter_mut().rev().take(48).for_each(extend);
+                }
             }
         }
         let base = if new_roll {
@@ -907,7 +917,9 @@ impl Room {
             Tempo::Fast => 0.9,
         };
         // Effect announcements have a stable readable interval, even at fast tempo.
-        let mut duration_ms = if fx && !new_roll {
+        let mut duration_ms = if mine_hit && !new_roll {
+            MINE_CUE_MS
+        } else if fx && !new_roll {
             EFFECT_NOTICE_MS
         } else {
             (base * factor).round() as u64
@@ -2930,6 +2942,21 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn mine_detonates_on_contact_and_bounces_before_ladder_hold() {
+        let mut r=room(true,false);let i=r.current;let j=(i+1)%r.players.len();
+        r.map.snakes.clear();r.map.ladders.clear();r.boxes.clear();r.bombs.clear();
+        r.map.ladders.insert(38,57);r.players[i].position=46;
+        r.bombs.insert(48,Trap{owner_id:r.players[j].id.clone(),armed:true,remaining_hits:1,initial_hits:1});
+        r.move_to(i,48,"dice");
+        let timed:Vec<_>=r.recent_frames.iter().filter(|f|f.motion.is_some()).collect();
+        let [walk,cue,bounce,ladder]=timed.as_slice() else {panic!("unexpected chain {timed:?}")};
+        let w=walk.motion.unwrap();let c=cue.motion.unwrap();let b=bounce.motion.unwrap();let l=ladder.motion.unwrap();
+        assert_eq!(w.settle_ms,MINE_CONTACT_MS);assert_eq!(c.start_at_ms,w.start_at_ms+w.duration_ms+MINE_CONTACT_MS);
+        assert_eq!(c.duration_ms,MINE_CUE_MS);assert_eq!(b.start_at_ms,c.start_at_ms+MINE_CUE_MS);
+        assert_eq!(b.settle_ms,CHAIN_LANDING_PAUSE_MS);assert_eq!(l.start_at_ms,b.start_at_ms+b.duration_ms+CHAIN_LANDING_PAUSE_MS);
+        assert_eq!(r.players[i].position,57);assert!(!r.bombs.contains_key(&48));
     }
     #[test]
     fn chained_landings_pause_before_next_motion_or_effect() {

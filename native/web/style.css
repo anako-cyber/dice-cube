@@ -1052,7 +1052,7 @@ body.in-room #game-board.start-flight{overflow:visible}
 /* Local, short mine flash; all geometry/timing supplied by the shared frame. */
 .mine-burst{position:absolute;transform:translate(-50%,-50%);width:0;height:0;pointer-events:none;z-index:2}
 .mine-burst-ring{position:absolute;left:calc(var(--burst-size)/-2);top:calc(var(--burst-size)/-2);width:var(--burst-size);height:var(--burst-size);border-radius:50%;background:radial-gradient(circle,#fff4b3 0%,#f9c54b 31%,#ef7041 58%,#b94728aa 72%,transparent 75%);border:1px solid #ffda7c;opacity:0}
-.mine-spark{position:absolute;left:-2px;top:-2px;width:4px;height:4px;border-radius:50%;background:#ffda72;box-shadow:0 0 2px #fb7138;opacity:0}
+.mine-spark{position:absolute;left:-1.5px;top:-1.5px;width:3px;height:3px;border-radius:50%;background:#ffda72;box-shadow:0 0 2px #fb7138;opacity:0}
 .mine-spark:nth-child(even){background:#f0753b}
 
 /* Pawn identity stays local to the avatar. Effect badges overlap its edge,

@@ -124,13 +124,13 @@ def make_scenes():
                 notice("double-dice",text="Double Dice: kesempatan roll ekstra aktif",effects=patch(0,extraNext=0,extra=1)),
                 move(0,32,34,duration=620,effects=patch(0,extra=0)),log("Roll tambahan Double Dice tersedia"),move(0,34,36,duration=620)],
         checks=["transfer:double-dice","badge:0:double-dice","pending-extra","active-extra","fade:double-dice","pos:0:36"],capture="pending-extra"),
-      scene("13-land-mine","land-mine","Land Mine: pasang dan kena","Bom redup, menyala, menempel, korban mundur 10.",
+      scene("13-land-mine","land-mine","Land Mine: pasang dan kena","Bom redup, menyala, meledak kecil di petak, korban mundur 10.",
         positions=(52,50,55,64,74,85),
         events=[notice("land-mine"),log("Land Mine di 52, durability 1 (belum armed)",board={"bombs":{"52":mine(0,False)}}),
-                move(0,52,53,duration=700,board={"bombs":{"52":mine(0)}}),move(1,50,52,duration=620),
-                notice("land-mine",actor=1,text="Land Mine meledak di petak 52",origin="trap",board={"bombs":{}}),
+                move(0,52,53,duration=700,board={"bombs":{"52":mine(0)}}),move(1,50,52,duration=620,settle=90),
+                notice("land-mine",actor=1,text="Land Mine meledak di petak 52",origin="trap",duration=110,board={"bombs":{}}),
                 move(1,52,42,"Land Mine",820)],
-        checks=["notice:Land Mine","trap:bomb:52:false","trap:bomb:52:true","transfer:land-mine","attachment:land-mine","move:1:Land Mine","pos:1:42","absent:bomb:52"],capture="attachment:land-mine"),
+        checks=["notice:Land Mine","trap:bomb:52:false","trap:bomb:52:true","burst:land-mine","move:1:Land Mine","pos:1:42","absent:bomb:52"],capture="move:1:Land Mine"),
       scene("14-dash","dash","Dash","Ayu maju 6 petak, 32 ke 38 lalu tangga.",
         events=[notice("dash"),move(0,32,38,"Dash",760),move(0,38,57,"Tangga",920)],
         checks=["notice:Dash","move:0:Dash","move:0:Tangga","pos:0:57"],capture="move:0:Dash"),
@@ -183,15 +183,16 @@ INIT_JS = """()=>{
    if(e.type==='move'){if(p.position!==e.frm)throw Error('Invalid fixture position '+scene.key+': '+p.position+' vs '+e.frm);p.position=e.to;move={playerId:id,from:e.frm,to:e.to,source:e.source};text=p.profile.nickname+': '+e.frm+' → '+e.to+' ('+e.source+')';}
    let start=at;if(sameStart!==null){start=sameStart;sameStart=null}
    if(e.pair)sameStart=start;
-   const motion=e.duration?{startAtMs:start,durationMs:e.duration,settleMs:move?340:0}:null;
+   const motion=e.duration?{startAtMs:start,durationMs:e.duration,settleMs:move?(e.settle??340):0}:null;
    frames.push({seq:seq++,turn:n.turn,currentId:id,rollNumber:n.rollNumber,text,movement:move,motion,effectState:effects(),...(e.board?{boardItems:{boxes:n.boxes,bombs:n.bombs,freezeTraps:n.freezeTraps}}:{}),...(e.type==='notice'?{effectCue:{playerId:id,item:e.item,position,origin:e.origin}}:{})});
-   at=Math.max(at,start+e.duration+(move?340:0));
+   at=Math.max(at,start+e.duration+(move?(e.settle??340):0));
   }
   n.motionUntilMs=at;n.recentFrames=[...n.recentFrames,...frames].slice(-48);n.log=[...n.log,...frames.map(f=>f.text)].slice(-75);n.version+=frames.length+1;applyState(n);
  };
  window.qaSample=()=>{
   const r=boardCache.get($('game-board')),a=new Set(),board=$('game-board').getBoundingClientRect(),nodes=[...r.tokens.values()].map(t=>t.el),note=$('motion-notice');
   if(!note.classList.contains('hidden'))a.add('notice:'+note.querySelector('b')?.textContent);
+  if(document.querySelector('.mine-burst'))a.add('burst:land-mine');
   for(const e of document.querySelectorAll('.effect-transfer'))a.add('transfer:'+e.dataset.item);
   for(const e of document.querySelectorAll('.effect-attachment'))a.add('attachment:'+e.dataset.item);
   for(const e of document.querySelectorAll('.protection-impact'))a.add('impact:'+e.dataset.item);
