@@ -8,10 +8,10 @@ const names={
  'swap-place':['🔀','Swap Place','Tukar posisi dengan target acak yang sah. Peluang arah mengikuti petak: bawah cenderung maju, atas mundur. Winner dan Anchor tidak dipilih.'],
  'teleport':['🌀','Teleport','Maju maksimal 30 atau mundur maksimal 50; tujuan maksimum 90. Peluang arah mengikuti posisi.'],
  'freeze':['🧊','Freeze','50:50 acak setelah dipakai: Self Freeze (skip giliran pribadi berikutnya) atau pasang Freeze Trap. Jika petak tidak sah, Self Freeze. Di kaki tangga, trap hanya kena jika pemain gagal naik.'],
- 'break-ladders':['🪜','Break Ladders','Tidak dapat naik tangga selama dua roll berikutnya.'],
+ 'break-ladders':['🪜','Break Ladders','Memblokir tangga selama 2 resolusi roll berikutnya (termasuk rantai geraknya). Gerak item terpisah tidak terkena.'],
  'gravity':['↕️','Gravity','Arah dan jarak (1–35 petak) diacak saat dipakai: bawah cenderung maju, 41–59 seimbang, atas cenderung mundur.'],
  'reverse-dice':['↩️','Reverse Dice','Dadu bergerak mundur selama 2 roll.'],
- 'double-dice':['🎲','Double Dice','Satu roll tambahan pada giliran pribadi berikutnya; jika Freeze, simpan sampai giliran yang bisa dimainkan.'],
+ 'double-dice':['🎲','Double Dice','Satu roll tambahan. Sebelum roll pertama pada giliran sendiri: aktif sekarang. Setelah roll atau di luar giliran: tunggu giliran pribadi berikutnya yang bisa dimainkan.'],
  'land-mine':['💣','Land Mine','Pasang bom di petak saat ini; aktif setelah ditinggalkan, korban mundur 10. Kepala ular, START/FINISH tidak sah. Di kaki tangga, bom hanya kena jika pemain gagal naik.'],
  'dash':['⚡','Dash','Maju 3–8 petak, maksimum langsung 94. Tidak membuka Hardcore Lock.'],
  'anchor':['⚓','Anchor','Cegah menjadi target Swap sampai awal giliran sendiri berikutnya.'],
@@ -209,13 +209,18 @@ function activeEffects(player,global=0){
  if(!player||player.winner||!roomMember(player))return [];
  const effects=[];
  if(global>0)effects.push({id:'friendly-fire',count:global,unit:'giliran global'});
- for(const [field,id,unit] of EFFECT_BADGES){const count=(Number(player[field])||0)+(field==='extra'?(Number(player.extraNext)||0):0);if(count>0)effects.push({id,count,unit:field==='extra'&&player.extraNext&&!player.extra?'roll tambahan giliran berikutnya':unit})}
+ for(const [field,id,unit] of EFFECT_BADGES){
+  const current=Number(player[field])||0,next=field==='extra'?(Number(player.extraNext)||0):0,count=current+next;if(!count)continue;
+  const pending=field==='extra'?next>0&&!current:field==='breakLadder'&&player.breakLadderActive===false;
+  const label=field==='extra'&&next>0?(current?'roll tambahan ('+current+' sekarang, '+next+' giliran berikutnya)':'roll tambahan giliran berikutnya'):field==='breakLadder'&&pending?'roll tersisa · menunggu roll':unit;
+  effects.push({id,count,unit:label,pending});
+ }
  return effects;
 }
 function effectDescription({id,count,unit}){return names[id][1]+' · '+(id==='anchor'?unit:count+' '+unit)}
 function effectBadge(effect){
  const {id,count}=effect,el=E('span','pawn-effect-badge');
- el.dataset.effect=id;el.dataset.remaining=String(count);el.title=effectDescription(effect);el.setAttribute('aria-label',el.title);
+ el.dataset.effect=id;el.dataset.pending=String(!!effect.pending);el.dataset.remaining=String(count);el.title=effectDescription(effect);el.setAttribute('aria-label',el.title);
  const icon=E('span','pawn-effect-icon',names[id][0]);icon.setAttribute('aria-hidden','true');
  el.append(icon,E('b','pawn-effect-count',String(count)));return el;
 }
@@ -246,7 +251,7 @@ function fadeRemove(el,ms=280){
  setTimeout(()=>{if(el.classList.contains('visual-fading'))el.remove()},ms);
 }
 function updatePawnEffects(strip,player,global=0){
- const effects=activeEffects(player,global),key=effects.map(e=>e.id+':'+e.count+':'+e.unit).join(',');
+ const effects=activeEffects(player,global),key=effects.map(e=>e.id+':'+e.count+':'+e.unit+':'+!!e.pending).join(',');
  if(strip.dataset.key===key)return;
  strip.dataset.key=key;strip.title=effects.map(effectDescription).join(' | ');strip.setAttribute('aria-label',strip.title||'Tidak ada efek aktif');
  const ranked=[...effects].sort((a,b)=>({shield:0,'shield-trap':1,'friendly-fire':2}[a.id]??3)-({shield:0,'shield-trap':1,'friendly-fire':2}[b.id]??3));
@@ -254,7 +259,7 @@ function updatePawnEffects(strip,player,global=0){
  if(effects.length>3)desired.add('more');
  for(const old of [...strip.children])if(!desired.has(old.dataset.effect))fadeRemove(old);
  for(const e of shown){let chip=[...strip.children].find(x=>x.dataset.effect===e.id);if(!chip){chip=effectBadge(e);chip.classList.add('pawn-effect-changed');strip.append(chip)}
-  chip.classList.remove('visual-fading','badge-fracture','badge-thaw','badge-tumble','badge-expire-friendly-fire','badge-expire-anchor','badge-expire-lucky-charm');chip.querySelector('.freeze-melt-art')?.remove();chip.removeAttribute('aria-hidden');chip.dataset.remaining=String(e.count);chip.title=effectDescription(e);chip.setAttribute('aria-label',chip.title);chip.querySelector('.pawn-effect-count').textContent=String(e.count);
+  chip.classList.remove('visual-fading','badge-fracture','badge-thaw','badge-tumble','badge-expire-friendly-fire','badge-expire-anchor','badge-expire-lucky-charm');chip.querySelector('.freeze-melt-art')?.remove();chip.removeAttribute('aria-hidden');chip.dataset.pending=String(!!e.pending);chip.dataset.remaining=String(e.count);chip.title=effectDescription(e);chip.setAttribute('aria-label',chip.title);chip.querySelector('.pawn-effect-count').textContent=String(e.count);
  }
  if(effects.length>3){const rest=ranked.slice(2);let more=strip.querySelector('[data-effect="more"]');if(!more){more=E('span','pawn-effect-more');more.dataset.effect='more';strip.append(more)}more.classList.remove('visual-fading');more.removeAttribute('aria-hidden');more.textContent='+'+rest.length;more.title=rest.map(effectDescription).join(' | ');more.setAttribute('aria-label',more.title)}
  strip.classList.remove('hidden'); // Empty overlay has no size and remaining nodes may fade out.
@@ -859,7 +864,7 @@ function sharedNotice(text){
  const used=text.lastIndexOf(' menggunakan '),id=used>=0?text.slice(used+13):'';
  if(Object.hasOwn(names,id)){
   // Deferred roll effects are only announced at their actual activation.
-  if(['double-dice','reverse-dice','heavy-dice'].includes(id))return null;
+  if(['double-dice','reverse-dice','heavy-dice','break-ladders'].includes(id))return null;
   return [names[id][0],names[id][1],text.slice(0,used)+' memakai power-up'];
  }
  if(text.includes('Mystery Box')&&text.includes('memperoleh'))return ['🎁','Mystery Box',text];
@@ -875,6 +880,7 @@ function sharedNotice(text){
  if(text==='Double Dice: kesempatan roll ekstra aktif')return ['🎲','Double Dice',text];
  if(text.startsWith('Reverse Dice aktif'))return ['↩️','Reverse Dice',text];
  if(text.startsWith('Heavy Dice aktif'))return ['🧱','Heavy Dice',text];
+ if(text.startsWith('Break Ladders aktif'))return ['🪜','Break Ladders',text];
  return null;
 }
 function noticeEvent(record,frame){
@@ -1284,7 +1290,7 @@ function board(container,map,players=[],game=null){
 function profileText(p){return p?.profile?.nickname||'Player'}
 function roomMember(p){return !!p&&!p.forfeited&&!p.departed}
 function winBadge(p){const wins=p.wins||0;if(wins<1)return document.createDocumentFragment();const badge=E('span','win-badge','🏆 '+wins+'×');badge.setAttribute('aria-label',wins+' kemenangan dalam sesi ini');return badge}
-function effectList(p,global=0){return activeEffects(p,global).map(e=>{const badge=E('span','effect',names[e.id][0]+' '+e.count);badge.title=effectDescription(e);badge.setAttribute('aria-label',badge.title);return badge})}
+function effectList(p,global=0){return activeEffects(p,global).map(e=>{const badge=E('span','effect',names[e.id][0]+' '+e.count);badge.dataset.pending=String(!!e.pending);badge.title=effectDescription(e);badge.setAttribute('aria-label',badge.title);return badge})}
 function hideMemberNotice(){clearTimeout(memberNoticeTimer);$('member-notice').classList.add('hidden')}
 function announceMembership(previous,next){
  if(!previous||!session||previous.code!==next.code)return;

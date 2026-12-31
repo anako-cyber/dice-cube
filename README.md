@@ -11,7 +11,7 @@ Game ular tangga multiplayer web 2–6 pemain. Rust server authoritative, lima t
 2. Klik Buat Room; teman masuk dengan kode room yang sama. Tambahkan bot untuk bermain sendiri.
 3. Pemain lain klik Ready lalu host Mulai Game. Roll saat giliran dan capai petak 100 tepat.
 4. Mystery Box menutupi isi sebelum keputusan. Use Now membuka + memakai; Keep menyimpan hadiah tersegel; Discard membuang; detail inventory hanya dapat dibuka saat giliran pemilik. Inventori bisa memakai satu item, tetapi menghapus item hanya dengan Clear All. Gravity menyembunyikan arah sampai digunakan: peluang naik 0–100% diacak setiap aktivasi, jarak maksimal 35, tidak langsung mencapai 100.
-5. Buka tab Panduan untuk aturan, level dan FAQ. Self Freeze melewati giliran pribadi berikutnya, bukan roll saat ini. Double Dice memberikan satu roll tambahan pada giliran pribadi berikutnya yang dapat dimainkan; jika giliran dibekukan, bonus tetap menunggu.
+5. Buka tab Panduan untuk aturan, level dan FAQ. Self Freeze melewati giliran pribadi berikutnya, bukan roll saat ini. Double Dice memberikan satu roll tambahan pada giliran saat ini jika digunakan sebelum roll pertama sendiri; jika sudah roll atau bukan giliran sendiri, bonus menunggu giliran pribadi berikutnya yang bisa dimainkan. Break Ladders berlaku pada dua resolusi roll berikutnya, bukan gerak item terpisah.
 
 ## Struktur
 - `native/`: Rust/Axum executable dan frontend, Windows/Linux/macOS atau Docker. Jalankan `cd native && cargo run --release --locked`; buka localhost:8080. Windows: `native/start-windows.bat`.

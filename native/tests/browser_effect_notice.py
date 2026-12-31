@@ -64,16 +64,16 @@ with sync_playwright() as pw:
         owner.locator('#reward-actions [data-choice=use]').click()
         wait(owner,"window.effectReceipt!==null&&!busy")
         receipt=owner.evaluate("window.effectReceipt")
-        if receipt['outcome']=='used' and receipt['item'] not in ('double-dice','reverse-dice','heavy-dice'):
+        if receipt['outcome']=='used' and receipt['item'] not in ('double-dice','reverse-dice','heavy-dice','break-ladders'):
             immediate=True
             break
         # These are specific legal exceptions, not a generic retry on failure.
         if receipt['outcome']=='kept':
             assert receipt['item']=='sealed' and 'Petak tidak valid' in receipt['detail'],receipt
         else:
-            assert receipt['outcome']=='used' and receipt['item'] in ('double-dice','reverse-dice','heavy-dice'),receipt
+            assert receipt['outcome']=='used' and receipt['item'] in ('double-dice','reverse-dice','heavy-dice','break-ladders'),receipt
             frames=owner.evaluate("(seq)=>state.recentFrames.filter(f=>f.seq>seq).map(f=>f.text)",before)
-            assert any('menyiapkan' in t and ('Double Dice' in t or 'Reverse Dice' in t or 'Heavy Dice' in t) for t in frames),frames
+            assert any('menyiapkan' in t and ('Double Dice' in t or 'Reverse Dice' in t or 'Heavy Dice' in t or 'Break Ladders' in t) for t in frames),frames
             assert not any(t.endswith(' menggunakan '+receipt['item']) for t in frames),frames
         for p in pages:
             wait(p,"!sharedMotionLocked()&&!boardCache.get($('game-board'))?.running")

@@ -1285,3 +1285,6 @@ body.in-room #start-tokens{padding-inline:8px}
 
 /* Above the map notice, without raising unrelated board effects. */
 .cue-flight-foreground{position:absolute;z-index:10;pointer-events:none;overflow:visible}
+
+/* Queued roll effects retain their count, with a quiet dashed badge. */
+.pawn-effect-badge[data-pending="true"],.effect[data-pending="true"]{border:1px dashed #a0a8bc;filter:saturate(.45);opacity:.74;box-shadow:none}

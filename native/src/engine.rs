@@ -296,6 +296,9 @@ pub struct Player {
     pub trap_shield: u8,
     pub reverse: u8,
     pub break_ladder: u8,
+    pub break_ladder_active: bool,
+    #[serde(skip)]
+    break_ladder_notice_pending: bool,
     pub freeze: u8,
     pub extra: u8,
     pub extra_next: u8,
@@ -363,6 +366,8 @@ impl Player {
             trap_shield: 0,
             reverse: 0,
             break_ladder: 0,
+            break_ladder_active: false,
+            break_ladder_notice_pending: false,
             freeze: 0,
             extra: 0,
             extra_next: 0,
@@ -827,10 +832,11 @@ impl Room {
                 || text == DOUBLE_DICE_ACTIVATION
                 || text.starts_with("Reverse Dice aktif")
                 || text.starts_with("Heavy Dice aktif")
+                || text.starts_with("Break Ladders aktif")
                 || text
                     .rsplit_once(" menggunakan ")
                     .is_some_and(|(_, item)| {
-                        !["double-dice", "reverse-dice", "heavy-dice"].contains(&item)
+                        !["double-dice", "reverse-dice", "heavy-dice", "break-ladders"].contains(&item)
                             && ITEMS.contains(&item)
                     }));
         if !new_roll && movement.is_none() && !fx {
@@ -981,7 +987,7 @@ impl Room {
             "friendlyFire": self.friendly_fire,
             "players": self.players.iter().map(|p| serde_json::json!({
                 "id":p.id, "shield":p.shield, "trapShield":p.trap_shield,
-                "reverse":p.reverse, "breakLadder":p.break_ladder, "freeze":p.freeze,
+                "reverse":p.reverse, "breakLadder":p.break_ladder, "breakLadderActive":p.break_ladder_active, "freeze":p.freeze,
                 "extra":p.extra, "extraNext":p.extra_next, "anchor":p.anchor,
                 "charm":p.charm, "heavy":p.heavy, "winner":p.winner,
                 "forfeited":p.forfeited, "departed":p.departed
@@ -1101,6 +1107,8 @@ impl Room {
             p.trap_shield = 0;
             p.reverse = 0;
             p.break_ladder = 0;
+            p.break_ladder_active = false;
+            p.break_ladder_notice_pending = false;
             p.freeze = 0;
             p.extra = 0;
             p.extra_next = 0;
@@ -1411,7 +1419,7 @@ impl Room {
                 }
             }
             if let Some(&to) = self.map.ladders.get(&p) {
-                if self.players[i].break_ladder == 0 {
+                if self.players[i].break_ladder == 0 || !direct_dice {
                     self.players[i].ladders += 1;
                     self.step(i, to, "Tangga");
                     continue;
@@ -1525,6 +1533,17 @@ impl Room {
         });
         self.phase = "resolving".into();
         self.acted = true;
+        // The full dice-driven landing chain is protected by this roll's
+        // Break Ladders charge. Standalone movement items never use it.
+        if self.players[i].break_ladder > 0 {
+            self.players[i].break_ladder_active = true;
+            if std::mem::take(&mut self.players[i].break_ladder_notice_pending) {
+                self.effect_note(i, "break-ladders", "notice", format!(
+                    "Break Ladders aktif · {}",
+                    self.players[i].profile.nickname
+                ));
+            }
+        }
         if heavy > 0 && std::mem::take(&mut self.players[i].heavy_notice_pending) {
             self.effect_note(i, "heavy-dice", "notice", format!(
                 "Heavy Dice aktif · {}",
@@ -1574,6 +1593,8 @@ impl Room {
         let player = &mut self.players[i];
         player.reverse = player.reverse.saturating_sub(1);
         player.break_ladder = player.break_ladder.saturating_sub(1);
+        player.break_ladder_active = false;
+        if player.break_ladder == 0 { player.break_ladder_notice_pending = false; }
         player.charm = player.charm.saturating_sub(1);
         player.heavy = player.heavy.saturating_sub(1);
         if player.reverse == 0 {
@@ -1755,8 +1776,13 @@ impl Room {
                 }
             }
             "land-mine" => format!("Land Mine · petak {}{}", p.position, self.ladder_foot_hint(p.position)),
-            "double-dice" => "Double Dice · aktif pada giliran pribadi berikutnya".into(),
-            "reverse-dice" | "break-ladders" | "heavy-dice" | "lucky-charm" | "friendly-fire"
+            "double-dice" => if self.current == i && !self.acted {
+                "Double Dice · roll tambahan aktif pada giliran ini".into()
+            } else {
+                "Double Dice · aktif pada giliran pribadi berikutnya".into()
+            },
+            "break-ladders" => "Break Ladders · berlaku untuk dua resolusi roll berikutnya".into(),
+            "reverse-dice" | "heavy-dice" | "lucky-charm" | "friendly-fire"
             | "anchor" | "cleanse" => "Efek item diterapkan.".into(),
             _ => "Item dipakai.".into(),
         }
@@ -1813,13 +1839,34 @@ impl Room {
         }
         self.players[i].used += 1;
         if item == "double-dice" {
-            // Acquiring/using the item queues a bonus, but activation occurs
-            // only at the start of the next non-frozen personal turn.
-            self.players[i].extra_next = self.players[i].extra_next.saturating_add(1).min(8);
-            self.note(format!(
-                "{} menyiapkan Double Dice untuk giliran berikutnya",
-                self.players[i].profile.nickname
-            ));
+            // Eligibility depends on the recipient's actual turn and first
+            // roll, not on the reward source. A pre-roll tile reward and a
+            // kept inventory item behave alike. Once a roll was made (even
+            // if a bonus remains), or outside the owner's turn, defer it.
+            if self.current == i && !self.acted {
+                let first = self.players[i].extra == 0;
+                self.players[i].extra = self.players[i].extra.saturating_add(1).min(8);
+                if first {
+                    self.effect_note(i, "double-dice", "notice", DOUBLE_DICE_ACTIVATION.into());
+                } else {
+                    self.note(format!("{} menambah Double Dice untuk giliran ini", self.players[i].profile.nickname));
+                }
+            } else {
+                self.players[i].extra_next = self.players[i].extra_next.saturating_add(1).min(8);
+                self.note(format!(
+                    "{} menyiapkan Double Dice untuk giliran berikutnya",
+                    self.players[i].profile.nickname
+                ));
+            }
+            return;
+        }
+        if item == "break-ladders" {
+            let p = &mut self.players[i];
+            if p.break_ladder == 0 {
+                p.break_ladder_notice_pending = true;
+            }
+            p.break_ladder = p.break_ladder.max(2);
+            self.note(format!("{} menyiapkan Break Ladders untuk roll berikutnya", self.players[i].profile.nickname));
             return;
         }
         if item == "reverse-dice" || item == "heavy-dice" {
@@ -1935,7 +1982,6 @@ impl Room {
                         .unwrap_or_else(|| if OsRng.gen_bool(0.5) { "trap" } else { "self" });
                 self.resolve_freeze(i, choice);
             }
-            "break-ladders" => self.players[i].break_ladder = self.players[i].break_ladder.max(2),
             "gravity" => {
                 if self.players[i].locked {
                     self.note("Gravity: Hardcore Lock masih aktif".into());
@@ -1970,6 +2016,8 @@ impl Room {
                 let p = &mut self.players[i];
                 p.reverse = 0;
                 p.break_ladder = 0;
+                p.break_ladder_active = false;
+                p.break_ladder_notice_pending = false;
                 p.heavy = 0;
                 p.reverse_notice_pending = false;
                 p.heavy_notice_pending = false;
@@ -2348,13 +2396,15 @@ mod tests {
             r.map.ladders.clear();
             r.motion_until_ms = 0;
             let seq = r.version;
+            r.acted = true; // reward after the first roll: deferred Double Dice
             r.apply_item(i, item, Some("trap"));
             let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > seq).collect();
             let notice = frames.first().unwrap();
-            if ["double-dice", "reverse-dice", "heavy-dice"].contains(&item) {
+            if ["double-dice", "reverse-dice", "heavy-dice", "break-ladders"].contains(&item) {
                 let ending = match item {
                     "double-dice" => "menyiapkan Double Dice untuk giliran berikutnya",
                     "reverse-dice" => "menyiapkan Reverse Dice untuk roll berikutnya",
+                    "break-ladders" => "menyiapkan Break Ladders untuk roll berikutnya",
                     _ => "menyiapkan Heavy Dice untuk roll berikutnya",
                 };
                 assert!(notice.text.ends_with(ending));
@@ -2566,6 +2616,7 @@ mod tests {
         let i = r.current;
         r.players[i].position = 10;
         r.apply_item(i, "freeze", Some("self"));
+        r.acted = true; // post-roll reward, still queue through the skipped turn
         r.apply_item(i, "double-dice", None);
         r.process_queue();
         assert!(r.can_roll(i));
@@ -2591,8 +2642,9 @@ mod tests {
         let i = r.current;
         let id = r.players[i].id.clone();
         let before = r.version;
-        // A pair of items acquired during a frozen turn is retained for the
-        // next playable personal turn. Use/queue frames are history only.
+        // A pair of items acquired after a roll, before a pending frozen
+        // turn, is retained. Use/queue frames are history only.
+        r.acted = true;
         r.apply_item(i, "double-dice", None);
         r.apply_item(i, "double-dice", None);
         r.apply_item(i, "freeze", Some("self"));
@@ -2636,6 +2688,116 @@ mod tests {
         assert_eq!(available.len(), 2);
         assert!(available.iter().all(|f| f.motion.is_none() && f.effect_cue.is_none()));
         assert_eq!(r.players[i].extra, 0);
+    }
+    fn clear_timing_fixture(r: &mut Room) {
+        r.settings.tactical_inventory = true;
+        r.map.ladders.clear(); r.map.snakes.clear(); r.boxes.clear();
+        r.bombs.clear(); r.freeze_traps.clear();
+    }
+    fn discard_incidental_rewards(r: &mut Room) {
+        while let Some(p) = r.pending.clone() {
+            let recipient = r.idx(&p.player_id).unwrap();
+            r.decide(recipient, "discard").unwrap();
+        }
+    }
+    #[test]
+    fn double_dice_pre_first_roll_inventory_and_tile_reward_same_turn() {
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        let i = r.current;
+        let before = r.version;
+        r.players[i].inventory = vec!["double-dice".into(), "double-dice".into()];
+        let receipt = r.use_inventory(i, 0).unwrap();
+        assert!(receipt.detail.contains("giliran ini"));
+        assert!(r.can_roll(i));
+        assert_eq!((r.players[i].extra, r.players[i].extra_next), (1, 0));
+        r.use_inventory(i, 0).unwrap();
+        assert_eq!((r.players[i].extra, r.players[i].extra_next), (2, 0));
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).count(), 1);
+        r.players[i].position = 35;
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.current, i);
+        assert_eq!(r.players[i].extra, 1);
+        // A separate inventory activation before a bonus is post-first-roll.
+        r.players[i].inventory.push("double-dice".into());
+        let receipt = r.use_inventory(i, 0).unwrap();
+        assert!(receipt.detail.contains("berikutnya"));
+        assert_eq!((r.players[i].extra, r.players[i].extra_next), (1, 1));
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.current, i); assert_eq!(r.players[i].extra, 0);
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_ne!(r.current, i); assert_eq!(r.players[i].extra_next, 1);
+
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        let i = r.current;
+        r.players[i].position = 91; r.boxes = vec![94];
+        r.players[i].inventory.push("dash".into());
+        r.use_inventory(i, 0).unwrap();
+        assert_eq!(r.players[i].position, 94);
+        assert_eq!(r.pending.as_ref().unwrap().source, "Board");
+        assert!(!r.acted && r.roll_number == 0);
+        // Pin the RNG reward in this private engine-only fixture.
+        r.pending.as_mut().unwrap().item = "double-dice".into();
+        let receipt = r.decide(i, "use").unwrap();
+        assert!(receipt.detail.contains("giliran ini"));
+        assert_eq!((r.players[i].extra, r.players[i].extra_next), (1, 0));
+        assert_eq!(r.roll_number, 0); assert!(r.can_roll(i));
+        r.apply_item(i, "freeze", Some("self"));
+        assert!(r.can_roll(i)); assert_eq!(r.players[i].freeze, 1);
+        let j = (i + 1) % 2;
+        r.apply_item(j, "double-dice", None);
+        assert_eq!((r.players[j].extra, r.players[j].extra_next), (0, 1));
+    }
+    #[test]
+    fn break_ladders_only_dice_resolution_with_chain_bonus_overshoot_and_freeze() {
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        let i = r.current;
+        let j = (i + 1) % 2;
+        r.map.ladders.insert(20, 50);
+        r.map.snakes.insert(30, 20);
+        r.bombs.insert(20, Trap { owner_id: r.players[j].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+        r.players[i].position = 15;
+        let before = r.version;
+        r.players[i].inventory.push("break-ladders".into());
+        r.use_inventory(i, 0).unwrap();
+        assert_eq!(r.players[i].break_ladder, 2);
+        assert!(!r.players[i].break_ladder_active);
+        assert!(r.recent_frames.iter().filter(|f|f.seq>before).all(|f|f.motion.is_none() && f.effect_cue.is_none()));
+        r.move_to(i, 20, "Dash");
+        assert_eq!(r.players[i].position, 50); // independent move climbs normally
+        assert_eq!(r.players[i].break_ladder, 2);
+        assert!(r.bombs.contains_key(&20));
+        // The roll's snake -> ladder -> mine chain stays within the same roll.
+        r.players[i].position = 29;
+        r.players[i].extra = 1;
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[i].position, 10);
+        assert!(!r.bombs.contains_key(&20));
+        assert_eq!(r.players[i].break_ladder, 1);
+        assert!(!r.players[i].break_ladder_active);
+        assert_eq!(r.current, i);
+        let events: Vec<_> = r.recent_frames.iter().filter(|f|f.seq>before).collect();
+        let activation = events.iter().find(|f|f.text.starts_with("Break Ladders aktif")).unwrap();
+        assert_eq!(activation.effect_state.as_ref().unwrap()["players"][i]["breakLadderActive"], true);
+        assert!(events.iter().any(|f|f.text.contains("memblokir tangga")));
+        // Bonus roll counts, even when it overshoots without movement.
+        r.players[i].position = 99;
+        r.roll_inner(i, Some(6)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[i].position, 99);
+        assert_eq!(r.players[i].break_ladder, 0);
+        assert_eq!(r.recent_frames.iter().filter(|f|f.seq>before && f.text.starts_with("Break Ladders aktif")).count(),1);
+        // A frozen turn never rolls, hence cannot consume the counter.
+        assert_eq!(r.current,j);
+        r.apply_item(i, "break-ladders", None);
+        r.resolve_freeze(i, "self");
+        r.end_turn();
+        assert_eq!(r.current,j); assert_eq!(r.players[i].break_ladder,2);
+        assert_eq!(r.players[i].freeze,0);
+        r.apply_item(i,"cleanse",None);
+        assert_eq!(r.players[i].break_ladder,0);
+        assert!(!r.players[i].break_ladder_notice_pending);
     }
     #[test]
     fn roll_effects_notify_first_applicable_roll_not_every_roll() {
@@ -2777,6 +2939,7 @@ mod tests {
         assert!((1..=2).contains(&r.players[i].shield));
         r.apply_item(i, "shield-trap", None);
         assert!((1..=2).contains(&r.players[i].trap_shield));
+        r.acted = true;
         r.apply_item(i, "double-dice", None);
         assert_eq!(r.players[i].extra_next, 1);
         assert_eq!(r.players[i].extra, 0);

@@ -58,6 +58,7 @@
     {
       "durationRolls": 2,
       "id": "break-ladders",
+      "scope": "dice_resolution_only",
       "type": "personal-roll",
       "weight": 6
     },
@@ -79,6 +80,7 @@
     {
       "extraRolls": 1,
       "id": "double-dice",
+      "activation": "own_turn_before_first_roll_else_next_playable_turn",
       "type": "extra-roll",
       "weight": 6
     },
