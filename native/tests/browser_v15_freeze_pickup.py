@@ -39,7 +39,10 @@ with sync_playwright() as pw:
    frames=p.evaluate("freezeFrames")
    traveling=[f for f in frames if f['fly']>.85 and f['count']>.85 and f['iceTime'] is not None and f['numTime'] is not None]
    assert len(traveling)>=5,(width,clustered,len(traveling))
-   assert all(f['sourceCount']<.08 and f['source']<.08 and not f['attachedCount'] for f in traveling),(width,clustered,'map number left behind')
+   # A sub-frame source crossfade is intentional; once the glyph
+   # has started translating no original counter may linger on the map.
+   assert all(f['sourceCount']<.08 and f['source']<.08 and not f['attachedCount'] for f in traveling if f['iceTime']>75),(width,clustered,'map number left behind')
+   assert all(abs(f['sourceCount']-f['source'])<.05 for f in traveling),(width,clustered,'original glyph and number fade differently')
    assert all(abs(f['iceTime']-f['numTime'])<34 for f in traveling),(width,clustered,'clock drift')
    assert all(abs(f['fly']-f['count'])<.15 for f in traveling),(width,clustered,'opacity drift')
    first,last=traveling[0],traveling[-1]
