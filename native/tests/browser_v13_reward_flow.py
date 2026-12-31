@@ -116,11 +116,44 @@ with sync_playwright() as pw:
                 assert p.locator('.reward-receipt-flight').count()==1
                 assert p.locator('.reward-receipt-flight').get_attribute('data-outcome')==outcome
                 assert p.locator('.reward-exit-ghost').evaluate("e=>e.inert&&getComputedStyle(e).pointerEvents==='none'")
+                if outcome=='used':
+                    reveal=p.locator('.reward-use-reveal')
+                    assert reveal.count()==1 and reveal.get_attribute('data-item')=='gravity'
+                    assert reveal.locator('strong').inner_text()=='Gravity'
+                    assert p.evaluate("()=>{const e=document.querySelector('.reward-use-reveal'),b=e.getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight&&getComputedStyle(e).pointerEvents==='none'}")
+                    p.wait_for_timeout(350)
+                    assert reveal.is_visible() and float(reveal.evaluate("e=>getComputedStyle(e).opacity"))>.95
+                    if width==390:p.screenshot(path=str(out/'Dice-Cube-v15-use-gravity-still.png'))
                 wait(p,"!document.querySelector('.reward-receipt-flight')&&!rewardReceiptTransition")
                 assert p.locator('.reward-exit-ghost').count()==0
                 assert p.locator('#reward-feedback').is_hidden() if outcome=='used' else p.locator('#reward-feedback').get_attribute('data-outcome')==outcome
             capture(p,'reward-'+outcome,decision)
             p.evaluate("hideRewardFeedback()")
+        # A deferred blind gift reveals its identity but never claims that
+        # a future-turn effect is active. The next sealed box remains distinct.
+        def deferred():
+            p.evaluate("""()=>{busy=false;state.pending={kind:'reward',playerId:session.playerId,number:2,remaining:1,source:'Lucky',item:null};renderReward();
+            state.pending={kind:'reward',playerId:session.playerId,number:3,remaining:0,source:'Lucky',item:null};
+            beginRewardReceipt({outcome:'used',item:'double-dice',detail:'Double Dice · aktif pada giliran pribadi berikutnya',number:2,source:'Lucky',remaining:1})}""")
+            assert p.locator('.reward-use-reveal strong').inner_text()=='Double Dice'
+            assert p.locator('.reward-use-reveal small').inner_text()=='GILIRAN BERIKUTNYA'
+            assert not p.locator('#reward-dialog').evaluate('e=>e.open')
+            p.wait_for_timeout(350)
+            assert p.locator('.reward-use-reveal').is_visible()
+            if width==390:p.screenshot(path=str(out/'Dice-Cube-v15-use-double-dice-still.png'))
+            wait(p,"!document.querySelector('.reward-use-reveal')&&!rewardReceiptTransition&&$('reward-dialog').open")
+            assert p.locator('#reward-icon').inner_text()=='🎁'
+            p.evaluate("state.pending=null;renderReward()")
+        capture(p,'reward-used-deferred',deferred)
+        # Reduced-motion keeps the textual receipt without a moving or fading
+        # generic gift. No representation leaks before a confirmed receipt.
+        p.evaluate("motionPreference='reduced';syncMotionPreference();busy=false;state.pending={kind:'reward',playerId:session.playerId,number:4,remaining:0,source:'Board',item:null};renderReward()")
+        assert p.locator('.reward-use-reveal').count()==0
+        p.evaluate("state.pending=null;beginRewardReceipt({outcome:'used',item:'gravity',detail:'Posisi akhir: petak 23',number:4,source:'Board'})")
+        assert p.locator('.reward-use-reveal').is_visible() and p.locator('.reward-use-reveal strong').inner_text()=='Gravity'
+        assert p.locator('.reward-use-reveal').evaluate('e=>e.getAnimations().length')==0
+        wait(p,"!document.querySelector('.reward-use-reveal')&&!rewardReceiptTransition")
+        p.evaluate("motionPreference='full';syncMotionPreference()")
         # Use-to-tile is also one continuous UI cue and never sticks to the
         # pawn. Test both trap kinds without changing the server's arming rule.
         for kind in ('land-mine','freeze'):

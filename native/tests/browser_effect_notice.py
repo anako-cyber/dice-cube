@@ -31,7 +31,8 @@ with sync_playwright() as pw:
     # instead of mistaking a correct deferred action for a UI regression.
     for p in pages:
         p.evaluate("""()=>{
-          window.effectTrace=[];window.duplicateUseToast=false;window.effectReceipt=null;
+          window.effectTrace=[];window.duplicateUseToast=false;window.effectReceipt=null;window.useReveals=[];
+          new MutationObserver(entries=>{for(const entry of entries)for(const el of entry.addedNodes)if(el.nodeType===1&&el.matches('.reward-use-reveal'))window.useReveals.push({item:el.dataset.item,title:el.querySelector('strong')?.textContent})}).observe(document.body,{childList:true});
           const receipt=beginRewardReceipt;
           beginRewardReceipt=function(r){window.effectReceipt=structuredClone(r);return receipt(r)};
           new MutationObserver(()=>{if(!$('reward-feedback').classList.contains('hidden')&&$('reward-feedback').dataset.outcome==='used')window.duplicateUseToast=true}).observe($('reward-feedback'),{attributes:true,attributeFilter:['class','data-outcome']});
@@ -60,10 +61,16 @@ with sync_playwright() as pw:
         wait(owner,"$('reward-dialog').open")
         before=owner.evaluate("state.recentFrames.at(-1)?.seq||0")
         for p in pages:
-            p.evaluate("()=>{motionPreference='full';syncMotionPreference();window.effectTrace=[];window.duplicateUseToast=false;window.effectReceipt=null}")
+            p.evaluate("()=>{motionPreference='full';syncMotionPreference();window.effectTrace=[];window.duplicateUseToast=false;window.effectReceipt=null;window.useReveals=[]}")
         owner.locator('#reward-actions [data-choice=use]').click()
         wait(owner,"window.effectReceipt!==null&&!busy")
         receipt=owner.evaluate("window.effectReceipt")
+        if receipt['outcome']=='used':
+            wait(owner,"window.useReveals.length===1")
+            reveal=owner.evaluate("window.useReveals[0]")
+            assert reveal['item']==receipt['item'] and reveal['title'],reveal
+        else:assert owner.evaluate("window.useReveals.length===0")
+        assert observer.evaluate("window.useReveals.length===0")
         if receipt['outcome']=='used' and receipt['item'] not in ('double-dice','reverse-dice','heavy-dice'):
             immediate=True
             break

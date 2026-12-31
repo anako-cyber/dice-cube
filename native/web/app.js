@@ -1947,13 +1947,40 @@ let rewardReceiptTransition=null;
 function cancelRewardReceiptTransition(){
  if(rewardReceiptTransition){clearTimeout(rewardReceiptTransition.showTimer);clearTimeout(rewardReceiptTransition.nextTimer);rewardReceiptTransition.cleanup?.();rewardReceiptTransition=null}
 }
+// A blind Use revealed by the private server receipt should be readable,
+// even when reduced motion removes the flying gift. This replaces the brief
+// private exit glyph, not the authoritative shared in-map power-up cue.
+function showRewardUseReveal(receipt,gate){
+ const info=Object.hasOwn(names,receipt.item)?names[receipt.item]:null;
+ if(!info||document.hidden)return 0;
+ const card=E('span','reward-receipt-flight reward-use-reveal');
+ card.dataset.outcome='used';card.dataset.item=receipt.item;card.setAttribute('role','status');
+ const icon=E('span','reward-use-reveal-icon',info[0]);icon.setAttribute('aria-hidden','true');
+ const label=E('span','reward-use-reveal-label');
+ const deferred=/giliran pribadi berikutnya/i.test(receipt.detail||'');
+ label.append(E('small',null,deferred?'GILIRAN BERIKUTNYA':'HADIAH DIPAKAI'),E('strong',null,info[1]));
+ card.append(icon,label);document.body.append(card);
+ const ms=940,previousCleanup=gate.cleanup;
+ let animation=null;
+ if(!gameMotionReduced())animation=card.animate([
+  {opacity:0,transform:'translate(-50%,5px)'},{opacity:1,transform:'translate(-50%,0)',offset:.11},
+  {opacity:1,transform:'translate(-50%,0)',offset:.88},{opacity:0,transform:'translate(-50%,3px)'}
+ ],{duration:ms,easing:'linear',fill:'both'});
+ const clear=()=>{animation?.cancel();card.remove()};
+ const timer=setTimeout(clear,ms);
+ gate.cleanup=()=>{clearTimeout(timer);clear();previousCleanup?.()};
+ return ms;
+}
 // Private, server-confirmed receipt choreography. The real modal immediately
 // becomes noninteractive; the visual exit copy has no IDs, focus or clicks.
-// This does not delay the shared event timeline or reveal blind gifts.
+// The acknowledged blind Use has a readable local reveal, and neither local
+// animation nor reveal modifies authoritative shared movement/deadlines.
 function animateRewardDecision(receipt,gate){
- if(gameMotionReduced()||document.hidden)return 0;
+ const reveal=receipt.outcome==='used'&&receipt.source!=='Inventory';
+ if(document.hidden)return 0;
+ if(gameMotionReduced())return reveal?showRewardUseReveal(receipt,gate):0;
  const dialog=['reward-dialog','item-dialog'].map($).find(d=>d.open);
- if(!dialog)return 0;
+ if(!dialog)return reveal?showRewardUseReveal(receipt,gate):0;
  const icon=dialog.querySelector('.reward-icon'),inner=dialog.querySelector('.modal-inner');
  if(!icon||!inner)return 0;
  const box=dialog.getBoundingClientRect(),r=icon.getBoundingClientRect(),skin=getComputedStyle(dialog),iconStyle=getComputedStyle(icon);
@@ -1963,9 +1990,11 @@ function animateRewardDecision(receipt,gate){
  const clone=inner.cloneNode(true),originals=[inner,...inner.querySelectorAll('*')],copies=[clone,...clone.querySelectorAll('*')];
  copies.forEach((node,i)=>{const c=getComputedStyle(originals[i]);node.removeAttribute('id');for(const k of ['display','padding','margin','fontSize','fontWeight','lineHeight','color','textAlign','gap','borderRadius','backgroundColor'])node.style[k]=c[k];if(node.matches('button,input,select,textarea'))node.disabled=true});
  clone.querySelector('.reward-icon').style.visibility='hidden';ghost.append(clone);document.body.append(ghost);
- const fly=E('span','reward-receipt-flight',icon.textContent||'🎁');fly.dataset.outcome=receipt.outcome;fly.setAttribute('aria-hidden','true');Object.assign(fly.style,{left:r.left+r.width/2+'px',top:r.top+r.height/2+'px',fontSize:iconStyle.fontSize});
- document.body.append(fly);
- const nodes=[ghost,fly],animations=[];
+ // For a blind Use the revealed item itself is the one private exit element.
+ // The generic gift flight is retained only for Keep/Discard and inventory.
+ const fly=reveal?null:E('span','reward-receipt-flight',icon.textContent||'🎁');
+ if(fly){fly.dataset.outcome=receipt.outcome;fly.setAttribute('aria-hidden','true');Object.assign(fly.style,{left:r.left+r.width/2+'px',top:r.top+r.height/2+'px',fontSize:iconStyle.fontSize});document.body.append(fly)}
+ const nodes=fly?[ghost,fly]:[ghost],animations=[];
  const cleanup=()=>{for(const a of animations)try{a.cancel()}catch{};for(const el of nodes)el.remove()};
  gate.cleanup=cleanup;
  const run=(el,frames,opts)=>{const a=el.animate(frames,opts);animations.push(a);return a.finished.catch(()=>{})};
@@ -1974,6 +2003,7 @@ function animateRewardDecision(receipt,gate){
  const t=(x,y,k=1,rot=0)=>'translate(-50%,-50%) translate('+x+'px,'+y+'px) scale('+k+') rotate('+rot+'deg)';
  const outcome=receipt.outcome,ms=outcome==='kept'?520:outcome==='discarded'?330:220;
  run(ghost,[{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.985)'}],{duration:160,easing:'ease-out',fill:'both'}).then(()=>ghost.remove());
+ if(reveal)return showRewardUseReveal(receipt,gate);
  let frames;
  if(outcome==='kept'){
   const mobile=$('mobile-inventory'),slots=$('inventory-slots'),count=state?.players.find(p=>p.id===me)?.inventory?.length||0;
@@ -2002,8 +2032,8 @@ function beginRewardReceipt(receipt){
  for(const id of ['reward-dialog','item-dialog']){const dialog=$(id);if(dialog.open){dialog.close();dialog.classList.add('receipt-resolved')}}
  gate.showTimer=setTimeout(()=>{
   if(rewardReceiptTransition!==gate||session!==current)return;
-  // A Use is already announced by the canonical in-map effect. No second
-  // private popup and no extra hold; motion gating still prevents early boxes.
+  // The blind Use's exit reveal already identifies the item privately. No
+  // second feedback toast; shared motion continues independently.
   if(receipt.outcome==='used'){rewardReceiptTransition=null;refreshMotionControls();updateRewardTimeout();return}
   const show=()=>{
   if(rewardReceiptTransition!==gate||session!==current)return;
