@@ -1376,4 +1376,4 @@ body[data-motion-mode="full"] .effect-attachment[data-item="gravity"].visual-fad
 .board-item[data-trap-handoff]>.board-item-symbol>.power-accent{width:75%;height:75%;filter:none;overflow:hidden}
 /* Match the reference counter silhouette and upper-right placement, while
    keeping the smaller number clear of the body of either trap. */
-#game-board .cell-dynamic>.board-item[data-armed] .board-item-badge{top:-.14em;bottom:auto;right:-.43em}
+#game-board .cell-dynamic>.board-item[data-armed] .board-item-badge{top:-.44em;bottom:auto;right:-.43em}
