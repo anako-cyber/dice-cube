@@ -345,6 +345,7 @@ function updateInviteControls(){
 function syncProfileColor(id,color){const input=$(id);if(input.value!==color)input.value=color;$(id+'-hex').textContent=color.toUpperCase()}
 function renderProfile(){
  const preview=$('profile-preview');preview.replaceChildren(token(profile),E('b',null,profile.nickname||'Player'));
+ $('home-quick-avatar').replaceChildren(token(profile));$('home-quick-name').textContent=profile.nickname||'Player';
  for(const b of $('avatars').children){const selected=b.dataset.value===profile.avatar;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected))}
  for(const b of $('colors').children){const selected=b.dataset.value===profile.color;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected))}
  syncProfileColor('profile-color',profile.color);syncProfileColor('invite-color',profile.color);
@@ -2648,6 +2649,15 @@ function bind(){
  $('motion-toggle').onclick=toggleMotionPreference;syncMotionPreference();
  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{if(motionPreference==='auto'){syncMotionPreference();if(gameMotionReduced()){stopRollAnticipation();const r=boardCache.get($('game-board'));if(r?.running)cancelMotion(r,true);refreshMotionControls()}}});
  document.addEventListener('keydown',handleRollShortcut);
+ // Landing shortcuts use the existing form and its validation, not duplicate actions.
+ const jumpHome=(id,field)=>{const target=$(id);target.scrollIntoView({behavior:reducedMotion()?'instant':'smooth',block:'start'});if(field)$(field).focus({preventScroll:true})};
+ $('home-quick-solo').onclick=()=>{refreshBots();$('bots').value=String(+$('max-players').value-1);jumpHome('home-game-setup')};
+ $('home-quick-create').onclick=()=>{$('bots').value='0';jumpHome('home-game-setup')};
+ $('home-quick-join').onclick=()=>jumpHome('home-join-panel','join-code');
+ $('home-quick-profile').onclick=()=>jumpHome('home-profile-panel','nickname');
+ $('home-quick-dice').onclick=openDiceSettings;
+ $('home-quick-guide').onclick=()=>setTab('guide');
+ $('join-code').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();joinRoom()}});
  $('guide-back').onclick=()=>setTab('play');$('home-guide').onclick=()=>setTab('guide');
  document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));document.querySelector('.brand').addEventListener('click',event=>{if(session){event.preventDefault();setTab('play')}});$('mode-classic').onclick=()=>setMode('classic');$('mode-powerups').onclick=()=>setMode('powerups');$('max-players').onchange=refreshBots;$('map-select').onchange=renderHomeBoard;$('random-map').onclick=generateRandomMap;$('map-level').onchange=generateRandomMap;$('random-theme').onchange=generateRandomMap;$('editor-level').onchange=updateEditorLevel;$('editor-generate').onclick=generateEditorLevel;$('map-preview-jump').onclick=()=>$('home-board').scrollIntoView({behavior:reducedMotion()?'instant':'smooth',block:'center'});$('bomb-opt').onchange=()=> $('bomb-limit-label').classList.toggle('hidden',!$('bomb-opt').checked);$('bomb-limit').oninput=()=>$('bomb-value').value=$('bomb-limit').value;$('create').onclick=createRoom;$('join').onclick=()=>joinRoom();$('invite-form').addEventListener('submit',e=>{e.preventDefault();joinRoom(true)});$('save-preset').onclick=savePreset;$('preset-select').onchange=loadPreset;
  $('roll').onclick=requestRoll;$('mobile-roll').onclick=requestRoll;$('dice').onclick=requestRoll;$('mobile-inventory').onclick=()=>toggleRoomDrawer('inventory');$('mobile-chat').onclick=()=>toggleRoomDrawer('chat');$('mobile-players').onclick=()=>toggleRoomDrawer('players');$('mobile-lobby-history').onclick=()=>toggleRoomDrawer('history',true);$('mobile-history-back').onclick=()=>toggleRoomDrawer('players',true);document.querySelectorAll('[data-close-drawer]').forEach(b=>b.addEventListener('click',closeRoomDrawers));matchMedia('(max-width:899px)').addEventListener('change',syncRoomClass);document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]')&&ROOM_DRAWERS.some(cls=>document.body.classList.contains(cls)))closeRoomDrawers()});$('ready').onclick=()=>{const me=state?.players.find(x=>x.id===session?.playerId);if(state?.phase==='lobby'&&me&&!me.ready&&me.id!==state.hostId&&!$('ready').disabled)act({type:'ready',ready:true},$('ready'),'Memproses…')};$('start').onclick=()=>act({type:'start'},$('start'),'Mulai…');$('leave').onclick=openLeaveDialog;$('rematch').onclick=()=>act({type:'continue'},$('rematch'),'Menunggu…');$('clear-inventory').onclick=()=>{if(confirm('Hapus semua item?'))act({type:'clear_inventory'},$('clear-inventory'),'Menghapus…')};
