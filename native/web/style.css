@@ -1311,13 +1311,13 @@ body.in-room .motion-notice.reward-use-private{max-width:min(74%,190px);gap:5px;
    not jump when the authoritative cell count becomes zero mid-detonation.
    Other multi-object cell layouts remain unchanged. */
 #game-board .cell-dynamic:has(>.board-item.bomb:only-child){justify-content:center;align-items:center;padding:0}
-#game-board .cell-dynamic>.board-item.bomb:only-child{flex-basis:100%;font-size:clamp(.7rem,52cqw,2.1rem)}
+#game-board .cell-dynamic>.board-item.bomb:only-child{flex-basis:100%;font-size:clamp(.7rem,54cqw,2.1rem)}
 /* Freeze always occupies the same right-hand slot (even if a gift or
    mine shares the cell). The measurement clone uses this exact same grid. */
 #game-board .cell-dynamic:has(>.board-item.freeze){display:grid;grid-template-columns:29% 29% 42%;gap:0;justify-items:center;align-items:end;padding:0 3% 5%}
 #game-board .cell-dynamic:has(>.board-item.freeze)>.board-item.gift{grid-column:1;grid-row:1;width:100%;font-size:clamp(.5rem,31cqw,1.45rem)}
 #game-board .cell-dynamic:has(>.board-item.freeze)>.board-item.bomb{grid-column:2;grid-row:1;width:100%;font-size:clamp(.5rem,32cqw,1.45rem)}
-#game-board .cell-dynamic>.board-item.freeze{grid-column:3;grid-row:1;width:100%;translate:-25% 0;font-size:clamp(.7rem,52cqw,2.1rem)}
+#game-board .cell-dynamic>.board-item.freeze{grid-column:3;grid-row:1;width:100%;translate:-28% 0;font-size:clamp(.7rem,54cqw,2.1rem)}
 
 /* Dash is a one-shot side attachment, not an inventory/status badge. */
 .effect-attachment-anchor[data-item="dash"],.effect-attachment[data-item="dash"]{left:4%;top:18%;transform:translate(-42%,-12%);font-size:clamp(9px,2.5cqw,12px);filter:drop-shadow(0 0 2px #ffda84)}
