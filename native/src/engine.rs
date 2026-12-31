@@ -441,6 +441,7 @@ const MINE_CUE_MS: u64 = 0;
 const RAIL_HOP_MS: u64 = 250;
 const RAIL_GAP_MS: u64 = 90;
 const RAIL_LEAD_MS: u64 = 70;
+const RAIL_ROTATE_MS: u64 = 220;
 const TURN_ORDER_INTRO_MS: u64 = 2600;
 const DOUBLE_DICE_ACTIVATION: &str = "Double Dice: kesempatan roll ekstra aktif";
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -847,7 +848,17 @@ impl Room {
                         !["double-dice", "reverse-dice", "heavy-dice"].contains(&item)
                             && ITEMS.contains(&item)
                     }));
-        if !new_roll && movement.is_none() && !fx {
+        // Hardcore waiting rail follows actual turn order, not the future
+        // server snapshot. If a still-waiting actor's turn ends, reserve the
+        // time for them to hop back and the others to fill the gap.
+        let waiting = self.players.iter().filter(|p| p.active() && p.position == 0).count() as u64;
+        let rail_turn = self.settings.hardcore && movement.is_none()
+            && text.starts_with("Giliran ") && waiting > 1
+            && previous.and_then(|f| f.current_id.as_ref()).is_some_and(|id| {
+                id != &self.players[self.current].id
+                    && self.players.iter().any(|p| &p.id == id && p.active() && p.position == 0)
+            });
+        if !new_roll && movement.is_none() && !fx && !rail_turn {
             return None;
         }
         // A swap pair starts together, not one pawn after another.
@@ -949,7 +960,9 @@ impl Room {
         // Effect announcements have a stable readable interval, even at fast tempo.
         let short_use = fx && text.rsplit_once(" menggunakan ")
             .is_some_and(|(_, item)| INSTANT_NOTICE_ITEMS.contains(&item));
-        let mut duration_ms = if (mine_hit || collision) && !new_roll {
+        let mut duration_ms = if rail_turn {
+            RAIL_LEAD_MS + 2 * RAIL_ROTATE_MS + (waiting - 1) * (RAIL_HOP_MS + RAIL_GAP_MS)
+        } else if (mine_hit || collision) && !new_roll {
             MINE_CUE_MS
         } else if short_use && !new_roll {
             // These effects animate their result, not a second icon flying
@@ -1002,7 +1015,7 @@ impl Room {
         serde_json::json!({
             "friendlyFire": self.friendly_fire,
             "players": self.players.iter().map(|p| serde_json::json!({
-                "id":p.id, "shield":p.shield, "trapShield":p.trap_shield,
+                "id":p.id, "locked":p.locked, "shield":p.shield, "trapShield":p.trap_shield,
                 "reverse":p.reverse, "breakLadder":p.break_ladder, "freeze":p.freeze,
                 "extra":p.extra, "extraNext":p.extra_next, "anchor":p.anchor,
                 "charm":p.charm, "heavy":p.heavy, "winner":p.winner,
@@ -2744,6 +2757,39 @@ mod tests {
         assert!(!r.freeze_traps.contains_key(&99));
     }
     #[test]
+    fn frozen_skipped_turn_neither_arms_nor_triggers_traps() {
+        let mut r = room(true, false);
+        r.settings.tactical_inventory = true;
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        let i = r.current;
+        let j = (i + 1) % 2;
+        r.players[i].position = 99;
+        r.apply_item(i, "land-mine", None);
+        r.resolve_freeze(i, "trap");
+        r.players[i].freeze = 1;
+        r.current = j;
+        let before = r.roll_number;
+        r.end_turn();
+        assert_eq!(r.current, j);
+        assert_eq!(r.roll_number, before);
+        assert_eq!(r.players[i].position, 99);
+        assert_eq!(r.players[i].freeze, 0);
+        assert_eq!(r.players[i].skipped, 1);
+        assert!(!r.bombs[&99].armed && !r.freeze_traps[&99].armed);
+        assert_eq!(r.players[i].traps, 0);
+        // On the next actual personal turn a roll has the agreed effect.
+        r.end_turn();
+        assert_eq!(r.current, i);
+        r.roll_inner(i, Some(2));
+        assert_eq!(r.players[i].position, 89);
+        assert_eq!(r.players[i].traps, 1);
+        assert!(r.freeze_traps[&99].armed);
+    }
+    #[test]
     fn stationary_freeze_arms_then_hits_on_all_overshoot_tiles() {
         for p in 95..=99 {
             let mut r = room(true, false);
@@ -2861,6 +2907,62 @@ mod tests {
         assert_eq!(r.players[i].trap_shield, 0);
         assert_eq!(r.players[i].freeze, 0);
         assert!(!r.bombs.contains_key(&97) && !r.freeze_traps.contains_key(&97));
+    }
+    #[test]
+    fn hardcore_failed_roll_rotates_rail_before_next_player_unlocks() {
+        let mut r = room(false, true);
+        let i = r.current;
+        let j = (i + 1) % 2;
+        let first = r.players[i].id.clone();
+        let second = r.players[j].id.clone();
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        assert!(r.players[i].locked && r.players[j].locked);
+        let before = r.version;
+        r.roll_inner(i, Some(3));
+        r.extend_motion_deadline(before, true);
+        assert_eq!(r.players[i].position, 0);
+        assert!(r.players[i].locked);
+        assert_eq!(r.current, j);
+        let dice = r.recent_frames.iter().find(|f| f.seq > before && f.text.ends_with("roll 3")).unwrap();
+        let rotation = r.recent_frames.iter().find(|f| f.seq > before && f.text.starts_with("Giliran ")).unwrap();
+        assert_eq!(dice.current_id.as_ref(), Some(&first));
+        assert_eq!(rotation.current_id.as_ref(), Some(&second));
+        let dice_motion = dice.motion.unwrap();
+        let rail = rotation.motion.unwrap();
+        assert!(rail.start_at_ms >= dice_motion.start_at_ms + dice_motion.duration_ms);
+        assert_eq!(rail.duration_ms, RAIL_LEAD_MS + 2 * RAIL_ROTATE_MS + RAIL_HOP_MS + RAIL_GAP_MS);
+        assert!(r.deadline * 1000 >= rail.start_at_ms + rail.duration_ms);
+        let before_second = r.version;
+        r.roll_inner(j, Some(1));
+        assert_eq!(r.players[j].position, 1);
+        assert!(!r.players[j].locked);
+        let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > before_second).collect();
+        let roll = frames.iter().find(|f| f.text.ends_with("roll 1")).unwrap();
+        let unlocked = frames.iter().find(|f| f.text.contains("membuka Hardcore Lock")).unwrap();
+        let is_locked = |f: &Frame| f.effect_state.as_ref().unwrap()["players"].as_array().unwrap().iter().find(|p| p["id"] == second).unwrap()["locked"].as_bool().unwrap();
+        assert!(is_locked(roll));
+        assert!(!is_locked(unlocked));
+        assert!(roll.seq < unlocked.seq);
+        assert!(frames.iter().any(|f| f.movement.as_ref().is_some_and(|m| m.player_id == second && m.from == 0 && m.to == 1)));
+        // The actor who entered tile 1 is no longer a waiting pawn.
+        assert!(frames.iter().filter(|f| f.text.starts_with("Giliran ")).all(|f| f.motion.is_none()));
+    }
+    #[test]
+    fn hardcore_bonus_roll_failure_does_not_rotate_same_turn() {
+        let mut r = room(true, true);
+        r.settings.tactical_inventory = true;
+        let i = r.current;
+        r.players[i].extra = 1;
+        let before = r.version;
+        r.roll_inner(i, Some(2));
+        while let Some(pending) = &r.pending {
+            let recipient = r.idx(&pending.player_id).unwrap();
+            r.decide(recipient, "discard").unwrap();
+        }
+        assert_eq!(r.current, i);
+        assert!(r.players[i].locked && r.players[i].position == 0);
+        assert!(!r.recent_frames.iter().any(|f| f.seq > before && f.text.starts_with("Giliran ")));
     }
     #[test]
     fn ordinary_roll_can_return_via_snake_to_newly_armed_trap() {

@@ -291,7 +291,7 @@ function pawnPlate(p){const plate=E('div','pawn-plate');plate.append(pawnName(p.
 function startPawn(p,visual=p,global=0){const chip=E('span','start-pawn'+(p.locked?' hardcore-locked':''));chip.dataset.playerId=p.id;const avatar=hardcoreAvatar(p.profile,!!p.locked),effects=E('span','pawn-effects');avatar.append(effects);updatePawnEffects(effects,visual,global);chip.append(avatar,pawnName(p.profile,!!p.locked));return chip}
 
 // Shared rail cadence mirrors the server's motion settle allowance.
-const RAIL_HOP_MS=250,RAIL_GAP_MS=90,RAIL_LEAD_MS=70;
+const RAIL_HOP_MS=250,RAIL_GAP_MS=90,RAIL_LEAD_MS=70,RAIL_ROTATE_MS=220;
 function firstBoardLandingMs(event,duration){
  if(event.source==='dice'&&event.from===0)return duration*365/(205*Math.max(1,Math.abs(event.to-event.from))+160);
  return duration;
@@ -300,8 +300,12 @@ function firstBoardLandingMs(event,duration){
 function syncStartTokens(record,animate=false){
  if(record?.layer?.parentElement?.id!=='game-board')return;
  const rail=$('start-tokens'),transfers=record.startTransfers,visualPower=record.running&&record.presentedEffects?record.presentedEffects:presentedPower?.matchId===record.matchId?presentedPower.game:state;
- const rows=record.players.filter(p=>roomMember(p)&&(transfers.get(p.id)==='in'||(record.visual.get(p.id)===0&&transfers.get(p.id)!=='out')));
- const items=rows.map(p=>({p,effect:visualPower?.players.find(x=>x.id===p.id)||p,placeholder:transfers.get(p.id)==='in'}));
+ const turnIndex=state?.settings?.hardcore?record.players.findIndex(p=>p.id===record.railTurnId):-1;
+ // Only Hardcore cycles waiting players with their presented turn. Classic
+ // retains the original start order and all ordinary vacancy-fill behavior.
+ const ordered=turnIndex>0?[...record.players.slice(turnIndex),...record.players.slice(0,turnIndex)]:record.players;
+ const rows=ordered.filter(p=>roomMember(p)&&(transfers.get(p.id)==='in'||(record.visual.get(p.id)===0&&transfers.get(p.id)!=='out')));
+ const items=rows.map(p=>{const effect=visualPower?.players.find(x=>x.id===p.id)||p;return{p:{...p,locked:typeof effect.locked==='boolean'?effect.locked:p.locked},effect,placeholder:transfers.get(p.id)==='in'}});
  const key=JSON.stringify([visualPower?.friendlyFire||0,items.map(({p,effect,placeholder})=>[p.id,p.profile,p.locked,activeEffects(effect,visualPower?.friendlyFire||0),placeholder])]);
  if(record.startKey===key&&rail.dataset.room===state?.code)return;
  const oldNodes=new Map([...rail.querySelectorAll('.start-pawn')].map(el=>[el.dataset.playerId,el]));
@@ -321,6 +325,30 @@ function syncStartTokens(record,animate=false){
   let delay=(record.railLeadMs??0)+RAIL_LEAD_MS;
   const shifts=nodes.map(chip=>({chip,dx:(oldPositions.get(chip.dataset.playerId)??chip.getBoundingClientRect().left)-chip.getBoundingClientRect().left}))
    .filter(({chip,dx})=>!chip.classList.contains('start-flight-placeholder')&&Math.abs(dx)>=1);
+  // A failed Hardcore actor hops above the rail to its rear rather than
+  // crossing the other avatars on their baseline. The other seats fill the
+  // vacated slot sequentially; the outgoing actor lands last.
+  const outgoing=record.railRotation&&shifts.find(({chip,dx})=>chip.dataset.playerId===record.railRotation&&dx<0);
+  if(outgoing&&record.railTiming){
+   const {chip,dx}=outgoing,total=record.railTiming.durationMs;
+   shifts.splice(shifts.indexOf(outgoing),1);
+   delay+=RAIL_ROTATE_MS;
+   if(elapsed<total){
+    const hold=Math.max(RAIL_LEAD_MS+RAIL_ROTATE_MS,total-RAIL_ROTATE_MS);
+    const at=(ms)=>Math.min(1,ms/Math.max(1,total));
+    chip.classList.add('rail-rotating');
+    const a=chip.animate([
+     {transform:'translate('+dx+'px,0)',offset:0},
+     {transform:'translate('+dx+'px,0)',offset:at(RAIL_LEAD_MS)},
+     {transform:'translate('+dx+'px,-20px) scale(.88)',offset:at(RAIL_LEAD_MS+RAIL_ROTATE_MS*.45)},
+     {transform:'translate(0,-20px) scale(.88)',offset:at(RAIL_LEAD_MS+RAIL_ROTATE_MS)},
+     {transform:'translate(0,-20px) scale(.88)',offset:at(hold)},
+     {transform:'translate(0,0)',offset:1}
+    ],{duration:total,delay:-elapsed,fill:'backwards',easing:'linear'});
+    record.animations.add(a);record.railAnimations.add(a);
+    a.finished.catch(()=>{}).finally(()=>{chip.classList.remove('rail-rotating');record.animations.delete(a);record.railAnimations.delete(a);try{a.cancel()}catch{}});
+   }
+  }
   // A leftward vacancy fills nearest-first; a return creates space from
   // the far end first. The next chip never starts before the preceding
   // chip lands. Backwards fill preserves the actual empty gap.
@@ -602,7 +630,7 @@ function positionAll(record){
  for(const [id,t] of record.tokens){if(t.el.classList.contains('motion-moving'))continue;const p=record.visual.get(id)??0,cluster=clusteredPoint(record,id,p),player=record.players.find(x=>x.id===id),hidden=p===0||!roomMember(player);t.el.style.transform=transformAt(record,cluster.point,cluster.scale);t.el.style.opacity='1';t.el.dataset.position=String(p);t.el.classList.toggle('motion-hidden',hidden);if(!hidden)visible.push({t,center:pixel(record,cluster.point),scale:cluster.scale,half:t.el.offsetWidth*cluster.scale/2})}
  layoutPawnNames(record,visible);syncStartTokens(record,record.running);
 }
-function snapMotion(record){record.visual=new Map(record.authoritative);positionAll(record)}
+function snapMotion(record){record.visual=new Map(record.authoritative);if(record.layer.parentElement?.id==='game-board')record.railTurnId=state?.currentId||null;positionAll(record)}
 function cancelMotion(record,snap){record.dashAttachment?.node.remove();record.dashAttachment=null;record.gravityAttachment?.node.remove();record.gravityAttachment=null;for(const node of record.swapAttachments?.values()||[])node.remove();record.swapAttachments?.clear();stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();for(const flight of record.layer.parentElement.parentElement.querySelectorAll('.cue-flight-foreground'))flight.remove();for(const pickup of record.layer.parentElement.querySelectorAll('.gift-pickup-ready'))pickup.classList.remove('gift-pickup-ready');for(const accent of record.layer.parentElement.querySelectorAll('.power-accent,.motion-power-trail'))accent.remove();for(const icon of [...record.layer.querySelectorAll('.badge-icon-animating'),...$('start-tokens').querySelectorAll('.badge-icon-animating')])icon.classList.remove('badge-icon-animating');for(const symbol of record.layer.parentElement?.querySelectorAll('.board-item-symbol[data-detonating]')||[]){symbol.textContent='💣';delete symbol.dataset.detonating}for(const a of [...record.layer.querySelectorAll('.effect-attachment,.effect-attachment-anchor'),...$('start-tokens').querySelectorAll('.effect-attachment,.effect-attachment-anchor')])a.remove();record.presentedEffects=null;if(record.layer.parentElement?.id==='game-board')hideMapNotice();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
 function animateOnce(record,element,keyframes,options,timing=null){
  if(!element.animate||gameMotionReduced()||document.hidden)return Promise.resolve();
@@ -1368,8 +1396,16 @@ async function runMotion(record){
    if(document.hidden||gameMotionReduced()||!record.layer.isConnected){record.queue.length=0;break}
    const event=record.queue.shift(),speed=event.motion?1:record.queue.length>8?.55:record.queue.length>4?.80:1;
    if(!await waitForSharedMotion(event.motion,record,generation))break;
-   if(event.turn&&event.currentId){record.displayTurn={turn:event.turn,id:event.currentId};refreshMotionControls()}
+   const previousRailActor=record.railTurnId;
+   if(event.turn&&event.currentId){record.displayTurn={turn:event.turn,id:event.currentId};record.railTurnId=event.currentId;refreshMotionControls()}
    publishMotionEvent(record,event);
+   if(event.type==='log'&&event.motion&&event.text?.startsWith('Giliran ')&&state?.settings?.hardcore){
+    record.railTiming=event.motion;record.railRotation=previousRailActor;record.railLeadMs=0;
+    syncStartTokens(record,true);record.railTiming=null;record.railRotation=null;record.railLeadMs=null;
+    const remaining=event.motion.startAtMs+event.motion.durationMs-serverNowMs();
+    if(remaining>0&&generation===record.generation)await new Promise(resolve=>setTimeout(resolve,remaining));
+    presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState);continue;
+   }
    if(event.type==='dice'){await applyDiceFace(event.value,true,record,event);presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState);continue}
    if(event.type==='fx'){
     const following=record.queue[0];

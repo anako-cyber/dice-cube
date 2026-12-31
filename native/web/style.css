@@ -1550,3 +1550,6 @@ body.in-room .topbar .brand .logo{width:30px;height:30px}
 @media(max-width:899px){body.in-room .topbar .brand .logo{width:27px;height:27px}}
 @media(max-width:740px){#home .home-board-credit{display:none}body:not(.in-room) .topbar .brand .logo{width:29px;height:29px}}
 @media(min-width:361px) and (max-width:740px){#home .home-cover-art{width:min(100%,263px)}}
+
+/* Hardcore: the failed pawn briefly travels above the waiting queue. */
+#start-tokens .start-pawn.rail-rotating{z-index:8;pointer-events:none}
