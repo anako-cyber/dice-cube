@@ -1193,7 +1193,10 @@ async function placeTrapCue(record,event,notice,duration){
     const startRect=real.getBoundingClientRect();
     landed.dataset.handoffCenterError=String(Math.hypot(from.left+from.width/2-startRect.left-startRect.width/2,from.top+from.height/2-startRect.top-startRect.height/2));
     landed.dataset.handoffSizeError=String(Math.max(Math.abs(from.width-startRect.width),Math.abs(from.height-startRect.height)));
-    fly.style.visibility='hidden';await motion;
+    fly.style.visibility='hidden';
+    // The tiny trap motif rides the real descending glyph and finishes at
+    // its landing, rather than a second pulse growing behind the pawn.
+    await Promise.all([motion,powerAccent(record,cue,real,Math.min(remaining,210),null)]);
    }else fly.style.visibility='hidden';
   }finally{delete landed.dataset.trapHandoff;if(badge)badge.style.removeProperty('visibility')}
  };
@@ -1202,7 +1205,7 @@ async function placeTrapCue(record,event,notice,duration){
    animateOnce(record,fly,[{transform:tr(ax,ay,k0x,k0y),opacity:0},{transform:tr(ax,ay,k0x,k0y),opacity:travelOpacity,offset:.12},{transform:tr(wx,wy,k1x,k1y),opacity:travelOpacity,offset:arriveFraction},{transform:tr(bx,by,k1x,k1y),opacity:travelOpacity}],{duration:flight,easing:'linear',fill:'both'},timing),
    handoff()]);
   if(generation!==record.generation)return;
-  powerAccent(record,cue,cell,Math.max(150,duration-lead-flight),timing?{...timing,startAtMs:timing.startAtMs+flight}:null);
+  // No second post-landing accent: the real trap is already at final size.
  }finally{landed.style.removeProperty('visibility');delete landed.dataset.trapHandoff;if(badge)badge.style.removeProperty('visibility');flightLayer.remove()}
 }
 // The underlying board and the authoritative status are never damaged by FX.

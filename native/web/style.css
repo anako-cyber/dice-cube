@@ -1371,3 +1371,6 @@ body[data-motion-mode="full"] .effect-attachment[data-item="gravity"][data-gravi
 body[data-motion-mode="full"] .effect-attachment[data-item="gravity"].visual-fading{animation:gravity-icon-collapse .26s cubic-bezier(.5,0,1,1) both}
 @keyframes gravity-icon-collapse{0%{transform:translate(-42%,-12%) scale(.96,1);opacity:1}45%{transform:translate(-42%,-12%) scale(.72,1.06);opacity:.9}100%{transform:translate(-42%,-12%) scale(.17,.22);opacity:0}}
 @media(prefers-reduced-motion:reduce){.effect-attachment[data-item="gravity"]{animation:none!important}}
+
+.board-item[data-trap-handoff]>.board-item-symbol{position:relative}
+.board-item[data-trap-handoff]>.board-item-symbol>.power-accent{width:75%;height:75%;filter:none;overflow:hidden}
