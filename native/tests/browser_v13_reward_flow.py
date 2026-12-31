@@ -184,7 +184,11 @@ with sync_playwright() as pw:
                 # The foreground clone gives the real tile symbol its position
                 # and exact width/height in midair. The actual symbol then moves
                 # behind the pawn at its final size without any landing growth.
-                assert p.evaluate("kind=>{const f=document.querySelector('.trap-placement-flight'),t=document.querySelector('.board-item.'+kind+'[data-trap-handoff] .board-item-symbol');if(!f||!t)return false;const a=f.getBoundingClientRect(),b=t.getBoundingClientRect();return getComputedStyle(f).visibility==='hidden'&&Math.hypot(a.left+a.width/2-b.left-b.width/2,a.top+a.height/2-b.top-b.height/2)<3&&Math.abs(a.width-b.width)<1.5&&Math.abs(a.height-b.height)<1.5}",trapkind)
+                # Measure in the handoff's actual compositor task, not two
+                # separate browser RPCs which can span multiple frames.
+                wait(p,"!!document.querySelector('.board-item."+trapkind+"[data-handoff-size-error]')")
+                metrics=p.evaluate("kind=>{const e=document.querySelector('.board-item.'+kind+'[data-handoff-size-error]');return {center:Number(e.dataset.handoffCenterError),size:Number(e.dataset.handoffSizeError)}}",trapkind)
+                assert metrics['center']<2 and metrics['size']<1.5,(width,trapkind,metrics)
                 wait(p,"!document.querySelector('.trap-placement-flight')")
                 selector='#game-board .cell[data-pos="34"] .'+('bomb' if kind=='land-mine' else 'freeze')
                 assert p.locator(selector).get_attribute('data-armed')=='false'

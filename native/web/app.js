@@ -1162,53 +1162,48 @@ async function placeTrapCue(record,event,notice,duration){
  const lead=Math.min(130,duration*.13),timing=event.motion?{...event.motion,startAtMs:event.motion.startAtMs+lead}:null;
  if(timing&&!await waitForSharedMotion(timing,record,generation))return;
  if(generation!==record.generation)return;
- // A visually inert copy measures flex slots even when gifts/share traps
- // occupy the same tile, leaving the real board entirely unchanged in-flight.
- const measure=cell.cloneNode(true);measure.style.visibility='hidden';measure.setAttribute('aria-hidden','true');
- for(const n of measure.querySelectorAll('.visual-fading'))n.remove();
- let target=measure.querySelector('.'+kind);
- if(!target){
-  target=boardItem(kind,kind==='bomb'?'💣':'🧊',kind==='bomb'?'Land Mine':'Freeze Trap',trap);
-  if(kind==='bomb'&&measure.querySelector('.freeze'))measure.insertBefore(target,measure.querySelector('.freeze'));else measure.append(target);
- }
- measure.dataset.count=String(measure.children.length);cell.parentElement.append(measure);
- const measured=target.querySelector('.board-item-symbol'),b=measured.getBoundingClientRect(),a=source.getBoundingClientRect(),bounds=record.fx.getBoundingClientRect();
- const travelOpacity=Number.parseFloat(getComputedStyle(measured).opacity)||.55;
+ // Reserve the actual authoritative tile node, hidden until its midair
+ // handoff. The live node gives a more reliable size than a measuring clone,
+ // especially when desktop glyph metrics and multiple grid slots coexist.
+ const placement={...prior,[field]:{...prior[field],[cue.position]:trap}};
+ presentBoardItems(record,placement);
+ const landed=cell.querySelector('.board-item.'+kind),real=landed?.querySelector('.board-item-symbol'),badge=landed?.querySelector('.board-item-badge');
+ if(!real)return;
+ landed.style.visibility='hidden';if(badge)badge.style.visibility='hidden';
+ const b=real.getBoundingClientRect(),a=source.getBoundingClientRect(),bounds=record.fx.getBoundingClientRect(),travelOpacity=Number.parseFloat(getComputedStyle(real).opacity)||.55;
  const fly=E('span','trap-placement-flight',kind==='bomb'?'💣':'🧊');fly.dataset.item=cue.item;fly.dataset.unarmed='true';fly.setAttribute('aria-hidden','true');const flightLayer=foregroundCueFlight(record,fly);
  const f=fly.getBoundingClientRect(),ax=a.left+a.width/2-bounds.left,ay=a.top+a.height/2-bounds.top,bx=b.left+b.width/2-bounds.left,by=b.top+b.height/2-bounds.top;
  const tr=(x,y,kx,ky)=>'translate3d('+x+'px,'+y+'px,0) translate(-50%,-50%) scale('+kx+','+ky+')',k0x=a.width/Math.max(1,f.width),k0y=a.height/Math.max(1,f.height),k1x=b.width/Math.max(1,f.width),k1y=b.height/Math.max(1,f.height),flight=Math.min(430,duration*.52);
- // Finish the size change before the glyph reaches the pawn. Handoff in
- // midair (outside its face), then let the *real* tile symbol continue
- // behind the pawn at its full final size. No crossfade/pop or late growth.
- const arriveAt=Math.round(flight*.44),remaining=flight-arriveAt,arriveFraction=arriveAt/flight;
- const wx=ax+(bx-ax)*.46,wy=ay+(by-ay)*.46-3;
- measure.remove();source.classList.add('cue-icon-launched');
- const placement={...prior,[field]:{...prior[field],[cue.position]:trap}};
- let landed=null,badge=null;
+ const arriveAt=Math.round(flight*.44),arriveFraction=arriveAt/flight,wx=ax+(bx-ax)*.46,wy=ay+(by-ay)*.46-3,started=performance.now();
+ source.classList.add('cue-icon-launched');
  const handoff=async()=>{
   const handoffTiming=timing?{...timing,startAtMs:timing.startAtMs+arriveAt}:null;
   if(handoffTiming){if(!await waitForSharedMotion(handoffTiming,record,generation))return}
   else await new Promise(resolve=>setTimeout(resolve,arriveAt));
   if(generation!==record.generation)return;
-  presentBoardItems(record,placement);
-  landed=cell.querySelector('.board-item.'+kind);
-  const real=landed?.querySelector('.board-item-symbol');
-  if(!real)return;
-  const final=real.getBoundingClientRect(),dx=bounds.left+wx-final.left-final.width/2,dy=bounds.top+wy-final.top-final.height/2;
-  badge=landed.querySelector('.board-item-badge');if(badge)badge.style.visibility='hidden';
-  landed.dataset.trapHandoff='true';
-  fly.style.visibility='hidden';
-  try{await animateOnce(record,real,[{transform:'translate3d('+dx+'px,'+dy+'px,0)',opacity:travelOpacity},{transform:'translate3d(0,0,0)',opacity:travelOpacity}],{duration:remaining,easing:'linear',fill:'both'},handoffTiming)}
-  finally{delete landed.dataset.trapHandoff;if(badge)badge.style.removeProperty('visibility')}
+  // Sample the *actual composited* foreground position. A slow frame can
+  // move the clone beyond the ideal halfway waypoint, so use its real
+  // screen coordinate rather than restarting from a stale calculated point.
+  const from=fly.getBoundingClientRect(),final=real.getBoundingClientRect(),dx=from.left+from.width/2-final.left-final.width/2,dy=from.top+from.height/2-final.top-final.height/2;
+  const remaining=Math.max(0,flight-(timing?motionElapsed(timing):performance.now()-started));
+  landed.style.removeProperty('visibility');landed.dataset.trapHandoff='true';
+  try{
+   if(remaining>0&&fly.getAnimations().length){
+    const motion=animateOnce(record,real,[{transform:'translate3d('+dx+'px,'+dy+'px,0)',opacity:travelOpacity},{transform:'translate3d(0,0,0)',opacity:travelOpacity}],{duration:remaining,easing:'linear',fill:'both'},null);
+    const startRect=real.getBoundingClientRect();
+    landed.dataset.handoffCenterError=String(Math.hypot(from.left+from.width/2-startRect.left-startRect.width/2,from.top+from.height/2-startRect.top-startRect.height/2));
+    landed.dataset.handoffSizeError=String(Math.max(Math.abs(from.width-startRect.width),Math.abs(from.height-startRect.height)));
+    fly.style.visibility='hidden';await motion;
+   }else fly.style.visibility='hidden';
+  }finally{delete landed.dataset.trapHandoff;if(badge)badge.style.removeProperty('visibility')}
  };
  try{
   await Promise.all([animateOnce(record,source,[{opacity:1},{opacity:0,offset:.12},{opacity:0}],{duration:flight},timing),
    animateOnce(record,fly,[{transform:tr(ax,ay,k0x,k0y),opacity:0},{transform:tr(ax,ay,k0x,k0y),opacity:travelOpacity,offset:.12},{transform:tr(wx,wy,k1x,k1y),opacity:travelOpacity,offset:arriveFraction},{transform:tr(bx,by,k1x,k1y),opacity:travelOpacity}],{duration:flight,easing:'linear',fill:'both'},timing),
    handoff()]);
   if(generation!==record.generation)return;
-  if(!landed)presentBoardItems(record,placement);
   powerAccent(record,cue,cell,Math.max(150,duration-lead-flight),timing?{...timing,startAtMs:timing.startAtMs+flight}:null);
- }finally{if(landed)delete landed.dataset.trapHandoff;if(badge)badge.style.removeProperty('visibility');flightLayer.remove()}
+ }finally{landed.style.removeProperty('visibility');delete landed.dataset.trapHandoff;if(badge)badge.style.removeProperty('visibility');flightLayer.remove()}
 }
 // The underlying board and the authoritative status are never damaged by FX.
 async function showProtectionImpact(record,event,duration){
