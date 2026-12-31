@@ -93,7 +93,7 @@ with sync_playwright() as pw:
         first={**s,'events':s['initial_events']}
         p.evaluate("qaInject",first)
         item=s['item'];marks=set();deadline=time.monotonic()+18
-        badge_landed=False;first_done=False
+        badge_landed=False;first_done=False;idle_since=None
         while time.monotonic()<deadline:
             sample=p.evaluate("qaSample()");marks.update(sample['marks'])
             trace=p.evaluate("qaGiftTrace")
@@ -103,7 +103,11 @@ with sync_playwright() as pw:
                 if badge_landed and not p.evaluate("!!rewardReceiptTransition") and not sample['running']:
                     first_done=True;break
             elif not sample['running'] and not p.evaluate("!!rewardReceiptTransition"):
-                first_done=True;break
+                idle_since=idle_since or time.monotonic()
+                # Consumed traps and status badges have deliberate exit fades.
+                # Capture their fully settled end rather than stopping at motion.
+                if time.monotonic()-idle_since>=.70:first_done=True;break
+            else:idle_since=None
             p.wait_for_timeout(65)
         assert first_done,(s['key'],marks,p.evaluate('qaGiftTrace'))
         trace=p.evaluate('qaGiftTrace')
@@ -114,10 +118,13 @@ with sync_playwright() as pw:
             assert badge_landed and 'private-badge-flight:'+item in trace,(s['key'],trace)
             p.wait_for_timeout(560)
             p.evaluate("qaInject",{**s,'receipt':None,'events':s['later_events']})
-            deadline=time.monotonic()+14
+            deadline=time.monotonic()+14;idle_since=None
             while time.monotonic()<deadline:
                 sample=p.evaluate("qaSample()");marks.update(sample['marks'])
-                if not sample['running']:break
+                if not sample['running']:
+                    idle_since=idle_since or time.monotonic()
+                    if time.monotonic()-idle_since>=.70:break
+                else:idle_since=None
                 p.wait_for_timeout(65)
             else:raise AssertionError(('later motion',s['key']))
         trace=p.evaluate('qaGiftTrace')
@@ -127,6 +134,9 @@ with sync_playwright() as pw:
             assert 'tile-flight:'+item in trace,(s['key'],trace)
         elif not s['queued']:
             assert 'shared-flight:'+item in trace,(s['key'],trace)
+            if item in ('friendly-fire','shield','shield-trap','break-ladders','anchor','lucky-charm','freeze','double-dice'):
+                assert 'badge:0:'+item in marks,(s['key'],marks)
+            else:assert 'attachment:'+item in marks,(s['key'],marks)
         # Existing scene checks still apply, except pre-roll Double Dice's
         # pickup happens before the modal and is covered in the old suite.
         expected=set(s['checks'])
