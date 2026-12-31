@@ -125,7 +125,7 @@ def make_scenes():
       scene("10-gravity","gravity","Gravity","45 turun ke 23, lalu tangga naik ke 45.",
         positions=(45,46,55,64,74,85),
         events=[notice("gravity"),move(0,45,23,"Gravity",760),move(0,23,45,"Tangga",920)],
-        checks=["notice:Gravity","move:0:Gravity","move:0:Tangga","pos:0:45","event:Gravity","event:Tangga"],capture="move:0:Gravity"),
+        checks=["notice:Gravity","transfer:gravity","gravity-attached-while-moving","gravity-icon-collapse","move:0:Gravity","move:0:Tangga","pos:0:45","event:Gravity","event:Tangga"],capture="move:0:Gravity"),
       scene("11-reverse-dice","reverse-dice","Reverse Dice","Dua roll mundur, satu notif aktivasi.",
         events=[log("Ayu menyiapkan Reverse Dice untuk roll berikutnya",effects=patch(0,reverse=2)),
                 notice("reverse-dice",text="Reverse Dice aktif · Ayu"),move(0,32,28,duration=850,effects=patch(0,reverse=1)),move(0,28,25,duration=650,effects=patch(0,reverse=0))],
@@ -248,6 +248,8 @@ INIT_JS = """()=>{
   if(swaps.length===2&&new Set(swaps.map(x=>x.dataset.swapRole)).size===2){if(movingSwap.length===0)a.add('swap-icons-before');if(movingSwap.length===2&&swaps.every(x=>x.closest('.motion-token')?.dataset.motionSource==='Swap'))a.add('swap-icons-moving');if(swaps.every(x=>x.getBoundingClientRect().width<=15&&x.getBoundingClientRect().height<=15))a.add('swap-icons-small')}
   if(!r.running&&!document.querySelector('.swap-side-icon'))a.add('swap-icons-cleared');
   if(movingSwap.length===2)a.add('swap-together');
+  const gravityGlyph=document.querySelector('.motion-token[data-motion-source=Gravity] .effect-attachment[data-item=gravity]:not(.visual-fading)');if(gravityGlyph&&getComputedStyle(gravityGlyph).animationName==='gravity-icon-pull')a.add('gravity-attached-while-moving');
+  const collapsingGravity=document.querySelector('.effect-attachment[data-item=gravity].visual-fading');if(collapsingGravity&&getComputedStyle(collapsingGravity).animationName==='gravity-icon-collapse')a.add('gravity-icon-collapse');
   const dashBolt=document.querySelector('.motion-token[data-motion-source=Dash] .effect-attachment[data-item=dash]:not(.visual-fading)');if(dashBolt){a.add('dash-attached-while-moving');if(getComputedStyle(dashBolt).animationName==='dash-bolt-charge'&&getComputedStyle(dashBolt,'::after').animationName==='dash-bolt-sparks')a.add('dash-bolt-energized')}
   const ex=r.presentedEffects?.players.find(p=>p.id===qaIds[0])||state.players[0];
   const ownerToken=r.tokens.get(qaIds[0]).el;

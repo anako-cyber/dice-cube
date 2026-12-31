@@ -43,3 +43,5 @@ The private inventory slot's server-supplied validation is displayed in the
 disabled Use button's explanation.
 
 Swap: both real swap participants receive a small transient icon at the same cue, animated during their paired movement and faded on landing; no icon for a failed swap. The existing movement paths remain unchanged.
+
+Gravity: a transient side icon follows the real upward/downward gravity movement, stretches gently in its direction and collapses on landing before a chained portal action. It is not a durable status.

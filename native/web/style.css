@@ -1361,3 +1361,17 @@ body[data-motion-mode="full"] .swap-side-icon:not(.visual-fading){animation:swap
 #game-board .board-item[data-armed] .board-item-badge{min-width:8px;padding:0 1px;font-size:clamp(7px,1.75vw,8px);line-height:1.04;border-width:1px}
 #game-board .cell-dynamic>.board-item.freeze .board-item-badge{top:auto;bottom:-.05em;right:0}
 .trap-placement-flight[data-unarmed="true"]{filter:saturate(.58) drop-shadow(0 1px 2px #36261899)}
+
+/* Gravity pulls a small side glyph toward its real, server-chosen direction.
+   The icon collapses on landing, before another triggered event can begin. */
+.effect-attachment-anchor[data-item="gravity"],.effect-attachment[data-item="gravity"]{left:4%;top:18%;transform:translate(-42%,-12%);font-size:clamp(9px,2.5cqw,12px);filter:drop-shadow(0 0 2px #c9abff);--gravity-pull:2px}
+.effect-attachment[data-gravity-direction="up"]{--gravity-pull:-2px}
+body[data-motion-mode="full"] .effect-attachment[data-item="gravity"][data-gravity-direction]:not(.visual-fading){animation:gravity-icon-pull .42s ease-in-out infinite}
+@keyframes gravity-icon-pull{
+ 0%,100%{transform:translate(-42%,-12%) scale(.96,1);opacity:.85}
+ 40%{transform:translate(-42%,-12%) translateY(var(--gravity-pull)) scale(.83,1.16);opacity:1;filter:drop-shadow(0 0 3px #c9abff)}
+ 75%{transform:translate(-42%,-12%) translateY(calc(var(--gravity-pull)*.45)) scale(.94,1.05);opacity:.94}
+}
+body[data-motion-mode="full"] .effect-attachment[data-item="gravity"].visual-fading{animation:gravity-icon-collapse .26s cubic-bezier(.5,0,1,1) both}
+@keyframes gravity-icon-collapse{0%{transform:translate(-42%,-12%) scale(.96,1);opacity:1}45%{transform:translate(-42%,-12%) scale(.72,1.06);opacity:.9}100%{transform:translate(-42%,-12%) scale(.17,.22);opacity:0}}
+@media(prefers-reduced-motion:reduce){.effect-attachment[data-item="gravity"]{animation:none!important}}
