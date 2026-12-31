@@ -1338,3 +1338,7 @@ body[data-motion-mode="full"] .effect-attachment[data-item="dash"]:not(.visual-f
  30%{opacity:.85}100%{opacity:0;transform:translate(-50%,-50%) scale(1.22)}
 }
 @media(prefers-reduced-motion:reduce){.effect-attachment[data-item="dash"]{animation:none!important}.effect-attachment[data-item="dash"]::after{display:none}}
+/* Keep the unarmed silhouette readable behind the pawn, still visibly dim
+   until departure. Its count sits below the fuse, not across the fuse tip. */
+#game-board .cell-dynamic>.board-item.bomb:only-child.unarmed .board-item-symbol{opacity:.62;filter:saturate(.58)}
+#game-board .cell-dynamic>.board-item.bomb:only-child .board-item-badge{top:auto;bottom:0;right:.08em}
