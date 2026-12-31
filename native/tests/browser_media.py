@@ -22,7 +22,7 @@ try:
     png=io.BytesIO();original.save(png,format='PNG');data=png.getvalue()
     assert len(data)>5_000_000
     with sync_playwright() as pw:
-        browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'),args=['--no-sandbox'])
+        browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM',os.getenv('CHROMIUM_EXECUTABLE','/usr/bin/chromium')),args=['--no-sandbox'])
         page=browser.new_page(viewport={'width':1024,'height':774})
         errors=[]
         page.on('pageerror',lambda err:errors.append(str(err)))

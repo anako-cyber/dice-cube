@@ -1438,7 +1438,14 @@ impl Room {
         self.landing(i, source == "dice")
     }
     fn landing(&mut self, i: usize, direct_dice: bool) {
-        let (blocked_ladder, blocked_snake, blocked_trap) = self.resolve_landing(i, direct_dice, false);
+        self.landing_with_fire(i, direct_dice, self.friendly_fire > 0);
+    }
+    fn roll_move_to(&mut self, i: usize, to: u8, fire_on_contact: bool) {
+        self.step(i, to, "dice");
+        self.landing_with_fire(i, true, fire_on_contact);
+    }
+    fn landing_with_fire(&mut self, i: usize, direct_dice: bool, fire_on_contact: bool) {
+        let (blocked_ladder, blocked_snake, blocked_trap) = self.resolve_landing(i, direct_dice, false, fire_on_contact);
         // A dice-driven chain spends its charge in roll_inner, even if no
         // ladder was reached. An independent power-up spends one charge only
         // after at least one actual block, never more than once in the chain.
@@ -1460,7 +1467,7 @@ impl Room {
     }
     // A protection covers its entire landing chain. Spend only once after
     // the resolution (one normal roll, or one independent actual block).
-    fn resolve_landing(&mut self, i: usize, direct_dice: bool, stationary_first: bool) -> (bool, bool, bool) {
+    fn resolve_landing(&mut self, i: usize, direct_dice: bool, stationary_first: bool, fire_on_contact: bool) -> (bool, bool, bool) {
         let mut blocked_ladder = false;
         let mut blocked_snake = false;
         let mut blocked_trap = false;
@@ -1493,7 +1500,7 @@ impl Room {
             // creates a real landing; following chain steps are normal.
             let stationary = depth == 0 && stationary_first;
             if !stationary {
-                if depth == 0 && direct_dice && self.friendly_fire > 0 {
+                if depth == 0 && direct_dice && fire_on_contact {
                     let others: Vec<usize> = (0..self.players.len())
                         .filter(|&j| {
                             j != i && self.players[j].active() && self.players[j].position == p
@@ -1632,7 +1639,7 @@ impl Room {
             || self.freeze_traps.get(&p).is_some_and(|t| t.armed)
         {
             self.motion_until_ms = self.motion_until_ms.max(now_ms()).saturating_add(MINE_CONTACT_MS);
-            self.resolve_landing(i, true, true);
+            self.resolve_landing(i, true, true, false);
         }
     }
     fn roll_inner(&mut self, i: usize, forced: Option<u8>) {
@@ -1670,6 +1677,11 @@ impl Room {
         self.players[i].rolls += 1;
         self.dice = Some(d);
         self.note(format!("{} roll {d}", self.players[i].profile.nickname));
+        // The dice frame keeps the old count. The next movement/standstill
+        // frame presents the decrement exactly at initial contact, before any
+        // chain. Preserve last-charge collision eligibility for this roll.
+        let fire_on_contact = self.friendly_fire > 0;
+        self.friendly_fire = self.friendly_fire.saturating_sub(1);
         let p = self.players[i].position;
         if locked {
             if d == 1 {
@@ -1678,7 +1690,7 @@ impl Room {
                     "{} membuka Hardcore Lock",
                     self.players[i].profile.nickname
                 ));
-                self.move_to(i, 1, "dice")
+                self.roll_move_to(i, 1, fire_on_contact)
             } else {
                 self.stationary_roll(i, "Hardcore: perlu angka 1")
             }
@@ -1687,10 +1699,10 @@ impl Room {
             if to == p {
                 self.stationary_roll(i, "Reverse Dice: posisi tidak berubah");
             } else {
-                self.move_to(i, to, "dice");
+                self.roll_move_to(i, to, fire_on_contact);
             }
         } else if p + d <= 100 {
-            self.move_to(i, p + d, "dice")
+            self.roll_move_to(i, p + d, fire_on_contact)
         } else {
             self.stationary_roll(i, "Overshoot: posisi tidak berubah");
         }
@@ -1718,11 +1730,9 @@ impl Room {
         if player.heavy == 0 {
             player.heavy_notice_pending = false;
         }
-        // Friendly Fire lasts for completed global rolls, including each
-        // bonus roll. A skipped turn or a separately used movement item
-        // spends nothing. Consume before processing newly earned rewards.
-        if self.friendly_fire > 0 {
-            self.friendly_fire -= 1;
+        // History still contains one roll-spent log; the displayed counter
+        // already changed in the first landing frame. No chain spends twice.
+        if fire_on_contact {
             self.note(format!("Friendly Fire: {} roll tersisa", self.friendly_fire));
         }
         self.resume_roll = true;
@@ -3506,6 +3516,39 @@ mod tests {
         r.friendly_fire=0;r.apply_item(r.current,"friendly-fire",None);
         let acquired=r.friendly_fire;assert!((5..=16).contains(&acquired));
         r.end_turn();assert_eq!(r.friendly_fire,acquired);
+    }
+    #[test]
+    fn friendly_fire_counter_spends_at_first_landing_before_chain() {
+        for initial in [1, 5] {
+            let mut r = room(true, false);
+            clear_timing_fixture(&mut r);
+            let i = r.current; let j = (i + 1) % 2;
+            r.players[i].position = 20; r.players[j].position = 22;
+            r.map.snakes.insert(22, 12); r.map.ladders.insert(12, 30);
+            r.friendly_fire = initial;
+            let before = r.version;
+            r.roll_inner(i, Some(2));
+            let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > before).collect();
+            let dice = frames.iter().find(|f| f.text.ends_with("roll 2")).unwrap();
+            assert_eq!(dice.effect_state.as_ref().unwrap()["friendlyFire"], initial);
+            let landing = frames.iter().find(|f| f.movement.as_ref().is_some_and(|m| m.source == "dice")).unwrap();
+            assert_eq!(landing.effect_state.as_ref().unwrap()["friendlyFire"], initial - 1);
+            assert!(frames.iter().filter(|f| f.seq >= landing.seq).all(|f| f.effect_state.as_ref().unwrap()["friendlyFire"] == initial - 1));
+            assert_eq!(r.players[j].position, 0, "last charge still hits");
+            assert_eq!(r.players[i].position, 30);
+        }
+        // An overshoot/Reverse standstill is still a valid roll. A trap may
+        // subsequently displace the avatar, but it cannot spend a second charge.
+        let mut r = room(true, false); clear_timing_fixture(&mut r);
+        let i = r.current; r.players[i].position = 99; r.friendly_fire = 3;
+        r.apply_item(i, "land-mine", None);
+        let before = r.version;
+        r.roll_inner(i, Some(2));
+        let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > before).collect();
+        let stop = frames.iter().find(|f| f.text.starts_with("Overshoot:")).unwrap();
+        assert_eq!(stop.effect_state.as_ref().unwrap()["friendlyFire"], 2);
+        assert!(frames.iter().any(|f| f.seq > stop.seq && f.movement.as_ref().is_some_and(|m| m.source == "Land Mine")));
+        assert_eq!(r.friendly_fire, 2);
     }
     #[test]
     fn friendly_fire_collision_cue_matches_contact_and_victim_movement() {

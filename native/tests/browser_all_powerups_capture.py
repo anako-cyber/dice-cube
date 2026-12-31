@@ -75,9 +75,9 @@ def make_scenes():
     return [
       scene("01-friendly-fire","friendly-fire","Friendly Fire","Global aktif; Bima kembali ke podium.",
         positions=(32,34,55,64,74,85),
-        events=[notice("friendly-fire",globalPower=5),move(0,32,34,duration=620),
+        events=[notice("friendly-fire",globalPower=5),move(0,32,34,duration=620,globalPower=4),
                 notice("friendly-fire",actor=1,text="Friendly Fire aktif pada Bima",origin="collision",duration=0),
-                move(1,34,0,"Friendly Fire",740),log("Friendly Fire: 4 roll tersisa",globalPower=4),log("Roll tambahan Double Dice tersedia"),move(0,34,36,duration=620),log("Friendly Fire: 3 roll tersisa",globalPower=3)],
+                move(1,34,0,"Friendly Fire",740),log("Friendly Fire: 4 roll tersisa"),log("Roll tambahan Double Dice tersedia"),move(0,34,36,duration=620,globalPower=3),log("Friendly Fire: 3 roll tersisa")],
         checks=["banner:friendly-fire","global-ff:4","global-ff:3","collision:friendly-fire","badge:0:friendly-fire","move:1:Friendly Fire","pos:1:0"],capture="move:1:Friendly Fire"),
       scene("02-shield","shield","Shield","Ular tertahan; efek pecah melekat pada Ayu.",
         positions=(52,46,55,64,74,85),

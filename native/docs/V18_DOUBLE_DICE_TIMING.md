@@ -27,3 +27,12 @@ bonuses, main-roll snake/ladder chain plus pending reward, and no duplicate
 activation. Browser tests verify the queued badge through the main movement,
 activation at the landing position, bonus badge retained through motion, and
 fade at completion, plus separate owner receipt and observer scenes.
+
+## Friendly Fire landing counter
+
+The dice animation retains the old global count; its first landing frame (or
+stationary-roll resolution after the dice stops) decrements the global banner
+and all pawn counters together. The current collision retains its eligibility
+even on the last charge. Chains, including portal/trap displacement and gift
+processing, continue unchanged and do not decrement again. Bonus rolls are
+independent rolls; a skipped turn or item-only movement spends nothing.

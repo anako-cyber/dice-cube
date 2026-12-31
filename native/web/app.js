@@ -1372,7 +1372,18 @@ function publishMotionEvent(record,event){
  }
  if(record.liveTexts?.at(-1)!==text)paintLiveEvents(record,[...(record.liveTexts||[]),text]);
 }
-function renderFriendlyFire(global){const banner=$('ff');if(!banner)return;const active=Number(global)>0,wasActive=!banner.classList.contains('hidden');banner.classList.toggle('hidden',!active);banner.textContent='🔥 Friendly Fire aktif · '+global+' roll tersisa';if(active&&!wasActive&&!gameMotionReduced())banner.animate([{opacity:0,filter:'brightness(1.4)'},{opacity:1,filter:'none'}],{duration:220,easing:'ease-out'})}
+function renderFriendlyFire(global){
+ const banner=$('ff');if(!banner)return;const value=Number(global)||0,previous=Number(banner.dataset.rolls)||0;
+ if(banner.dataset.rolls===String(value))return;
+ banner.dataset.rolls=String(value);banner.getAnimations().forEach(a=>a.cancel());
+ let counter=banner.querySelector('.ff-count');if(!counter){counter=E('span','ff-count');counter.style.display='inline-block';counter.style.fontVariantNumeric='tabular-nums';banner.replaceChildren(document.createTextNode('🔥 Friendly Fire aktif · '),counter,document.createTextNode(' roll tersisa'))}
+ counter.getAnimations().forEach(a=>a.cancel());counter.textContent=String(value);
+ const motion=!gameMotionReduced()&&!document.hidden;
+ if(value>0){banner.classList.remove('hidden');if(motion&&previous===0)banner.animate([{opacity:0,filter:'brightness(1.4)'},{opacity:1,filter:'none'}],{duration:220,easing:'ease-out'});
+  else if(motion&&value<previous)counter.animate([{transform:'translateY(-3px)',opacity:.35},{transform:'none',opacity:1}],{duration:190,easing:'ease-out'});
+ }else if(previous>0&&motion){const fade=banner.animate([{opacity:1},{opacity:0}],{duration:220,easing:'ease-out',fill:'forwards'});fade.finished.then(()=>{if(banner.dataset.rolls==='0')banner.classList.add('hidden');fade.cancel()}).catch(()=>{});}
+ else banner.classList.add('hidden');
+}
 function presentEffectState(record,visual){
  if(!visual)return;
  record.presentedEffects=visual;if(record.layer.parentElement?.id==='game-board')renderFriendlyFire(visual.friendlyFire||0);
