@@ -1323,17 +1323,21 @@ impl Room {
         }
         self.prepare_turn();
     }
+    fn arm_traps_at(&mut self, i: usize, position: u8) {
+        let id = &self.players[i].id;
+        for (pos, trap) in self.bombs.iter_mut().chain(self.freeze_traps.iter_mut()) {
+            if *pos == position && &trap.owner_id == id {
+                trap.armed = true;
+            }
+        }
+    }
     fn step(&mut self, i: usize, to: u8, source: &str) {
         let old = self.players[i].position;
         if old == to {
             return;
         }
+        self.arm_traps_at(i, old);
         let id = self.players[i].id.clone();
-        for (pos, trap) in self.bombs.iter_mut().chain(self.freeze_traps.iter_mut()) {
-            if *pos == old && trap.owner_id == id {
-                trap.armed = true
-            }
-        }
         self.players[i].position = to;
         self.record_event(
             format!(
@@ -1586,6 +1590,12 @@ impl Room {
         self.dice = Some(d);
         self.note(format!("{} roll {d}", self.players[i].profile.nickname));
         let p = self.players[i].position;
+        // An accepted owner's roll activates the trap even on an overshoot.
+        // Record the muted trap on the dice frame and the armed state on the
+        // subsequent movement/overshoot frame. Staying put never re-lands.
+        // Any later reward is resolved after this, so a newly placed trap
+        // still waits for the next roll or an actual departure.
+        self.arm_traps_at(i, p);
         if locked {
             if d == 1 {
                 self.players[i].locked = false;
@@ -2649,6 +2659,72 @@ mod tests {
         assert_eq!(r.players[j].freeze, 0);
         assert_eq!(r.turn, before_turn + 2);
         assert_eq!(r.friendly_fire, 4);
+    }
+    #[test]
+    fn owner_overshoot_arms_traps_without_relanding() {
+        let mut r = room(true, false);
+        r.settings.tactical_inventory = true;
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        let i = r.current;
+        let j = (i + 1) % 2;
+        let owner = r.players[i].id.clone();
+        let viewer = r.players[j].id.clone();
+        r.players[i].position = 99;
+        r.players[j].position = 98;
+        r.apply_item(i, "land-mine", None);
+        r.resolve_freeze(i, "trap");
+        assert!(!r.bombs[&99].armed && !r.freeze_traps[&99].armed);
+        // A different player's landing before the owner's first roll must not
+        // arm or consume either trap. No side effects from the dormant tile.
+        r.move_to(j, 99, "dice");
+        assert_eq!(r.players[j].position, 99);
+        assert_eq!(r.players[j].freeze, 0);
+        assert!(!r.bombs[&99].armed && !r.freeze_traps[&99].armed);
+        r.step(j, 98, "dice");
+        // Two consecutive accepted overshoots, including a bonus roll.
+        r.players[i].extra = 1;
+        for d in [2, 6] {
+            assert!(r.can_roll(i));
+            let before = r.roll_number;
+            let seq = r.version;
+            r.roll_inner(i, Some(d));
+            // Ignore incidental Lucky rewards; the trap rule precedes reward decisions.
+            while let Some(pending) = &r.pending {
+                let recipient = r.idx(&pending.player_id).unwrap();
+                r.decide(recipient, "discard").unwrap();
+            }
+            assert_eq!(r.roll_number, before + 1);
+            assert_eq!(r.players[i].position, 99);
+            assert_eq!(r.players[i].freeze, 0);
+            assert_eq!(r.players[i].traps, 0);
+            assert!(r.bombs[&99].armed && r.freeze_traps[&99].armed);
+            assert_eq!(r.bombs[&99].remaining_hits, 1);
+            let public = r.snapshot_for(&viewer);
+            assert_eq!(public["bombs"]["99"]["armed"], true);
+            assert_eq!(public["freezeTraps"]["99"]["armed"], true);
+            assert!(r.recent_frames.iter().filter(|f| f.seq > seq).all(|f| f.movement.is_none()));
+            if d == 2 {
+                let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > seq).collect();
+                let roll = frames.iter().find(|f| f.text.ends_with("roll 2")).unwrap();
+                let overshoot = frames.iter().find(|f| f.text.starts_with("Overshoot")).unwrap();
+                assert!(roll.board_items.as_ref().is_none_or(|items| !items.bombs[&99].armed && !items.freeze_traps[&99].armed));
+                let items = overshoot.board_items.as_ref().unwrap();
+                assert!(items.bombs[&99].armed && items.freeze_traps[&99].armed);
+                assert!(overshoot.positions.iter().any(|(id, pos)| id == &owner && *pos == 99));
+            }
+        }
+        // A real new landing now triggers the mine, then a later landing the ice.
+        r.move_to(j, 99, "dice");
+        assert_eq!(r.players[j].position, 89);
+        assert!(!r.bombs.contains_key(&99));
+        assert!(r.freeze_traps[&99].armed);
+        r.move_to(j, 99, "dice");
+        assert_eq!(r.players[j].freeze, 1);
+        assert!(!r.freeze_traps.contains_key(&99));
     }
     #[test]
     fn shield_and_mine() {

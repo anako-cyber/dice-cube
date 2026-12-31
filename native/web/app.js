@@ -1432,7 +1432,7 @@ function boardItem(kind,icon,label,t=null){
   el.dataset.armed=String(!!t.armed);
   el.dataset.owner=t.ownerId||'';
   el.classList.toggle('unarmed',!t.armed);
-  el.title+=t.armed?' · aktif (armed)':' · belum aktif, pemilik belum meninggalkan petak';
+  el.title+=t.armed?' · aktif (armed)':' · belum aktif, menunggu roll pemilik atau pindah petak';
   if(t.remainingHits>0){
    const count=E('span','board-item-badge'),value=E('b','trap-hit-count',String(t.remainingHits));
 
