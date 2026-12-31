@@ -230,14 +230,14 @@ function fadeRemove(el,ms=280){
   if(breakable)el.classList.add('badge-fracture');
   else if(el.dataset.effect==='freeze'){
    // An actual melting silhouette and spreading puddle, not a shrinking emoji.
-   ms=650;el.classList.add('badge-thaw');
+   ms=710;el.classList.add('badge-thaw');
    const art=svgEl('svg',{class:'freeze-melt-art',viewBox:'0 0 20 20','aria-hidden':'true'});
    art.append(svgEl('ellipse',{class:'freeze-melt-puddle',cx:10,cy:16,rx:8,ry:2.4,fill:'#67d5f8',stroke:'#c9f4ff','stroke-width':'.65'}));
    art.append(svgEl('path',{class:'freeze-melt-ice',d:'M4 3 Q6 1 9 2 Q13 1 15 3 Q17 5 16 8 L16 13 Q14 16 10 15 Q6 16 4 13 L3 7 Q2 4 4 3 Z',fill:'#aee7fa',stroke:'#397fae','stroke-width':'.85','stroke-linejoin':'round'}));
    art.append(svgEl('path',{class:'freeze-melt-glint',d:'M6 5 L9 4 L13 5 M5 6 L5 9',fill:'none',stroke:'#effcff','stroke-width':'1.25','stroke-linecap':'round'}));
    art.append(svgEl('path',{class:'freeze-melt-drop freeze-melt-drop-a',d:'M4 0 Q1 4 1 5.5 A3 3 0 0 0 7 5.5 Q7 4 4 0Z',fill:'#93e6ff',stroke:'#dff9ff','stroke-width':'.5'}));
    art.append(svgEl('path',{class:'freeze-melt-drop freeze-melt-drop-b',d:'M4 0 Q1 4 1 5.5 A3 3 0 0 0 7 5.5 Q7 4 4 0Z',fill:'#93e6ff',stroke:'#dff9ff','stroke-width':'.5'}));
-   el.append(art);
+   el.querySelector('.pawn-effect-icon').append(art);
   }
   else if(['double-dice','reverse-dice','heavy-dice'].includes(el.dataset.effect))el.classList.add('badge-tumble');
  }

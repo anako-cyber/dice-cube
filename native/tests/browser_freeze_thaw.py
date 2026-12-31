@@ -35,6 +35,7 @@ with sync_playwright() as pw:
             p.evaluate("(pos)=>freezeFixture(pos,1)",position)
             assert badge.get_attribute('data-remaining')=='1' and not badge.evaluate("x=>x.classList.contains('visual-fading')")
             box=badge.bounding_box();assert box and box['width']<35
+            stable=badge.evaluate("e=>{const s=getComputedStyle(e);return {bg:s.backgroundColor,border:s.borderColor,count:e.querySelector('.pawn-effect-count').textContent,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height}}")
             frames=[];cdp=None
             if width==390 and position==35:
                 cdp=p.context.new_cdp_session(p)
@@ -44,10 +45,17 @@ with sync_playwright() as pw:
             p.evaluate("(pos)=>freezeFixture(pos,0)",position)
             assert badge.count()==1
             detail=badge.evaluate("""e=>{const a=getComputedStyle(e),art=e.querySelector('.freeze-melt-art'),ice=art.querySelector('.freeze-melt-ice'),puddle=art.querySelector('.freeze-melt-puddle');return {fading:e.classList.contains('badge-thaw'),shell:a.animationName,drops:art.querySelectorAll('.freeze-melt-drop').length,ice:getComputedStyle(ice).animationName,iceTransform:getComputedStyle(ice).transform,puddle:getComputedStyle(puddle).animationName,width:art.getBoundingClientRect().width}}""")
-            assert detail=={'fading':True,'shell':'freeze-thaw-shell','drops':2,'ice':'freeze-ice-liquefy','iceTransform':'none','puddle':'freeze-puddle','width':17},detail
+            assert detail=={'fading':True,'shell':'freeze-thaw-shell','drops':2,'ice':'freeze-ice-liquefy','iceTransform':'none','puddle':'freeze-puddle','width':13},detail
             # Require an actual changed path, visible water and at least one
             # visible droplet. A mere scale/fade cannot satisfy these checks.
             wait(p,"(()=>{const e=document.querySelector('"+root+" [data-effect=freeze].badge-thaw');if(!e)return false;const ice=e.querySelector('.freeze-melt-ice'),water=e.querySelector('.freeze-melt-puddle'),drop=e.querySelector('.freeze-melt-drop');return getComputedStyle(ice).d.includes('path(')&&ice.getBBox().height<12&&getComputedStyle(ice).transform==='none'&&parseFloat(getComputedStyle(water).opacity)>.4&&parseFloat(getComputedStyle(drop).opacity)>.2})()",500)
+            # Wait for complete melt with the frame and number still intact.
+            wait(p,"(()=>{const e=document.querySelector('"+root+" [data-effect=freeze].badge-thaw');if(!e)return false;return parseFloat(getComputedStyle(e.querySelector('.freeze-melt-ice')).opacity)<.05&&parseFloat(getComputedStyle(e.querySelector('.freeze-melt-puddle')).opacity)>.95&&getComputedStyle(e).opacity==='1'})()",520)
+            same=badge.evaluate("""e=>{const s=getComputedStyle(e),n=e.querySelector('.pawn-effect-count'),b=e.getBoundingClientRect();return{bg:s.backgroundColor,border:s.borderColor,count:n.textContent,width:b.width,height:b.height,visible:getComputedStyle(n).visibility}}""")
+            assert same=={**stable,'visible':'visible'},(stable,same)
+            # The whole badge now fades; the puddle and count remain visible
+            # inside the same fading group rather than separately vanishing.
+            wait(p,"(()=>{const e=document.querySelector('"+root+" [data-effect=freeze].badge-thaw');return e&&parseFloat(getComputedStyle(e).opacity)<.9&&parseFloat(getComputedStyle(e).opacity)>.05&&getComputedStyle(e.querySelector('.pawn-effect-count')).visibility==='visible'&&getComputedStyle(e.querySelector('.freeze-melt-puddle')).opacity==='1'})()",350)
             wait(p,"!document.querySelector('#game-board .motion-token [data-effect=freeze],#start-tokens .start-pawn [data-effect=freeze]')")
             if cdp:
                 p.wait_for_timeout(100);cdp.send('Page.stopScreencast');cdp.detach()

@@ -1212,15 +1212,16 @@ body.in-room #start-tokens{padding-inline:8px}
 
 /* Freeze expiry: a melting ice silhouette, then visible water; never
    scale the ice like a shrinking sticker. The effect remains badge-sized. */
-.pawn-effects .pawn-effect-badge.visual-fading.badge-thaw{animation:freeze-thaw-shell .62s linear both}
-.badge-thaw .pawn-effect-icon,.badge-thaw .pawn-effect-count{visibility:hidden}
-.badge-thaw .freeze-melt-art{position:absolute;left:-1px;top:-2px;width:17px;height:17px;overflow:visible;pointer-events:none}
-.freeze-melt-ice{animation:freeze-ice-liquefy .49s ease-in-out both}
+.pawn-effects .pawn-effect-badge.visual-fading.badge-thaw{animation:freeze-thaw-shell .68s linear both}
+.badge-thaw .pawn-effect-icon{position:relative;visibility:hidden}
+.badge-thaw .pawn-effect-count{position:relative;z-index:3;visibility:visible}
+.badge-thaw .freeze-melt-art{position:absolute;left:calc(50% - 1px);top:50%;transform:translate(-50%,-50%);width:13px;height:13px;overflow:visible;pointer-events:none;visibility:visible}
+.freeze-melt-ice{animation:freeze-ice-liquefy .42s ease-in-out both}
 .freeze-melt-glint{animation:freeze-glint .38s ease-out both}
-.freeze-melt-puddle{transform-box:fill-box;transform-origin:center;animation:freeze-puddle .62s ease-out both}
+.freeze-melt-puddle{transform-box:fill-box;transform-origin:center;animation:freeze-puddle .48s ease-out both}
 .freeze-melt-drop{opacity:0;transform-origin:0 0;animation:freeze-drop .43s .11s ease-in both}
 .freeze-melt-drop-b{animation-delay:.18s;animation-duration:.36s;--drop-start:9px;--drop-end:12px}
-@keyframes freeze-thaw-shell{0%,58%{opacity:1;background-color:transparent;border-color:transparent}100%{opacity:0;background-color:transparent;border-color:transparent}}
+@keyframes freeze-thaw-shell{0%,75%{opacity:1}100%{opacity:0}}
 @keyframes freeze-ice-liquefy{
  0%{d:path("M4 3 Q6 1 9 2 Q13 1 15 3 Q17 5 16 8 L16 13 Q14 16 10 15 Q6 16 4 13 L3 7 Q2 4 4 3 Z");opacity:1}
  40%{d:path("M4 7 Q6 3 9 6 Q13 3 15 6 Q17 8 15 10 L16 14 Q14 16 10 15 Q6 16 4 14 L3 10 Q2 8 4 7 Z");opacity:1}
@@ -1228,6 +1229,6 @@ body.in-room #start-tokens{padding-inline:8px}
  100%{d:path("M4 15 Q6 14 9 15 Q13 14 15 15 Q17 15 16 16 L17 16 Q14 17 10 16 Q6 17 4 16 L3 16 Q2 15 4 15 Z");opacity:0}
 }
 @keyframes freeze-glint{0%{opacity:1}100%{opacity:0}}
-@keyframes freeze-puddle{0%,20%{opacity:0;transform:scaleX(.2)}52%{opacity:1;transform:scaleX(.80)}77%{opacity:1;transform:scaleX(1)}100%{opacity:0;transform:scaleX(1)}}
+@keyframes freeze-puddle{0%,20%{opacity:0;transform:scaleX(.2)}52%{opacity:1;transform:scaleX(.80)}77%,100%{opacity:1;transform:scaleX(1)}}
 @keyframes freeze-drop{0%{opacity:0;transform:translate(var(--drop-start,1px),5px) scale(.32)}25%{opacity:1;transform:translate(var(--drop-start,1px),7px) scale(.4)}82%{opacity:1;transform:translate(var(--drop-end,0px),12px) scale(.4)}100%{opacity:0;transform:translate(var(--drop-end,0px),14px) scale(.25)}}
 @media(prefers-reduced-motion:reduce){.freeze-melt-art{display:none!important;animation:none!important}}
