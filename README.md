@@ -15,7 +15,7 @@ Game ular tangga multiplayer web 2–6 pemain. Rust server authoritative, lima t
 
 ## Struktur
 - `native/` — **aktif / produksi**: Rust/Axum executable, frontend, aset dan tes, Windows/Linux/macOS atau Docker. Jalankan `cd native && cargo run --release --locked`; buka localhost:8080. Windows: `native/start-windows.bat`.
-- `edge/` — **adapter yang disinkronkan kembali, bukan runtime VM produksi**: Rust/Wasm Cloudflare Worker dengan D1/R2 dan frontend yang sama. Jalankan preview lokal sesuai [README Edge](edge/README.md). HTTP polling, batas penyimpanan/replay dan masa beta berbeda dari Native; tidak diasumsikan sudah deploy ke Cloudflare.
+- `edge/` — **adapter Cloudflare, bukan runtime VM produksi**: Rust/Wasm Worker dengan frontend yang sama. Backend Durable Objects SQLite memakai siklus penghapusan room seperti Native (tanpa D1/R2); D1/R2 tetap merupakan opsi kompatibilitas. Jalankan preview dan deployment sesuai [README Edge](edge/README.md). HTTP polling, batas replay, dan masa beta berbeda dari Native.
 - `recovery/` — **arsip, bukan runtime**: laporan pemulihan, source/aset historis, dan bukti parity dari 30 Desember 2026. Tidak perlu dibangun atau dijalankan untuk memainkan native.
 - Native mempertahankan replay 20.000 event; hosted beta 1.200 untuk batas data D1. Room, token, dan gambar tidak ada di repository ini.
 - Semua media/emote aset original dan source tersedia; tidak memerlukan GitHub token untuk menjalankan game.

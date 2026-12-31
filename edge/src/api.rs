@@ -503,6 +503,32 @@ pub fn dispatch(req: Request) -> Reply {
         "random" => Reply::result(random(req.body)),
         "validate" => Reply::result(validate(req.body)),
         "create" => create(req),
+        // Internal Durable Object alarm only. The public HTTP Worker never
+        // exposes this operation and it must not refresh the room heartbeat.
+        "maintenance" => {
+            let Some(stored) = req.stored else {
+                return Reply::result(Err(fail(404, "Room tidak ditemukan")));
+            };
+            let Ok(mut state) = serde_json::from_str::<StoredRoom>(&stored) else {
+                return Reply::result(Err(fail(500, "State tidak valid")));
+            };
+            state.room.migrate_legacy();
+            let before = state.room.version;
+            // Only advance the post-match Continue window. Ordinary turns
+            // are still advanced by active polling in the Edge transport.
+            if state.room.phase == "game_over" {
+                state.room.tick(now());
+            }
+            let closed = state.room.human_members() == 0;
+            let mut r = Reply::result(Ok(json!({"closed":closed})));
+            if !closed && state.room.version != before {
+                match serde_json::to_string(&state) {
+                    Ok(value) if value.len() <= 1_750_000 => r.stored = Some(value),
+                    _ => return Reply::result(Err(fail(507, "Batas penyimpanan room tercapai"))),
+                }
+            }
+            r
+        }
         "join" | "state" | "action" | "replay" | "media" | "invite" => room_request(req),
         _ => Reply::result(Err(fail(404, "Endpoint tidak dikenal"))),
     }

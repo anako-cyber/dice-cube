@@ -11,7 +11,7 @@ const error=(message,status=400)=>json({error:message},status);
 const seconds=()=>Math.floor(Date.now()/1000);
 const hexCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(3)),x=>x.toString(16).padStart(2,'0')).join('').toUpperCase();
 function base64Bytes(data){const raw=atob(data),out=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);return out}
-function makeRust(module){
+export function makeRust(module){
  let instance;
  const enc=new TextEncoder(),dec=new TextDecoder();
  return req=>{
@@ -56,7 +56,8 @@ async function cleanup(env){
  await db.prepare('DELETE FROM generated_maps WHERE created<?').bind(seconds()-1800).run();
  await db.prepare('DELETE FROM throttle WHERE bucket<?').bind(Math.floor(seconds()/60)-10).run();
 }
-export function makeWorker(module,assets,expiresAt){
+export function makeWorker(module,assets,expiresAt,options={}){
+ const roomTtl=options.roomTtl??3600;
  const run=makeRust(module);
  const reply=r=>json(r.body,r.status);
  return {async fetch(req,env,ctx){
@@ -89,11 +90,13 @@ export function makeWorker(module,assets,expiresAt){
      if(row)generated=JSON.parse(row.map);
     }
     // Expired rooms are not visible to the new public test and are cleaned opportunistically.
-    ctx.waitUntil(cleanup(env).catch(()=>{}));
+    if(!options.managedCleanup)ctx.waitUntil(cleanup(env).catch(()=>{}));
     for(let attempt=0;attempt<4;attempt++){
-     const code=hexCode(),r=run({op:'create',code,body,generated});
+     const code=hexCode();
+     if(options.reservedCode?.(code))continue;
+     const r=run({op:'create',code,body,generated});
      if(r.status!==200)return reply(r);
-     const insert=await env.DB.prepare('INSERT OR IGNORE INTO rooms(code,state,touched) SELECT ?,?,? WHERE (SELECT count(*) FROM rooms WHERE touched>=?)<60').bind(code,r.stored,seconds(),seconds()-3600).run();
+     const insert=await env.DB.prepare('INSERT OR IGNORE INTO rooms(code,state,touched) SELECT ?,?,? WHERE (SELECT count(*) FROM rooms WHERE touched>=?)<60').bind(code,r.stored,seconds(),seconds()-roomTtl).run();
      if(insert.meta.changes===1)return reply(r)
     }
     return error('Server room sedang penuh',429)
@@ -110,7 +113,7 @@ export function makeWorker(module,assets,expiresAt){
    const body=method==='POST'?await readBody(req,op==='action'?MAX_ACTION_BODY:MAX_SMALL_BODY):null;
    const sinceValue=url.searchParams.get('since'),since=sinceValue!==null&&/^\d{1,16}$/.test(sinceValue)?Number(sinceValue):null;
    for(let attempt=0;attempt<5;attempt++){
-    const row=await env.DB.prepare('SELECT revision,state,touched FROM rooms WHERE code=? AND touched>=?').bind(code,seconds()-3600).first();
+    const row=await env.DB.prepare('SELECT revision,state,touched FROM rooms WHERE code=? AND touched>=?').bind(code,seconds()-roomTtl).first();
     if(!row)return op==='invite'?json({status:'missing'}):error('Room tidak ditemukan atau kedaluwarsa',404);
     const r=run({op,stored:row.state,token,body,since,mediaId});
     if(r.status!==200)return reply(r);
@@ -126,6 +129,11 @@ export function makeWorker(module,assets,expiresAt){
      catch(e){if(key)await env.BUCKET.delete(key);throw e}
      if(changed.meta.changes!==1){if(key)await env.BUCKET.delete(key);continue}
      if(r.removed?.length)ctx.waitUntil(env.BUCKET.delete(r.removed.map(id=>code+'/'+id)).catch(()=>{}));
+    }else if(options.touchActive&&op!=='invite'&&token){
+     // Exact idle lifetime on the durable adapter, without rewriting the
+     // whole state snapshot for every unchanged poll.
+     const t=seconds();
+     await env.DB.prepare('UPDATE rooms SET touched=? WHERE code=? AND touched<?').bind(t,code,t).run();
     }
     if(op==='media'){
      const object=await env.BUCKET.get(code+'/'+r.body.mediaId);

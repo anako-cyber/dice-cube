@@ -1,0 +1,98 @@
+name: Deploy Dice-Cube Edge
+on:
+  workflow_dispatch:
+    inputs:
+      account_id:
+        description: Cloudflare account ID (not the token)
+        required: true
+        type: string
+      worker:
+        description: Dedicated Workers.dev application name
+        default: dice-cube-edge
+        required: true
+        type: string
+      backend:
+        description: Cloudflare storage backend
+        type: choice
+        options:
+          - durable-objects
+          - d1-r2
+        default: durable-objects
+        required: true
+      persistent:
+        description: Keep Edge running beyond the original 24-hour beta
+        default: false
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+concurrency:
+  group: dice-cube-edge-cloudflare
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: edge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo test --locked
+      - run: cargo build --release --target wasm32-unknown-unknown --locked
+      - run: node scripts/test-edge.mjs
+      - run: node scripts/test-cloudflare-config.mjs
+      - name: Build Worker
+        env:
+          PERSISTENT: ${{ inputs.persistent }}
+          BACKEND: ${{ inputs.backend }}
+        run: |
+          if [ "$BACKEND" = durable-objects ]; then flag=--durable-objects; output=durable; else flag=--cloudflare; output=cloudflare; fi
+          extra=()
+          if [ "$PERSISTENT" = true ]; then extra+=(--persistent); fi
+          node scripts/build.mjs "$flag" "${extra[@]}"
+          node --check "dist/$output/index.mjs"
+      - name: Install pinned Wrangler
+        run: npm install --prefix "$RUNNER_TEMP/dice-wrangler" --no-audit --no-fund --save-exact wrangler@4.177.0
+      - name: Test Durable Object storage in workerd
+        if: inputs.backend == 'durable-objects'
+        run: DICE_MINIFLARE="$RUNNER_TEMP/dice-wrangler/node_modules/miniflare/dist/src/index.js" node scripts/test-durable.mjs
+      - name: Create or verify dedicated DB and bucket
+        if: inputs.backend == 'd1-r2'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ inputs.account_id }}
+          DICE_EDGE_WORKER: ${{ inputs.worker }}
+        run: node scripts/cloudflare-config.mjs --apply
+      - name: Verify account and SQLite Durable Object configuration
+        if: inputs.backend == 'durable-objects'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ inputs.account_id }}
+          DICE_EDGE_WORKER: ${{ inputs.worker }}
+        run: node scripts/cloudflare-durable-config.mjs
+      - name: Validate bundle and publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ inputs.account_id }}
+          WRANGLER_SEND_METRICS: 'false'
+          WRANGLER_HIDE_BANNER: 'true'
+          BACKEND: ${{ inputs.backend }}
+        run: |
+          if [ "$BACKEND" = durable-objects ]; then output=durable; else output=cloudflare; fi
+          "$RUNNER_TEMP/dice-wrangler/node_modules/.bin/wrangler" deploy --dry-run --config "dist/$output/wrangler.json"
+          "$RUNNER_TEMP/dice-wrangler/node_modules/.bin/wrangler" deploy --config "dist/$output/wrangler.json"
+      - name: Check deployed service
+        env:
+          BACKEND: ${{ inputs.backend }}
+        run: |
+          if [ "$BACKEND" = durable-objects ]; then
+            node scripts/cloudflare-smoke.mjs --durable-objects
+          else
+            node scripts/cloudflare-smoke.mjs
+          fi
