@@ -36,7 +36,7 @@ once per completed roll regardless of contact, or once per independent move
 chain only if that shield actually blocks. A reward acquired after that roll
 does not retroactively spend a charge. Status caps: Shield/Shield Trap 2,
 Break Ladders/Reverse/Lucky Charm 2, Heavy 1, Double 2 bonus rolls per personal
-turn, Freeze 2 skipped turns, Anchor 1 active and global Friendly Fire 16.
+turn, Freeze 2 skipped turns, Anchor 1 active and global Friendly Fire 16 rolls. Friendly Fire spends one per actual completed roll, including Double Dice bonus rolls; skipped turns and independent item movement do not spend one. Newly acquired post-roll Friendly Fire is not retroactively decremented.
 A capped known item remains in inventory. A capped sealed reward may still
 be kept or discarded; the generic rejection does not reveal its identity.
 The private inventory slot's server-supplied validation is displayed in the

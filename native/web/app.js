@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const E=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
 const names={
- 'friendly-fire':['🔥','Friendly Fire','Global 5–16 turn: mendarat dari roll pada pemain lain mengirim mereka ke 0.'],
+ 'friendly-fire':['🔥','Friendly Fire','Global 5–16 roll (termasuk roll bonus): mendarat dari roll pada pemain lain mengirim mereka ke 0.'],
  'shield':['🛡️','Shield','Lindungi dari ular: 1–2 charge. Berkurang setiap roll atau saat efek gerak terpisah menahan ular.'],
  'shield-trap':['⚙️','Shield Trap','Lindungi dari Land Mine dan Freeze Trap: 1–2 charge. Berkurang setiap roll atau saat efek gerak terpisah menahan trap.'],
  'swap-place':['🔀','Swap Place','Tukar posisi dengan target acak yang sah. Peluang arah mengikuti petak: bawah cenderung maju, atas mundur. Winner dan Anchor tidak dipilih.'],
@@ -208,7 +208,7 @@ const EFFECT_BADGES=[
 function activeEffects(player,global=0){
  if(!player||player.winner||!roomMember(player))return [];
  const effects=[];
- if(global>0)effects.push({id:'friendly-fire',count:global,unit:'giliran global'});
+ if(global>0)effects.push({id:'friendly-fire',count:global,unit:'roll global'});
  for(const [field,id,unit] of EFFECT_BADGES){
   const current=Number(player[field])||0,next=field==='extra'?(Number(player.extraNext)||0):0,count=current+next;if(!count)continue;
   const pending=field==='extra'&&next>0&&!current;
@@ -1194,7 +1194,7 @@ function publishMotionEvent(record,event){
  }
  if(record.liveTexts?.at(-1)!==text)paintLiveEvents(record,[...(record.liveTexts||[]),text]);
 }
-function renderFriendlyFire(global){const banner=$('ff');if(!banner)return;const active=Number(global)>0,wasActive=!banner.classList.contains('hidden');banner.classList.toggle('hidden',!active);banner.textContent='🔥 Friendly Fire aktif · '+global+' turn tersisa';if(active&&!wasActive&&!gameMotionReduced())banner.animate([{opacity:0,filter:'brightness(1.4)'},{opacity:1,filter:'none'}],{duration:220,easing:'ease-out'})}
+function renderFriendlyFire(global){const banner=$('ff');if(!banner)return;const active=Number(global)>0,wasActive=!banner.classList.contains('hidden');banner.classList.toggle('hidden',!active);banner.textContent='🔥 Friendly Fire aktif · '+global+' roll tersisa';if(active&&!wasActive&&!gameMotionReduced())banner.animate([{opacity:0,filter:'brightness(1.4)'},{opacity:1,filter:'none'}],{duration:220,easing:'ease-out'})}
 function presentEffectState(record,visual){
  if(!visual)return;
  record.presentedEffects=visual;if(record.layer.parentElement?.id==='game-board')renderFriendlyFire(visual.friendlyFire||0);

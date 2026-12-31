@@ -5,11 +5,11 @@
   "inventorySlots": 3,
   "items": [
     {
-      "durationTurns": [
+      "durationRolls": [
         5,
         16
       ],
-      "maxDurationTurns": 16,
+      "maxDurationRolls": 16,
       "id": "friendly-fire",
       "type": "global",
       "weight": 6

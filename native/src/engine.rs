@@ -1297,7 +1297,6 @@ impl Room {
         let i = self.current;
         let p = &mut self.players[i];
         p.extra = 0;
-        self.friendly_fire = self.friendly_fire.saturating_sub(1);
         self.turn += 1;
         self.respawn();
         if self.finish_if_last() {
@@ -1615,6 +1614,13 @@ impl Room {
         }
         if player.heavy == 0 {
             player.heavy_notice_pending = false;
+        }
+        // Friendly Fire lasts for completed global rolls, including each
+        // bonus roll. A skipped turn or a separately used movement item
+        // spends nothing. Consume before processing newly earned rewards.
+        if self.friendly_fire > 0 {
+            self.friendly_fire -= 1;
+            self.note(format!("Friendly Fire: {} roll tersisa", self.friendly_fire));
         }
         self.resume_roll = true;
         self.process_queue();
@@ -2599,11 +2605,11 @@ mod tests {
         r.end_turn();
         // A turn without a completed roll does not spend a protection charge.
         assert_eq!(r.players[i].shield, 2);
-        // The other player loses an opportunity to Freeze, consuming a
-        // second global turn. Friendly Fire follows the real turn counter.
+        // Neither ending this turn without a roll nor the other player's
+        // skipped opportunity spends a global Friendly Fire roll.
         assert_eq!(r.players[j].freeze, 0);
         assert_eq!(r.turn, before_turn + 2);
-        assert_eq!(r.friendly_fire, 2);
+        assert_eq!(r.friendly_fire, 4);
     }
     #[test]
     fn shield_and_mine() {
@@ -3016,6 +3022,28 @@ mod tests {
         r.move_to(i,45,"Dash");
         assert_eq!(r.players[i].freeze,2); assert!(!r.freeze_traps.contains_key(&45));
         r.resolve_freeze(i,"self"); assert_eq!(r.players[i].freeze,2);
+    }
+    #[test]
+    fn friendly_fire_spends_each_roll_including_double_dice_not_skips() {
+        let mut r = room(true,false);
+        clear_timing_fixture(&mut r);
+        r.map.snakes.clear();r.map.ladders.clear();r.boxes.clear();
+        let i=r.current;let j=(i+1)%2;
+        r.friendly_fire=5;r.players[i].position=32;r.players[j].position=34;
+        r.players[i].extra=1;
+        r.roll_inner(i,Some(2));discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[j].position,0);
+        assert_eq!(r.friendly_fire,4);assert_eq!(r.current,i);
+        assert!(r.recent_frames.iter().any(|f| f.text=="Friendly Fire: 4 roll tersisa"));
+        r.roll_inner(i,Some(2));discard_incidental_rewards(&mut r);
+        assert_eq!(r.friendly_fire,3);
+        let current=r.current;
+        r.move_to(current,45,"Gravity");assert_eq!(r.friendly_fire,3);
+        r.end_turn();assert_eq!(r.friendly_fire,3);
+        // A post-roll activation has all its new global rolls available.
+        r.friendly_fire=0;r.apply_item(r.current,"friendly-fire",None);
+        let acquired=r.friendly_fire;assert!((5..=16).contains(&acquired));
+        r.end_turn();assert_eq!(r.friendly_fire,acquired);
     }
     #[test]
     fn friendly_fire_collision_cue_matches_contact_and_victim_movement() {
