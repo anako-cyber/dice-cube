@@ -17,7 +17,7 @@ with sync_playwright() as pw:
                 if kind=='bomb':
                     assert result['centerDx']<2 and result['centerDy']<2 and result['width']<=result['cellWidth']*.83,(w,count,result)
                     if count==1:assert result['width']>result['pawnWidth'],(w,count,result)
-                if kind=='freeze':assert .68<=result['relativeX']<=.9,(w,count,result)
+                if kind=='freeze':assert .60<=result['relativeX']<=.75,(w,count,result)
                 if w==390 and kind=='bomb':p.screenshot(path=str(OUT/('bomb-visible-'+str(count)+'.png')))
                 print('PASS',w,kind,count,result,flush=True)
         # A gift or mine appearing/disappearing must not shift the right-hand

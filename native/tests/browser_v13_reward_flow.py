@@ -181,9 +181,10 @@ with sync_playwright() as pw:
                 trapkind='bomb' if kind=='land-mine' else 'freeze'
                 wait(p,"!!document.querySelector('.trap-placement-flight')&&!!document.querySelector('.board-item."+trapkind+"[data-trap-handoff]')")
                 assert p.evaluate("kind=>{const x=document.querySelector('.board-item.'+kind+'[data-trap-handoff] .board-item-badge');return x&&parseFloat(getComputedStyle(x).fontSize)<=8}",trapkind)
-                # During the crossfade both the fading foreground glyph and the real board glyph
-                # occupy the same measured endpoint, not a left/right jump.
-                assert p.evaluate("kind=>{const f=document.querySelector('.trap-placement-flight'),t=document.querySelector('.board-item.'+kind+'[data-trap-handoff] .board-item-symbol');if(!f||!t)return false;const a=f.getBoundingClientRect(),b=t.getBoundingClientRect();return Math.hypot(a.left+a.width/2-b.left-b.width/2,a.top+a.height/2-b.top-b.height/2)<3}",trapkind)
+                # The foreground clone gives the real tile symbol its position
+                # and exact width/height in midair. The actual symbol then moves
+                # behind the pawn at its final size without any landing growth.
+                assert p.evaluate("kind=>{const f=document.querySelector('.trap-placement-flight'),t=document.querySelector('.board-item.'+kind+'[data-trap-handoff] .board-item-symbol');if(!f||!t)return false;const a=f.getBoundingClientRect(),b=t.getBoundingClientRect();return getComputedStyle(f).visibility==='hidden'&&Math.hypot(a.left+a.width/2-b.left-b.width/2,a.top+a.height/2-b.top-b.height/2)<3&&Math.abs(a.width-b.width)<1.5&&Math.abs(a.height-b.height)<1.5}",trapkind)
                 wait(p,"!document.querySelector('.trap-placement-flight')")
                 selector='#game-board .cell[data-pos="34"] .'+('bomb' if kind=='land-mine' else 'freeze')
                 assert p.locator(selector).get_attribute('data-armed')=='false'
