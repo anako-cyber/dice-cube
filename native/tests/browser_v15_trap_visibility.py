@@ -20,5 +20,16 @@ with sync_playwright() as pw:
                 if kind=='freeze':assert .68<=result['relativeX']<=.9,(w,count,result)
                 if w==390 and kind=='bomb':p.screenshot(path=str(OUT/('bomb-visible-'+str(count)+'.png')))
                 print('PASS',w,kind,count,result,flush=True)
+        # A gift or mine appearing/disappearing must not shift the right-hand
+        # Freeze Trap slot; the crossfade target uses the same grid.
+        positions=[52,45,55,65,75,85]
+        frozen={'positions':positions,'effects':{},'board':{'freezeTraps':{'52':mine(0,False)}}}
+        p.evaluate('qaSetup',frozen)
+        center=lambda:p.evaluate("""()=>{const a=document.querySelector('#game-board .cell[data-pos="52"] .freeze .board-item-symbol').getBoundingClientRect();return [a.left+a.width/2,a.top+a.height/2]}""")
+        before=center()
+        p.evaluate('qaSetup',{**frozen,'board':{**frozen['board'],'bombs':{'52':mine(1,True)},'boxes':[52]}})
+        after=center()
+        assert max(abs(a-b) for a,b in zip(before,after))<1,(w,before,after)
+        print('PASS',w,'Freeze slot stable with other items',flush=True)
         p.close()
     b.close()
