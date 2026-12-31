@@ -4,6 +4,7 @@ Owner and observer use different sessions. Identical server-timed public
 frames exercise the two rendering paths without requiring lucky RNG.
 Existing integration and reward_ack suites cover actual WSS receipt authority.
 """
+from home_setup_navigation import setup_players
 import os,sys,time,base64,io,pathlib
 from PIL import Image,ImageDraw,ImageFont
 from playwright.sync_api import sync_playwright
@@ -39,7 +40,7 @@ with sync_playwright() as pw:
     errors=[]
     for p,name in zip(pages,['Ayu','Bima']):
         p.on('pageerror',lambda e:errors.append(str(e)));p.goto(base);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill(name)
-    a,b=pages;a.locator('#mode-powerups').click();a.locator('#max-players').select_option('2');a.locator('#turn-order-select').select_option('join');a.locator('#create').click();wait(a,"state?.phase==='lobby'")
+    a,b=pages;a.locator('#mode-powerups').click();setup_players(a).locator('#max-players').select_option('2');a.locator('#turn-order-select').select_option('join');a.locator('#create').click();wait(a,"state?.phase==='lobby'")
     b.locator('#join-code').fill(a.evaluate('session.code'));b.locator('#join').click();wait(b,"state?.phase==='lobby'");b.locator('#ready').click();wait(a,"state.players.every(x=>x.ready||x.id===state.hostId)");a.locator('#start').click()
     for p in pages:wait(p,"state?.phase==='pre_roll'")
     actor=a.evaluate('session.playerId')

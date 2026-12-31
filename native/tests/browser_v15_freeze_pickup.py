@@ -1,6 +1,7 @@
 """Frame-by-frame freeze trap pickup: the tile number leaves with the ice.
 Use genuine local game UI and deterministic server snapshots; no test endpoint.
 """
+from home_setup_navigation import setup_players
 import os, time, json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -26,7 +27,7 @@ with sync_playwright() as pw:
   p=b.new_page(viewport={'width':width,'height':844 if width<900 else 900},has_touch=width<900)
   errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
   p.goto(BASE);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu')
-  p.locator('#mode-powerups').click();p.locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click()
+  p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click()
   wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(INIT_JS)
   for clustered in (False,True):
    positions=(53,52,52,52,52,52) if clustered else (53,52,55,64,74,85)

@@ -1,4 +1,5 @@
 """Screenshot/check six actual room pawns in a deterministic same-tile UI fixture."""
+from home_setup_navigation import setup_players
 import os,sys,pathlib,time
 from playwright.sync_api import sync_playwright
 base=sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:8785'
@@ -9,7 +10,7 @@ with sync_playwright() as pw:
  for width,height,kind,dpr in [(1440,900,'desktop',1),(820,900,'tablet',1),(390,844,'mobile',2),(320,844,'small-mobile',2)]:
   p=b.new_page(viewport={'width':width,'height':height},device_scale_factor=dpr,has_touch=width<900)
   errors=[];p.on('pageerror',lambda err:errors.append(str(err)))
-  p.goto(base);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('QA');p.locator('#mode-powerups').click();p.locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click();p.wait_for_selector('#start:enabled');p.locator('#start').click();p.wait_for_selector('#game-board')
+  p.goto(base);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('QA');p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click();p.wait_for_selector('#start:enabled');p.locator('#start').click();p.wait_for_selector('#game-board')
   until=time.monotonic()+8
   while p.evaluate("state.phase==='lobby'") and time.monotonic()<until:p.wait_for_timeout(40)
   p.evaluate("""()=>{busy=true;stopLive();motionPreference='reduced';syncMotionPreference();const n=structuredClone(state);let nick=['Ayu','Bima','Cici','Deni','Eka','Fani'];n.players.forEach((x,i)=>Object.assign(x,{position:55,locked:false,winner:false,departed:false,forfeited:false,shield:i===0?2:0,trapShield:i===1?1:0,freeze:i===2?1:0,extra:0,extraNext:i===3?1:0,profile:{...x.profile,nickname:nick[i]}}));n.phase='pre_roll';n.pending=null;n.motionUntilMs=0;n.currentId=n.players[0].id;n.log=['6 pemain tiba di petak 55','Giliran Ayu'];n.deadline=Math.floor(Date.now()/1000)+30;n.version++;applyState(n);}""")

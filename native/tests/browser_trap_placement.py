@@ -1,6 +1,7 @@
 """Private presentation fixtures in a local real room; actual server policy is unit tested.
 The controlled HTTP rejection here verifies the ordinary UI error handling and item preservation.
 """
+from home_setup_navigation import setup_players
 import os,sys,pathlib,json
 from playwright.sync_api import sync_playwright
 base=sys.argv[1];assert base.startswith('http://127.0.0.1:')
@@ -10,7 +11,7 @@ with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox','--disable-dev-shm-usage'])
  for w in (390,320):
   p=b.new_page(viewport={'width':w,'height':844 if w==390 else 640},has_touch=True);errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
-  p.goto(base);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu');p.locator('#mode-powerups').click();p.locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#turn-order-select').select_option('join');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'")
+  p.goto(base);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu');p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#turn-order-select').select_option('join');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'")
   p.evaluate("""()=>{stopLive();poll=async()=>{};motionPreference='reduced';syncMotionPreference();const n=structuredClone(state),me=n.players.find(p=>p.id===session.playerId);me.position=54;me.shield=1;me.inventory=['land-mine','freeze'];me.inventoryCount=2;n.currentId=me.id;n.phase='pre_roll';n.openingUntilMs=0;n.motionUntilMs=0;n.pending=null;n.version++;applyState(n);openInventoryDetail(0)}""")
   assert p.locator('#item-dialog').is_visible() and 'Petak tidak valid (kepala ular)' in p.locator('#item-use-help').inner_text()
   assert p.locator('#item-use').is_disabled() and p.locator('#item-use').evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(69, 76, 87)'

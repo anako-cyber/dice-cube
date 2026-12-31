@@ -1,4 +1,5 @@
 """Two small transient icons mark the real Swap participants on every layout."""
+from home_setup_navigation import setup_players
 import os,time
 from playwright.sync_api import sync_playwright
 from browser_all_powerups_capture import BASE,INIT_JS,notice,move,scene,wait
@@ -7,7 +8,7 @@ with sync_playwright() as pw:
     for w in (320,390,1440):
         p=b.new_page(viewport={'width':w,'height':844},has_touch=w<900)
         p.goto(BASE);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu')
-        p.locator('#mode-powerups').click();p.locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(INIT_JS)
+        p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(INIT_JS)
         fixture=scene("swap-pair","swap-place","Swap","two real targets",positions=(32,46),events=[notice('swap-place'),move(0,32,46,'Swap',750,pair=True),move(1,46,32,'Swap',750)])
         p.evaluate('qaSetup',fixture);p.evaluate('qaInject',fixture)
         seen=set();deadline=time.monotonic()+10

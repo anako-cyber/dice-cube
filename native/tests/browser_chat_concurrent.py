@@ -1,4 +1,5 @@
 """Real desktop/mobile: chat and gameplay are independently in flight."""
+from home_setup_navigation import setup_players
 import os,sys,time,pathlib
 from playwright.sync_api import sync_playwright
 base=sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:8783'
@@ -19,7 +20,7 @@ with sync_playwright() as pw:
             p.goto(base);p.wait_for_selector('#home-board .cell')
             p.locator('#nickname').fill('Concurrent'+str(i))
             p.evaluate("()=>{motionPreference='full';syncMotionPreference()}")
-        a.locator('#mode-classic').click();a.locator('#max-players').select_option('2');a.locator('#tempo-select').select_option('fast');a.locator('#create').click()
+        a.locator('#mode-classic').click();setup_players(a).locator('#max-players').select_option('2');a.locator('#tempo-select').select_option('fast');a.locator('#create').click()
         wait(a,"state?.phase==='lobby'")
         b.locator('#join-code').fill(a.evaluate('session.code'));b.locator('#join').click();wait(b,"state?.phase==='lobby'")
         b.locator('#ready').click();wait(a,"state.players.every(x=>x.ready||x.id===state.hostId)")

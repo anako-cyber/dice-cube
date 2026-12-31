@@ -1,4 +1,5 @@
 """Real local mystery box: private WSS acknowledgement, one receipt, correct keep."""
+from home_setup_navigation import setup_players
 import os,sys,time
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
@@ -19,7 +20,7 @@ with sync_playwright() as pw:
         page.goto(base,wait_until='networkidle');page.wait_for_selector('#home-board .cell')
         page.locator('#nickname').fill('RewardQA'+str(i))
         page.evaluate("()=>{motionPreference='reduced';syncMotionPreference()}")
-    p.locator('#mode-powerups').click();p.locator('#max-players').select_option('2');p.locator('#tempo-select').select_option('fast')
+    p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('2');p.locator('#tempo-select').select_option('fast')
     p.locator('#create').click();wait(p,"session!==null&&state.phase==='lobby'")
     q.locator('#join-code').fill(p.evaluate('session.code'));q.locator('#join').click();wait(q,"session!==null&&state.phase==='lobby'")
     for page in pages:wait(page,"realtime.ready")

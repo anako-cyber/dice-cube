@@ -1,4 +1,5 @@
 """Two real clients, one authoritative timeline and immediate non-authoritative feedback."""
+from home_setup_navigation import setup_players
 import os,sys,time
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
@@ -35,7 +36,7 @@ with sync_playwright() as pw:
             }""")
             pages.append(page)
         a,b=pages
-        a.locator('#mode-classic').click();a.locator('#max-players').select_option('2');a.locator('#create').click()
+        a.locator('#mode-classic').click();setup_players(a).locator('#max-players').select_option('2');a.locator('#create').click()
         wait(a,"session!==null&&state.phase==='lobby'")
         code=a.evaluate('session.code')
         b.locator('#join-code').fill(code);b.locator('#join').click();wait(b,"session!==null&&state.phase==='lobby'")

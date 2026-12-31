@@ -3,6 +3,7 @@
 Real browser: exercise the actual view-model update, both board and podium,
 nonzero counter, expiry, and reduced motion. Capture browser frames at mobile.
 """
+from home_setup_navigation import setup_players
 import base64,io,os,pathlib,sys,time
 from PIL import Image
 from playwright.sync_api import sync_playwright
@@ -21,7 +22,7 @@ with sync_playwright() as pw:
         p=browser.new_page(viewport={'width':width,'height':900},has_touch=width<900)
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
         p.goto(base);p.wait_for_selector('#home-board .cell')
-        p.locator('#nickname').fill('Ayu');p.locator('#mode-powerups').click();p.locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#create').click()
+        p.locator('#nickname').fill('Ayu');p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#create').click()
         wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'")
         p.evaluate("""()=>{busy=true;stopLive();polling=true;motionPreference='reduced';syncMotionPreference();
           window.freezeFixture=(pos,count)=>{const n=structuredClone(state);n.phase='pre_roll';n.openingUntilMs=0;n.motionUntilMs=0;n.pending=null;n.friendlyFire=0;n.players.forEach((x,i)=>{x.position=i===0?pos:44;x.locked=false;x.winner=false;Object.assign(x,{shield:0,trapShield:0,reverse:0,breakLadder:0,freeze:i===0?count:0,extra:0,extraNext:0,anchor:false,charm:0,heavy:0})});n.version++;applyState(n)};

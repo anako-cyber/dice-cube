@@ -1,4 +1,5 @@
 """Test actual dice settings/material preview and preserve existing cosmetics."""
+from home_setup_navigation import setup_players
 import os,sys,pathlib,io
 from PIL import Image,ImageDraw,ImageFont
 from playwright.sync_api import sync_playwright
@@ -32,7 +33,7 @@ with sync_playwright() as pw:
   for item in ('round','bars','hex','diamond'):
    p.locator('#dice-pips [data-dice-pips='+item+']').click();assert p.evaluate('draftDiceStyle.pips')==item
   p.locator('#dice-settings-reset').click();p.locator('#dice-settings-save').click();assert p.evaluate("JSON.parse(localStorage.getItem('rung-dice-style')).material==='storybook'")
-  p.locator('#mode-classic').click();p.locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#turn-order-select').select_option('join');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'&&!sharedMotionLocked()&&!$('roll').disabled")
+  p.locator('#mode-classic').click();setup_players(p).locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#turn-order-select').select_option('join');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'&&!sharedMotionLocked()&&!$('roll').disabled")
   assert p.locator('#dice').get_attribute('data-die-material')=='storybook';assert p.evaluate("$('dice').querySelectorAll('.die-face').length===6")
   wait(p,"$('toast').classList.contains('hidden')")
   if w==390:p.screenshot(path=str(out/'Dice-Cube-v12-storybook-in-map.png'))

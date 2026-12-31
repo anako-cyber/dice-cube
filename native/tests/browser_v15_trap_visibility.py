@@ -1,4 +1,5 @@
 """A trap placed in an occupied cell remains recognizable, even in a cluster."""
+from home_setup_navigation import setup_players
 import os
 from playwright.sync_api import sync_playwright
 from browser_all_powerups_capture import BASE,OUT,INIT_JS,wait,mine
@@ -7,7 +8,7 @@ with sync_playwright() as pw:
     for w in (320,390,1440):
         p=b.new_page(viewport={'width':w,'height':844},has_touch=w<900)
         p.goto(BASE);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu')
-        p.locator('#mode-powerups').click();p.locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(INIT_JS)
+        p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(INIT_JS)
         single={}
         for kind,field in [('bomb','bombs'),('freeze','freezeTraps')]:
             for count in (1,6):

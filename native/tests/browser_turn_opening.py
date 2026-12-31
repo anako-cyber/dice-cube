@@ -1,5 +1,6 @@
 """V12 real room start, six seats, shared order and opening lock, mobile & desktop.
 GIFs are captured from actual Chromium pages, not fabricated states."""
+from home_setup_navigation import setup_players
 import os,sys,time,pathlib,base64,io
 from PIL import Image
 from playwright.sync_api import sync_playwright
@@ -15,7 +16,7 @@ with sync_playwright() as pw:
     for mode,w,h in [('join',390,844),('random',320,640),('join',1440,900)]:
         a=open_page(b,w,h,'Ayu');g=open_page(b,390,844,'Bima'); errors=[]
         for p in [a,g]:p.on('pageerror',lambda e:errors.append(str(e)))
-        a.locator('#mode-classic').click();a.locator('#max-players').select_option('6');a.locator('#bots').select_option('4');a.locator('#turn-order-select').select_option(mode)
+        a.locator('#mode-classic').click();setup_players(a).locator('#max-players').select_option('6');a.locator('#bots').select_option('4');a.locator('#turn-order-select').select_option(mode)
         if w==390:a.locator('#turn-order-select').scroll_into_view_if_needed();a.screenshot(path=str(folder/'Dice-Cube-v12-turn-order-settings.png'))
         a.locator('#create').click();wait(a,"state?.phase==='lobby'")
         g.locator('#join-code').fill(a.evaluate('session.code'));g.locator('#join').click();wait(g,"state?.phase==='lobby'");wait(a,"state.players.length===6")

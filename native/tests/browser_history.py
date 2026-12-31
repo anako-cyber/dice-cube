@@ -1,4 +1,5 @@
 """Verify chronological history starts at top, follows overflow and respects readers."""
+from home_setup_navigation import setup_players
 import os
 from pathlib import Path
 from urllib.parse import urlparse
@@ -16,7 +17,7 @@ with sync_playwright() as pw:
         page.goto(base, wait_until="networkidle")
         page.wait_for_selector("#home-board .cell")
         page.locator("#mode-classic").click()
-        page.locator("#max-players").select_option("2")
+        setup_players(page).locator("#max-players").select_option("2")
         page.locator("#bots").select_option("1")
         page.locator("#create").click()
         page.locator("#start").wait_for()

@@ -1,6 +1,7 @@
 """Browser regression using Chromium and Playwright. Run after cargo build --locked.
 Optional test dependencies: playwright and Pillow. Uses its own isolated local server.
 """
+from home_setup_navigation import setup_players
 import io, json, os, pathlib, socket, subprocess, time, urllib.request, random
 from PIL import Image
 from playwright.sync_api import sync_playwright, expect
@@ -28,7 +29,7 @@ try:
         page.goto(url)
         expect(page.locator('#server-status')).to_have_text('Rust online')
         page.locator('#nickname').fill('Media QA')
-        page.locator('#max-players').select_option('2')
+        setup_players(page).locator('#max-players').select_option('2')
         page.locator('#bots').select_option('1')
         page.locator('#create').click()
         expect(page.locator('#start')).to_be_enabled()

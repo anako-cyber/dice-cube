@@ -2,6 +2,7 @@
 fade-out status/tiles, attached labels, and single-file start podiums.
 Uses real local game UI and isolated public snapshot fixtures, no test endpoint.
 """
+from home_setup_navigation import setup_players
 import os,sys,time,pathlib
 from playwright.sync_api import sync_playwright
 base=sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:8783'
@@ -18,7 +19,7 @@ with sync_playwright() as pw:
         p=browser.new_page(viewport={'width':width,'height':900 if width>=900 else 844},has_touch=width<900)
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
         p.goto(base);p.wait_for_selector('#home-board .cell')
-        p.locator('#nickname').fill('QA sequence');p.locator('#mode-powerups').click();p.locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'")
+        p.locator('#nickname').fill('QA sequence');p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'")
         p.evaluate("""()=>{
           busy=true;stopLive();motionPreference='reduced';syncMotionPreference();const n=structuredClone(state);
           n.players.forEach((x,i)=>Object.assign(x,{position:10+i*2,locked:false,winner:false,departed:false,forfeited:false,shield:i===0?1:0,trapShield:0,freeze:0,extra:0,extraNext:0}));

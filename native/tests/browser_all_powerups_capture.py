@@ -5,6 +5,7 @@ the ordinary browser rendering path. Fixtures are representative legal outcomes,
 not 16 random production draws and not six separately connected human clients.
 No server test route or gameplay API modifications. Only local loopback allowed.
 """
+from home_setup_navigation import setup_players
 import io
 import json
 import os
@@ -309,7 +310,7 @@ def main():
     errors=[];page.on("pageerror",lambda err:errors.append(str(err)))
     page.goto(BASE);page.wait_for_selector("#home-board .cell")
     page.locator("#nickname").fill("Ayu")
-    page.locator("#mode-powerups").click();page.locator("#max-players").select_option("6")
+    page.locator("#mode-powerups").click();setup_players(page).locator("#max-players").select_option("6")
     page.locator("#bots").select_option("5");page.locator("#create").click()
     wait(page,"state?.phase==='lobby'");page.locator("#start").click()
     wait(page,"state?.phase==='pre_roll'");page.evaluate(INIT_JS)

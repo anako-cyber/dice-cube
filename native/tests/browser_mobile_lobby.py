@@ -1,5 +1,6 @@
 """Real local host/guest lobby, bot slots, drawers, phase/resize transitions.
 Tests the same UI entry paths used by Android; Chromium viewport emulation."""
+from home_setup_navigation import setup_players
 import os,sys,time,pathlib
 from playwright.sync_api import sync_playwright
 base=sys.argv[1]
@@ -24,7 +25,7 @@ with sync_playwright() as pw:
     for p,nick in [(a,'Ayu'),(g,'Bima')]:
         p.on('pageerror',lambda err:errors.append(str(err)))
         p.goto(base);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill(nick)
-    a.locator('#mode-powerups').click();a.locator('#max-players').select_option('6');a.locator('#bots').select_option('4');a.locator('#create').click()
+    a.locator('#mode-powerups').click();setup_players(a).locator('#max-players').select_option('6');a.locator('#bots').select_option('4');a.locator('#create').click()
     wait(a,"state?.phase==='lobby'")
     g.locator('#join-code').fill(a.evaluate('session.code'));g.locator('#join').click()
     wait(g,"state?.phase==='lobby'");wait(a,"state.players.length===6")

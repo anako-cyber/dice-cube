@@ -4,6 +4,7 @@ No test endpoint or artificial state is added to the product. A real local
 room supplies player IDs, profile, layout and map. The test then isolates
 the view model to exercise otherwise stochastic status combinations.
 """
+from home_setup_navigation import setup_players
 import os,sys,time,pathlib
 from playwright.sync_api import sync_playwright
 base=sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:8786'
@@ -21,7 +22,7 @@ with sync_playwright() as pw:
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
         p.goto(base);p.wait_for_selector('#home-board .cell')
         p.locator('#nickname').fill('TestRunner')
-        p.locator('#mode-powerups').click();p.locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click()
+        p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click()
         wait(p,"state?.phase==='lobby'")
         p.locator('#start').click();wait(p,"state.phase!=='lobby'")
         p.evaluate("""()=>{

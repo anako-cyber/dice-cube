@@ -1,5 +1,6 @@
 """Verify anticipation, landing gap, trap transfer and low-row names in actual UI.
 Room created normally; deterministic public frame fixtures isolate rare chains."""
+from home_setup_navigation import setup_players
 import os, sys, time, pathlib, io
 from PIL import Image
 from playwright.sync_api import sync_playwright
@@ -13,7 +14,7 @@ with sync_playwright() as pw:
         p=browser.new_page(viewport={'width':width,'height':900},has_touch=width<900)
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
         p.goto(base);p.wait_for_selector('#home-board .cell')
-        p.locator('#nickname').fill('Player');p.locator('#mode-powerups').click();p.locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#create').click()
+        p.locator('#nickname').fill('Player');p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#create').click()
         wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'")
         p.evaluate("""()=>{
           busy=true;stopLive();window.actor=state.players[0].id;window.other=state.players[1].id;

@@ -1,6 +1,7 @@
 """V15 Keep -> inspect -> Use: real UI + deterministic receipt/landing fixtures.
 The older multiplayer suites independently exercise real server actions/privacy.
 """
+from home_setup_navigation import setup_players
 import base64,io,os,time
 from pathlib import Path
 from PIL import Image
@@ -21,7 +22,7 @@ with sync_playwright() as pw:
         p=browser.new_page(viewport={'width':w,'height':844},has_touch=w<900,device_scale_factor=1)
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
         p.goto(BASE);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu')
-        p.locator('#mode-powerups').click();p.locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#create').click()
+        p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#create').click()
         wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(INIT_JS)
         p.evaluate("""()=>{const n=structuredClone(state);n.players.sort((a,b)=>Number(b.id===session.playerId)-Number(a.id===session.playerId));n.version++;applyState(n);
         window.trace=[];new MutationObserver(es=>{for(const e of es)for(const n of e.addedNodes){if(n.nodeType!==1)continue;for(const sel of ['.reward-use-reveal','.reward-use-badge-flight','.effect-transfer','.trap-placement-flight','.power-accent'])for(const x of [n,...n.querySelectorAll(sel)].filter(x=>x.matches(sel)))trace.push([sel,x.dataset.item])}}).observe(document.body,{subtree:true,childList:true})}""")

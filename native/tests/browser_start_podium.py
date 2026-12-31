@@ -1,6 +1,7 @@
 """Local visual fixture: a middle Hardcore pawn hops off the start podium,
 remaining podium identities hop into the vacancy, and the rail survives other
 snapshot updates. A returning pawn reserves its original seat until landing."""
+from home_setup_navigation import setup_players
 import os,time,sys,pathlib
 from playwright.sync_api import sync_playwright
 base=sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:8788'
@@ -18,7 +19,7 @@ with sync_playwright() as pw:
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
         p.goto(base);p.wait_for_selector('#home-board .cell')
         p.locator('#nickname').fill('Podium QA');p.locator('#mode-classic').click()
-        p.locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click()
+        setup_players(p).locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click()
         wait(p,"state?.phase==='lobby'")
         p.locator('#start').click();wait(p,"state.phase!=='lobby'")
         p.evaluate("""()=>{

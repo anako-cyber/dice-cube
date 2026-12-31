@@ -1,4 +1,5 @@
 """Local browser regression: instant visual roll, delayed authority, rejection & wait cue."""
+from home_setup_navigation import setup_players
 import os, sys, time
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
@@ -29,7 +30,7 @@ with sync_playwright() as pw:
         p=browser.new_page(viewport={'width':width,'height':900 if width>700 else 844},has_touch=width<700)
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
         p.goto(base,wait_until='networkidle');p.wait_for_selector('#home-board .cell')
-        p.locator('#mode-classic').click();p.locator('#max-players').select_option('2');p.locator('#bots').select_option('1')
+        p.locator('#mode-classic').click();setup_players(p).locator('#max-players').select_option('2');p.locator('#bots').select_option('1')
         p.locator('#create').click();wait(p,"session!==null&&state?.phase==='lobby'")
         p.locator('#start').click();wait(p,"state?.phase==='pre_roll'")
         # If the bot starts, let it auto-roll. This is a real local server.

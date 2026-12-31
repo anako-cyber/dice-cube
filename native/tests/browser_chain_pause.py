@@ -2,6 +2,7 @@
 Uses authoritative frame timings equivalent to the Rust chain unit test.
 Captures actual compositor frames with measured durations, NOT sped-up GIFs.
 """
+from home_setup_navigation import setup_players
 import base64,io,os,pathlib,sys,time,json,math
 from PIL import Image,ImageSequence
 from playwright.sync_api import sync_playwright
@@ -28,7 +29,7 @@ with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox','--disable-dev-shm-usage']);report=[]
  for width in map(int,os.environ.get('QA_WIDTHS','390,320,1440').split(',')):
   h=844 if width<900 else 900;p=b.new_page(viewport={'width':width,'height':h},has_touch=width<900);errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
-  p.goto(base);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu');p.locator('#mode-powerups').click();p.locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#turn-order-select').select_option('join');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(init)
+  p.goto(base);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu');p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#turn-order-select').select_option('join');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(init)
   for key in os.environ.get('QA_SCENES','dice-ular,dice-tangga,gravity-tangga,bom-tangga,shield').split(','):
    if key=='dice-ular':
     p.evaluate("chainSetup(52)");stages=[dict(move='dice',from_=52,to=54,text='Ayu: 52 → 54 (dice)',d=720,gap=150),dict(move='Ular',from_=54,to=34,text='Ayu: 54 → 34 (Ular)',d=1280,gap=340)]

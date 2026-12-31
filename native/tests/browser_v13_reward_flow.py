@@ -4,6 +4,7 @@ No production test endpoint. A real local room gives valid player identities
 and board geometry; deterministic public/owner views isolate the animation.
 Existing real WSS reward tests continue to cover authority and privacy.
 """
+from home_setup_navigation import setup_players
 import os,sys,time,base64,io,pathlib
 from PIL import Image
 from playwright.sync_api import sync_playwright
@@ -40,7 +41,7 @@ with sync_playwright() as pw:
         p=b.new_page(viewport={'width':width,'height':844 if width<900 else 900},has_touch=width<900)
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
         p.goto(base);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu')
-        p.locator('#mode-powerups').click();p.locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#create').click()
+        p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#create').click()
         wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'")
         p.evaluate("""()=>{busy=true;stopLive();polling=true;motionPreference='reduced';syncMotionPreference();
           const n=structuredClone(state);Object.assign(n,{phase:'pre_roll',openingUntilMs:0,motionUntilMs:0,pending:null,boxes:[],bombs:{},freezeTraps:{}});

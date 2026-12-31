@@ -1481,3 +1481,89 @@ body:has(#home:not(.hidden)) .brand span:not(.logo){display:none}
  #home .game-home-hero{min-height:calc(100svh - 98px)}
  #home .home-cover-art{height:clamp(190px,55vw,300px)}
 }
+
+/* Tabbed match setup: keep the original form inputs mounted and preserve
+   validation/preset logic. Only the middle area scrolls, never the action. */
+#home .game-setup{
+ display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"head" "tabs" "body" "foot";
+ grid-template-rows:auto auto minmax(0,1fr) auto;align-items:stretch;gap:0;
+ height:clamp(500px,calc(100svh - 115px),650px);min-height:0;max-height:none;
+ overflow:hidden;padding:0;background:#17231f;border-color:#526e50
+}
+#home .game-setup .setup-heading{grid-area:head;margin:0;padding:17px 18px 12px;align-items:center}
+#home .setup-heading h2{font-size:1.55rem;margin:3px 0}
+#home .setup-heading p{font-size:.78rem;color:#b9c4b7}
+#home .setup-back{color:#d5d8bd;border:1px solid #526b50;background:#283c30;padding:8px 10px;font-size:.76rem;min-height:36px}
+#home .setup-tabs{grid-area:tabs;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;padding:4px;margin:0 14px;background:#111e1a;border:1px solid #3d5141;border-radius:11px}
+#home .setup-tabs button{border:1px solid transparent;background:transparent;color:#c7d3c3;font-size:.87rem;font-weight:750;min-height:42px;border-radius:8px;padding:8px 5px;box-shadow:none}
+#home .setup-tabs button.selected{background:#e9ca83;color:#3c2b18;border-color:#f4dc9f;box-shadow:0 2px 0 #957142}
+#home .setup-tab-body{grid-area:body;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:4px 18px 13px;scrollbar-width:thin;scrollbar-color:#78946d #17231f}
+#home .setup-pane.hidden{display:none!important}
+#home .setup-tab-body .setup-section{padding:11px 0 0;margin:11px 0 0;border:0;border-top:1px solid #3a5142}
+#home .setup-tab-body .setup-section:first-child{padding-top:10px;margin-top:0;border-top:0}
+#home .setup-tab-body .arena-picker{border-left:0;padding-left:0}
+#home .setup-tab-body .section-label h3{color:#f1e8cc}
+#home .setup-tab-body .mode-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#home .setup-tab-body .mode-card{min-height:48px;padding:7px 9px}
+#home .setup-tab-body .map-preset-list{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#home .setup-tab-body .map-preset{min-height:44px;padding:6px;gap:6px}
+#home .setup-tab-body .preset-icon{width:26px;height:26px}
+#home .setup-tab-body .random-controls{margin-top:9px;padding:8px;background:#252c23;border-color:#615f43}
+#home .setup-tab-body .random-map-btn{min-height:42px}
+#home .setup-tab-body .level-summary{margin-top:2px}
+#home .setup-tab-body .setup-players label,#home .setup-tab-body .setup-preset-section label{margin-top:12px}
+#home .setup-tab-body .match-fields label{margin:0}
+#home .setup-tab-body .setup-explainer{font-size:.78rem;color:#b9c4b7;margin:0 0 9px}
+#home .setup-tab-body .toggle{min-height:48px;border-color:#3a5142}
+#home .setup-tab-body .advanced-rules-section .toggle small{font-size:.71rem}
+#home .setup-tab-body .preset-tools{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#home .setup-footer{grid-area:foot;display:grid;grid-template-columns:minmax(0,1fr) minmax(115px,.85fr);align-items:center;gap:12px;margin:0;padding:12px 18px 14px;background:#192c23;border-top:1px solid #557052;box-shadow:0 -5px 15px #0c161c44;z-index:1}
+#home .setup-selection{display:grid;gap:4px;min-width:0}
+#home .setup-selection strong{font-size:.87rem;color:#f2e4bd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#home .setup-selection small{font-size:.68rem;color:#b7c6b2;line-height:1.25}
+#home .setup-footer #create{min-height:46px;justify-content:center;gap:9px}
+#home #home-game-setup{scroll-margin-top:78px}
+@media(max-width:1000px){
+ #home .setup-tab-body .map-preset-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:740px){
+ #home .game-setup{height:calc(100svh - 85px);max-height:660px;min-height:350px}
+ #home .game-setup .setup-heading{padding:12px 13px 9px}
+ #home .setup-heading h2{font-size:1.33rem}
+ #home .setup-heading p{font-size:.73rem}
+ #home .setup-tabs{margin:0 10px}
+ #home .setup-tabs button{min-height:39px;font-size:.82rem}
+ #home .setup-tab-body{padding:3px 12px 10px}
+ #home .setup-tab-body .setup-section{margin-top:8px;padding-top:8px}
+ #home .setup-tab-body .section-label{margin-bottom:6px}
+ #home .setup-tab-body .map-preset{min-height:43px}
+ #home .setup-tab-body .random-map-btn{min-height:43px}
+ #home .setup-tab-body .mode-card small{font-size:.67rem}
+ #home .setup-footer{padding:9px 12px 11px;gap:7px}
+ #home .setup-selection small{font-size:.65rem}
+ #home #home-game-setup{scroll-margin-top:70px}
+}
+@media(max-width:360px){
+ #home .game-setup{height:calc(100svh - 108px)}
+ #home #home-game-setup{scroll-margin-top:96px}
+ #home .setup-tab-body .mode-card{min-height:44px}
+ #home .setup-tab-body .preset-icon{width:22px;height:22px}
+}
+#home .home-random-details{margin-top:8px;padding:0!important;border:1px solid #615f43;border-radius:10px}
+#home .home-random-details summary{display:flex;align-items:center;gap:8px;list-style:none;padding:8px 10px;min-height:44px;color:#ebdfbd}
+#home .home-random-details summary::-webkit-details-marker{display:none}
+#home .home-random-details summary>span:nth-child(2){display:grid;gap:2px;flex:1;min-width:0}
+#home .home-random-details summary b{font-size:.8rem}
+#home .home-random-details summary small{font-size:.67rem;color:#c3b797}
+#home .home-random-details summary .random-symbol{width:28px;height:28px;font-size:1.15rem}
+#home .home-random-details .random-chevron{font-size:1.2rem;color:#e6c887;transition:transform .15s}
+#home .home-random-details[open] .random-chevron{transform:rotate(180deg)}
+#home .random-detail-body{padding:0 8px 8px}
+#home .setup-field-note{font-size:.72rem;color:#aebfb0;line-height:1.45;margin:10px 0 0}
+#home .setup-tab-body .advanced-rules-section .toggle{padding:7px 0}
+#home .setup-tab-body .advanced-rules-section .details-content{padding:0}
+#home .setup-tab-body .advanced-rules-section .setup-explainer{margin-bottom:0}
+#home .setup-tab-body{overflow-anchor:none}
+#home .random-detail-body .random-map-btn{margin-top:7px;min-height:39px;padding:6px 8px;justify-content:space-between}
+#home .random-detail-body .random-map-btn>span:first-child{flex:1;min-width:0;text-align:left}
+#home .random-detail-body .random-map-btn .random-action{flex:none;padding:5px 10px}

@@ -4,6 +4,7 @@ Deterministic legal snapshots exercise the existing server-ack path and shared
 presentation functions; never production RNG or a hidden gameplay API. The
 real multiplayer receipt tests separately verify acknowledgement privacy.
 """
+from home_setup_navigation import setup_players
 import base64, copy, io, json, os, time
 from pathlib import Path
 from PIL import Image
@@ -71,7 +72,7 @@ with sync_playwright() as pw:
     p=browser.new_page(viewport={'width':390,'height':844},has_touch=True,device_scale_factor=1)
     errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
     p.goto(BASE);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu')
-    p.locator('#mode-powerups').click();p.locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(INIT_JS)
+    p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(INIT_JS)
     # The real owner's seat is not necessarily first after randomized turn
     # ordering. Align fixture actor 0 with this browser's private receipt.
     p.evaluate("""()=>{const n=structuredClone(state);n.players.sort((a,b)=>Number(b.id===session.playerId)-Number(a.id===session.playerId));n.version++;applyState(n);$('toast').classList.add('hidden')}""")

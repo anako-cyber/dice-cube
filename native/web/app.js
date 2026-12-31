@@ -148,10 +148,27 @@ function syncRoomClass(){
  syncLobbyDock(active,lobby);
 }
 
-function setTab(tab){if(session&&tab!=='play'){toast('Keluar dari room dahulu untuk membuka fitur lain.');return false}selectedTab=tab;document.querySelectorAll('nav button').forEach(b=>{const locked=!!session&&b.dataset.tab!=='play';b.disabled=locked;b.title=locked?'Keluar dari room dahulu':'';b.classList.toggle('navactive',b.dataset.tab===tab);if(b.dataset.tab===tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});$('home').classList.toggle('hidden',tab!=='play'||!!session||!!inviteCode);$('invite-screen').classList.toggle('hidden',tab!=='play'||!!session||!inviteCode);$('room-screen').classList.toggle('hidden',tab!=='play'||!session);$('editor-screen').classList.toggle('hidden',tab!=='editor');$('codex-screen').classList.toggle('hidden',tab!=='codex');$('guide-screen').classList.toggle('hidden',tab!=='guide');if(tab==='editor')previewEditor();if(tab!=='play'){const r=boardCache.get($('game-board'));if(r?.layer)cancelMotion(r,true)}syncRoomClass();window.scrollTo(0,0)}
+function setTab(tab){if(session&&tab!=='play'){toast('Keluar dari room dahulu untuk membuka fitur lain.');return false}selectedTab=tab;document.querySelectorAll('nav button').forEach(b=>{const locked=!!session&&b.dataset.tab!=='play';b.disabled=locked;b.title=locked?'Keluar dari room dahulu':'';b.classList.toggle('navactive',b.dataset.tab===tab);if(b.dataset.tab===tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});$('home').classList.toggle('hidden',tab!=='play'||!!session||!!inviteCode);$('invite-screen').classList.toggle('hidden',tab!=='play'||!!session||!inviteCode);$('room-screen').classList.toggle('hidden',tab!=='play'||!session);$('editor-screen').classList.toggle('hidden',tab!=='editor');$('codex-screen').classList.toggle('hidden',tab!=='codex');$('guide-screen').classList.toggle('hidden',tab!=='guide');if(tab==='play'&&!session&&!inviteCode)chooseSetupTab('arena');if(tab==='editor')previewEditor();if(tab!=='play'){const r=boardCache.get($('game-board'));if(r?.layer)cancelMotion(r,true)}syncRoomClass();window.scrollTo(0,0)}
 function option(el,value,label=value){const op=E('option',null,label);op.value=value;el.append(op)}
 function setMode(mode){roomMode=mode;$('mode-classic').setAttribute('aria-pressed',String(mode==='classic'));$('mode-powerups').setAttribute('aria-pressed',String(mode==='powerups'));$('mode-classic').classList.toggle('selected',mode==='classic');$('mode-powerups').classList.toggle('selected',mode==='powerups');$('power-options').classList.toggle('hidden',mode==='classic');$('bomb-limit-label').classList.toggle('hidden',!$('bomb-opt').checked);if(config&&$('map-select').value)renderHomeBoard()}
-function refreshBots(){const max=+$('max-players').value,old=+$('bots').value||0;$('bots').replaceChildren();option($('bots'),0,'0 — Tanpa bot');for(let i=1;i<max;i++)option($('bots'),i,i+' bot');$('bots').value=Math.min(old,max-1)}
+const SETUP_TABS=['arena','players','advanced'];
+function chooseSetupTab(tab,focus=false,keepVisible=false){
+ if(!SETUP_TABS.includes(tab))return;
+ for(const key of SETUP_TABS){const active=key===tab,b=$('setup-tab-'+key);b.classList.toggle('selected',active);b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;$('setup-pane-'+key).classList.toggle('hidden',!active)}
+ $('setup-tab-body').scrollTop=0;
+ if(focus)$('setup-tab-'+tab).focus({preventScroll:true});
+ if(keepVisible){
+  const panel=$('home-game-setup'),r=panel.getBoundingClientRect(),bar=document.querySelector('.topbar').getBoundingClientRect();
+  if(r.top<bar.bottom||r.bottom>innerHeight)panel.scrollIntoView({behavior:'instant',block:'start'});
+ }
+}
+function updateSetupSummary(){
+ if(!config||!$('map-select').value)return;
+ const map=selectedMap(),max=+$('max-players').value,bots=+$('bots').value||0;
+ $('setup-summary-map').textContent=map.name;
+ $('setup-summary-rules').textContent=(roomMode==='powerups'?'Power Ups':'Classic')+' · '+max+' pemain'+(bots?' · '+bots+' bot':'');
+}
+function refreshBots(){const max=+$('max-players').value,old=+$('bots').value||0;$('bots').replaceChildren();option($('bots'),0,'Tanpa bot');for(let i=1;i<max;i++)option($('bots'),i,i+' bot');$('bots').value=Math.min(old,max-1);updateSetupSummary()}
 const mapIcons={'emerald-meadow':'🌿','jungle-ruins':'🏛️','frozen-peaks':'❄️','neon-district':'✦','volcanic-forge':'🌋'};
 function refreshMaps(){const old=$('map-select').value;$('map-select').replaceChildren();for(const m of roomMaps())option($('map-select'),m.id,m.name+' · '+m.difficulty);if(roomMaps().some(m=>m.id===old))$('map-select').value=old;renderMapPresets();renderHomeBoard()}
 const LEVELS={easy:{label:'Easy',factor:1},medium:{label:'Medium',factor:2},hard:{label:'Hard',factor:3},very_hard:{label:'Very Hard',factor:4},extreme:{label:'Extreme',factor:5}};
@@ -181,6 +198,7 @@ function previewArena(map,mode=roomMode){
 function renderHomeBoard(){
  const m=selectedMap();board($('home-board'),m,[],previewArena(m));
  $('home-map-label').textContent=m.name+' / '+levelLabel(m.difficulty);updatePresetSelection(m);
+ updateSetupSummary();
  const levelled=m.id.startsWith('random-')||m.difficulty.startsWith('custom-');
  $('map-summary').textContent=(levelled?levelLabel(m.difficulty)+' · ':'')+m.name+' · '+Object.keys(m.snakes).length+' ular · '+Object.keys(m.ladders).length+' tangga'+(levelled?(roomMode==='powerups'?' · '+(m.startingMines||[]).length+' bom · '+(m.startingFreezeTraps||[]).length+' freeze':' · Classic tanpa jebakan'):'');
 }
@@ -2650,9 +2668,16 @@ function bind(){
  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{if(motionPreference==='auto'){syncMotionPreference();if(gameMotionReduced()){stopRollAnticipation();const r=boardCache.get($('game-board'));if(r?.running)cancelMotion(r,true);refreshMotionControls()}}});
  document.addEventListener('keydown',handleRollShortcut);
  // Landing shortcuts use the existing form and its validation, not duplicate actions.
+ for(const key of SETUP_TABS){
+  const tab=$('setup-tab-'+key);
+  tab.onclick=()=>chooseSetupTab(key,false,true);
+  tab.onkeydown=event=>{const i=SETUP_TABS.indexOf(key),next=event.key==='ArrowRight'?SETUP_TABS[(i+1)%3]:event.key==='ArrowLeft'?SETUP_TABS[(i+2)%3]:event.key==='Home'?SETUP_TABS[0]:event.key==='End'?SETUP_TABS[2]:null;if(next){event.preventDefault();chooseSetupTab(next,true,true)}};
+ }
+ $('bots').addEventListener('change',updateSetupSummary);
+ $('setup-home-back').onclick=()=>window.scrollTo({top:0,behavior:reducedMotion()?'instant':'smooth'});
  const jumpHome=(id,field)=>{const target=$(id);target.scrollIntoView({behavior:reducedMotion()?'instant':'smooth',block:'start'});if(field)$(field).focus({preventScroll:true})};
- $('home-quick-solo').onclick=()=>{refreshBots();$('bots').value=String(+$('max-players').value-1);jumpHome('home-game-setup')};
- $('home-quick-create').onclick=()=>{$('bots').value='0';jumpHome('home-game-setup')};
+ $('home-quick-solo').onclick=()=>{refreshBots();$('bots').value=String(+$('max-players').value-1);updateSetupSummary();chooseSetupTab('arena');jumpHome('home-game-setup')};
+ $('home-quick-create').onclick=()=>{$('bots').value='0';updateSetupSummary();chooseSetupTab('arena');jumpHome('home-game-setup')};
  $('home-quick-join').onclick=()=>jumpHome('home-join-panel','join-code');
  $('home-quick-profile').onclick=()=>jumpHome('home-profile-panel','nickname');
  $('home-quick-dice').onclick=openDiceSettings;
