@@ -1,4 +1,4 @@
-//! Edge request adapter using the V8 authoritative game engine.
+//! Edge request adapter using the synchronized authoritative game engine.
 use crate::{
     arena::{prepare_custom_map, random_arena, ArenaRequest},
     chat_media::{media_bytes, ROOM_MEDIA_BYTES},
@@ -112,6 +112,7 @@ enum Action {
     ClearInventory {},
     Decision { choice: String },
     Leave {},
+    Continue {},
     Rematch {},
     Chat { text: String },
     Emote { name: String },
@@ -128,7 +129,7 @@ fn success(room: &Room, i: usize) -> Value {
     json!({"playerId":room.players[i].id,"state":room.snapshot_for(&room.players[i].id)})
 }
 fn config() -> Value {
-    json!({"maps":maps(),"powerups":serde_json::from_str::<Value>(include_str!("../powerups.json")).expect("bundled powerups"),"avatars":AVATARS,"colors":COLORS,"shapes":SHAPES,"emotes":EMOTES})
+    json!({"maps":maps(),"powerups":serde_json::from_str::<Value>(include_str!("../powerups.json")).expect("bundled powerups"),"avatars":AVATARS,"colors":COLORS,"shapes":SHAPES,"emotes":EMOTES,"realtime":"polling-v1"})
 }
 fn validate(body: Value) -> Api {
     let mut req: MapReq = parse(body)?;
@@ -263,46 +264,47 @@ fn action(context: ActionContext<'_>) -> Api {
         return Err(bad("Action ID tidak valid"));
     }
     let t = now();
+    let is_chat = matches!(&req.action, Action::Chat { .. } | Action::Emote { .. } | Action::Media { .. });
     {
         let p = &mut room.players[i];
-        p.rate.retain(|x| t.saturating_sub(*x) < 10);
-        if p.rate.len() >= 20 {
+        let rate = if is_chat { &mut p.chat_rate } else { &mut p.rate };
+        rate.retain(|x| t.saturating_sub(*x) < 10);
+        if rate.len() >= 20 {
             return Err(fail(429, "Terlalu banyak aksi; coba lagi"));
         }
-        p.rate.push_back(t);
+        rate.push_back(t);
     }
-    if room.players[i].action_ids.contains(&req.action_id) {
+    if room.players[i].action_ids.contains(&req.action_id) || room.players[i].chat_action_ids.contains(&req.action_id) {
         return Ok(success(room, i));
     }
-    let is_chat = matches!(
-        &req.action,
-        Action::Chat { .. } | Action::Emote { .. } | Action::Media { .. }
-    );
-    if req.match_id != room.match_id || (!is_chat && req.version != room.version) {
+    if req.match_id != room.match_id || (!is_chat && !(room.gameplay_version..=room.version).contains(&req.version)) {
         return Err(fail(409, "State berubah, sinkronkan dan coba kembali"));
+    }
+    if room.motion_until_ms > now_ms() && matches!(&req.action, Action::Roll {} | Action::UseItem { .. } | Action::Decision { .. } | Action::ClearInventory {} | Action::Continue {} | Action::Rematch {}) {
+        return Err(fail(409, "Gerakan masih berlangsung; tunggu sampai selesai"));
     }
     let id = room.players[i].id.clone();
     let mut leave = false;
+    let mut receipt: Option<RewardReceipt> = None;
     match req.action {
         Action::Ready { ready } => {
             if room.phase != "lobby" {
                 return Err(bad("Ready hanya di lobby"));
             }
-            room.players[i].ready = ready;
-            room.note(format!(
-                "{} {}",
-                room.players[i].profile.nickname,
-                if ready { "ready" } else { "belum ready" }
-            ));
+            if room.players[i].id == room.host_id { return Err(bad("Host tidak perlu Ready")); }
+            if !ready { return Err(bad("Ready tidak bisa dibatalkan; status dikunci sampai match dimulai")); }
+            if !room.players[i].ready {
+                room.players[i].ready = true;
+                room.note(format!("{} ready", room.players[i].profile.nickname));
+            }
         }
         Action::UpdateProfile { mut profile } => {
             if room.phase != "lobby" {
                 return Err(bad("Profil dikunci setelah start"));
             }
             profile.validate().map_err(bad)?;
-            room.check_profile(&profile, Some(i)).map_err(bad)?;
+            room.assign_profile(&mut profile, Some(i)).map_err(bad)?;
             room.players[i].profile = profile;
-            room.players[i].ready = false;
             room.note("Profil diperbarui".into());
         }
         Action::Start {} => room.start(i).map_err(bad)?,
@@ -316,13 +318,14 @@ fn action(context: ActionContext<'_>) -> Api {
             room.leave(j);
         }
         Action::Roll {} => room.roll(i).map_err(bad)?,
-        Action::UseItem { slot } => room.use_inventory(i, slot).map_err(bad)?,
+        Action::UseItem { slot } => receipt = Some(room.use_inventory(i, slot).map_err(bad)?),
         Action::ClearInventory {} => room.clear_inventory(i).map_err(bad)?,
-        Action::Decision { choice } => room.decide(i, &choice).map_err(bad)?,
+        Action::Decision { choice } => receipt = Some(room.decide(i, &choice).map_err(bad)?),
         Action::Leave {} => {
             room.leave(i);
             leave = true;
         }
+        Action::Continue {} => room.continue_match(i).map_err(bad)?,
         Action::Rematch {} => room.rematch(i).map_err(bad)?,
         Action::Chat { text } => {
             let text = text.trim().to_string();
@@ -372,11 +375,21 @@ fn action(context: ActionContext<'_>) -> Api {
     // The start operation can shuffle indexes; use the stable player ID again.
     let ix = room.idx(&id).ok_or_else(|| bad("Pemain sudah tidak ada"))?;
     let p = &mut room.players[ix];
-    p.action_ids.push_back(req.action_id);
-    while p.action_ids.len() > 128 {
-        p.action_ids.pop_front();
-    }
-    Ok(success(room, ix))
+    let ids = if is_chat { &mut p.chat_action_ids } else { p.action_receipt = receipt.clone(); &mut p.action_ids };
+    ids.push_back(req.action_id);
+    while ids.len() > 128 { ids.pop_front(); }
+    let mut result = success(room, ix);
+    if let Some(receipt) = receipt { result["rewardReceipt"] = json!(receipt); }
+    Ok(result)
+}
+
+fn invite(room: &Room) -> Value {
+    if room.human_members() == 0 { return json!({"status":"closed"}); }
+    let mut members = room.players.iter().filter(|p|p.member()).collect::<Vec<_>>();
+    members.sort_by_key(|p|(p.id != room.host_id,p.join_order));
+    let roster=members.iter().map(|p|json!({"nickname":p.profile.nickname,"avatar":p.profile.avatar,"color":p.profile.color,"shape":p.profile.shape,"bot":p.bot,"host":p.id==room.host_id})).collect::<Vec<_>>();
+    let phase = match room.phase.as_str() { "lobby"=>"lobby", "game_over"=>"ended", _=>"playing" };
+    json!({"status":room.admission_status(),"room":{"mapName":room.map.name,"mode":room.settings.mode,"phase":phase,"maxPlayers":room.settings.max_players,"occupiedSlots":members.len(),"availableSlots":usize::from(room.settings.max_players).saturating_sub(members.len()),"players":roster}})
 }
 
 fn room_request(req: Request) -> Reply {
@@ -386,6 +399,7 @@ fn room_request(req: Request) -> Reply {
     let Ok(mut state) = serde_json::from_str::<StoredRoom>(&stored) else {
         return Reply::result(Err(fail(500, "State tidak valid")));
     };
+    state.room.migrate_legacy();
     let before_version = state.room.version;
     let before_touch = state.room.touched;
     let mut upload = None;
@@ -393,6 +407,7 @@ fn room_request(req: Request) -> Reply {
     let mut mime = None;
     let result = (|| -> Api {
         let room = &mut state.room;
+        if req.op == "invite" { return Ok(invite(room)); }
         if req.op == "join" {
             return join(room, req.body);
         }
@@ -457,9 +472,24 @@ fn room_request(req: Request) -> Reply {
             || req.op == "action"
             || req.op == "join")
     {
-        match serde_json::to_string(&state) {
-            Ok(value) if value.len() <= 1_750_000 => reply.stored = Some(value),
-            _ => return Reply::result(Err(fail(507, "Batas penyimpanan room tercapai"))),
+        // Motion-enabled frames are larger than legacy frames. Keep the
+        // recent presentation ring intact and sacrifice only capped historical
+        // replay before rejecting a legitimate move for D1 size.
+        loop {
+            match serde_json::to_string(&state) {
+                Ok(value) if value.len() <= 1_750_000 => {
+                    reply.stored = Some(value);
+                    if reply.body.get("state").is_some() {
+                        reply.body["state"]["replayCount"] = json!(state.room.replay.len());
+                    }
+                    break;
+                }
+                Ok(_) if !state.room.replay.is_empty() => {
+                    let keep = state.room.replay.len().saturating_sub(64);
+                    state.room.replay.truncate(keep);
+                }
+                _ => return Reply::result(Err(fail(507, "Batas penyimpanan room tercapai"))),
+            }
         }
         reply.upload = upload;
         reply.removed = removed;
@@ -473,7 +503,7 @@ pub fn dispatch(req: Request) -> Reply {
         "random" => Reply::result(random(req.body)),
         "validate" => Reply::result(validate(req.body)),
         "create" => create(req),
-        "join" | "state" | "action" | "replay" | "media" => room_request(req),
+        "join" | "state" | "action" | "replay" | "media" | "invite" => room_request(req),
         _ => Reply::result(Err(fail(404, "Endpoint tidak dikenal"))),
     }
 }

@@ -7,7 +7,7 @@ mod engine;
 #[link(wasm_import_module = "env")]
 extern "C" {
     fn rung_random(ptr: *mut u8, length: usize);
-    fn rung_now() -> u32;
+    fn rung_now_ms() -> f64;
 }
 #[cfg(target_arch = "wasm32")]
 fn browser_random(buffer: &mut [u8]) -> Result<(), getrandom::Error> {

@@ -16,7 +16,7 @@ function makeRust(module){
  const enc=new TextEncoder(),dec=new TextDecoder();
  return req=>{
   if(!instance){
-   instance=new WebAssembly.Instance(module,{env:{rung_now:seconds,rung_random:(pointer,length)=>{
+   instance=new WebAssembly.Instance(module,{env:{rung_now_ms:()=>Date.now(),rung_random:(pointer,length)=>{
     const bytes=new Uint8Array(instance.exports.memory.buffer,pointer,length);
     for(let start=0;start<length;start+=65536)crypto.getRandomValues(bytes.subarray(start,Math.min(start+65536,length)));
    }}});
@@ -98,19 +98,20 @@ export function makeWorker(module,assets,expiresAt){
     }
     return error('Server room sedang penuh',429)
    }
-   const match=/^\/api\/(join|state|action|replay|media)\/([0-9a-fA-F]{6})(?:\/([0-9a-f]{32}))?$/.exec(path);
+   const match=/^\/api\/(join|state|action|replay|media|invite)\/([0-9a-fA-F]{6})(?:\/([0-9a-f]{32}))?$/.exec(path);
    if(!match)return error('Endpoint tidak ditemukan',404);
    const op=match[1],code=match[2].toUpperCase(),mediaId=match[3]||null;
    if((op==='join'||op==='action')?method!=='POST':method!=='GET')return error('Method tidak valid',405);
    if((op==='media')!==!!mediaId)return error('Endpoint tidak ditemukan',404);
    const token=req.headers.get('authorization')?.match(/^Bearer ([0-9a-f]{32})$/)?.[1]||null;
-   if(op!=='join'&&!token)return error('Session tidak valid',401);
+   if(!['join','invite'].includes(op)&&!token)return error('Session tidak valid',401);
+   if(op==='invite'&&!await rate(env.DB,'invite',900))return error('Tunggu sebelum cek undangan lagi',429);
    if(op==='join'&&!await rate(env.DB,'join',200))return error('Terlalu banyak percobaan join',429);
    const body=method==='POST'?await readBody(req,op==='action'?MAX_ACTION_BODY:MAX_SMALL_BODY):null;
    const sinceValue=url.searchParams.get('since'),since=sinceValue!==null&&/^\d{1,16}$/.test(sinceValue)?Number(sinceValue):null;
    for(let attempt=0;attempt<5;attempt++){
     const row=await env.DB.prepare('SELECT revision,state,touched FROM rooms WHERE code=? AND touched>=?').bind(code,seconds()-3600).first();
-    if(!row)return error('Room tidak ditemukan atau kedaluwarsa',404);
+    if(!row)return op==='invite'?json({status:'missing'}):error('Room tidak ditemukan atau kedaluwarsa',404);
     const r=run({op,stored:row.state,token,body,since,mediaId});
     if(r.status!==200)return reply(r);
     const key=r.upload?code+'/'+r.upload:null;

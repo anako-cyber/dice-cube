@@ -1,134 +1,132 @@
 {
-  "version": 2,
-  "powerUpsModeOnly": true,
   "baseLuckyChance": 0.15,
-  "minLuckyChance": 0.05,
-  "maxLuckyChance": 0.35,
-  "missIncrement": 0.015,
-  "successReduction": 0.05,
-  "lockedMultiplier": 0.35,
   "boardBoxes": 5,
-  "maxPlayers": 6,
-  "minPlayers": 2,
   "defaultPlayers": 4,
   "inventorySlots": 3,
   "items": [
     {
-      "id": "friendly-fire",
-      "weight": 6,
-      "type": "global",
-      "durationTurns": [
+      "durationRolls": [
         5,
         16
-      ]
+      ],
+      "maxDurationRolls": 16,
+      "id": "friendly-fire",
+      "type": "global",
+      "weight": 6
     },
     {
+      "durationRolls": [
+        1,
+        2
+      ],
+      "charges": [1, 2],
+      "maxCharges": 2,
       "id": "shield",
-      "weight": 8,
-      "type": "personal-turn",
-      "durationTurns": [
-        1,
-        2
-      ]
+      "scope": "all_landings_once_per_roll_or_independent_block",
+      "type": "personal-roll",
+      "weight": 8
     },
     {
-      "id": "shield-trap",
-      "weight": 7,
-      "type": "personal-turn",
-      "durationTurns": [
+      "durationRolls": [
         1,
         2
-      ]
+      ],
+      "charges": [1, 2],
+      "maxCharges": 2,
+      "id": "shield-trap",
+      "scope": "all_landings_once_per_roll_or_independent_block",
+      "type": "personal-roll",
+      "weight": 7
     },
     {
       "id": "swap-place",
-      "weight": 5,
       "lockedWeight": 0.5,
-      "type": "instant-movement"
+      "type": "instant-movement",
+      "weight": 5
     },
     {
       "id": "teleport",
-      "weight": 6,
       "lockedWeight": 0.5,
-      "type": "instant-movement",
-      "maxForward": 30,
       "maxBackward": 50,
-      "maxDirectPosition": 90
+      "maxDirectPosition": 90,
+      "maxForward": 30,
+      "type": "instant-movement",
+      "weight": 6
     },
     {
       "id": "freeze",
-      "weight": 8,
+      "invalidTrapFallback": "self-freeze",
+      "selfFreezeChance": 0.5,
+      "skipPerActivation": 1,
+      "maxPendingSkips": 2,
+      "trapChance": 0.5,
       "type": "self-debuff-or-trap",
-      "skipPerActivation": 1
+      "weight": 8
     },
     {
+      "durationRolls": 2,
+      "charges": 2,
       "id": "break-ladders",
-      "weight": 6,
+      "scope": "all_landings_once_per_roll_or_independent_block",
       "type": "personal-roll",
-      "durationRolls": 2
+      "weight": 6
     },
     {
+      "direction": "position_biased_random_on_use",
       "id": "gravity",
-      "weight": 7,
-      "type": "instant-movement",
       "maxBackward": 35,
       "maxForward": 35,
       "maxTarget": 94,
-      "direction": "random_on_use",
-      "upChancePercentRange": [
-        0,
-        100
-      ]
+      "type": "instant-movement",
+      "weight": 7
     },
     {
+      "durationRolls": 2,
       "id": "reverse-dice",
-      "weight": 7,
       "type": "personal-roll",
-      "durationRolls": 2
+      "weight": 7
     },
     {
+      "extraRolls": 1,
+      "maxExtraRollsPerPersonalTurn": 2,
       "id": "double-dice",
-      "weight": 6,
+      "activation": "own_turn_before_first_roll_else_next_playable_turn",
       "type": "extra-roll",
-      "extraRolls": 1
+      "weight": 6
     },
     {
-      "id": "land-mine",
-      "weight": 7,
-      "type": "trap",
       "backward": 10,
-      "maxDurability": 100
+      "id": "land-mine",
+      "maxDurability": 100,
+      "type": "trap",
+      "weight": 7
     },
     {
       "id": "dash",
-      "weight": 6,
       "lockedWeight": 0,
-      "type": "instant-movement",
-      "minForward": 3,
+      "maxDirectPosition": 94,
       "maxForward": 8,
-      "maxDirectPosition": 94
+      "minForward": 3,
+      "type": "instant-movement",
+      "weight": 6
     },
     {
-      "id": "anchor",
-      "weight": 4,
-      "type": "personal-buff",
-      "expiry": "next-owner-turn-start",
       "blocks": [
         "swap-target"
-      ]
+      ],
+      "expiry": "next-owner-turn-start",
+      "id": "anchor",
+      "type": "personal-buff",
+      "weight": 4
     },
     {
-      "id": "lucky-charm",
-      "weight": 6,
-      "type": "personal-roll",
       "durationRolls": 2,
-      "luckyBoost": 0.1
+      "id": "lucky-charm",
+      "luckyBoost": 0.1,
+      "type": "personal-roll",
+      "weight": 6
     },
     {
-      "id": "heavy-dice",
-      "weight": 6,
-      "type": "personal-roll",
-      "durationRolls": 1,
       "diceWeights": [
         3,
         3,
@@ -136,18 +134,86 @@
         1,
         1,
         1
-      ]
+      ],
+      "durationRolls": 1,
+      "id": "heavy-dice",
+      "type": "personal-roll",
+      "weight": 6
     },
     {
-      "id": "cleanse",
-      "weight": 5,
-      "type": "instant-utility",
       "clears": [
         "reverse-dice",
         "break-ladders",
         "heavy-dice"
       ],
-      "pendingFreezeReducedBy": 1
+      "id": "cleanse",
+      "pendingFreezeReducedBy": 1,
+      "type": "instant-utility",
+      "weight": 5
     }
-  ]
+  ],
+  "lockedMultiplier": 0.35,
+  "maxLuckyChance": 0.35,
+  "maxPlayers": 6,
+  "minLuckyChance": 0.05,
+  "minPlayers": 2,
+  "missIncrement": 0.015,
+  "powerUpsModeOnly": true,
+  "successReduction": 0.05,
+  "version": 2,
+  "movementDirectionBias": {
+    "upChancePercentByPosition": [
+      {
+        "min": 0,
+        "max": 10,
+        "upPercent": 90
+      },
+      {
+        "min": 11,
+        "max": 20,
+        "upPercent": 80
+      },
+      {
+        "min": 21,
+        "max": 30,
+        "upPercent": 70
+      },
+      {
+        "min": 31,
+        "max": 40,
+        "upPercent": 60
+      },
+      {
+        "min": 41,
+        "max": 59,
+        "upPercent": 50
+      },
+      {
+        "min": 60,
+        "max": 69,
+        "upPercent": 40
+      },
+      {
+        "min": 70,
+        "max": 79,
+        "upPercent": 30
+      },
+      {
+        "min": 80,
+        "max": 89,
+        "upPercent": 20
+      },
+      {
+        "min": 90,
+        "max": 100,
+        "upPercent": 10
+      }
+    ],
+    "fallback": "use-only-legal-direction",
+    "items": [
+      "gravity",
+      "teleport",
+      "swap-place"
+    ]
+  }
 }

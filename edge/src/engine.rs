@@ -30,23 +30,45 @@ pub const AVATARS: [&str; 12] = [
     "🐱", "🐸", "🐻", "🦊", "🐼", "🐙", "🐯", "🐧", "🐰", "🦉", "🐨", "🦁",
 ];
 pub fn now() -> u64 {
+    now_ms() / 1000
+}
+pub fn now_ms() -> u64 {
     #[cfg(target_arch = "wasm32")]
-    {
-        unsafe { crate::rung_now() as u64 }
-    }
+    { unsafe { crate::rung_now_ms() as u64 } }
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-    }
+    { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64 }
 }
 pub fn random_token() -> String {
     format!("{:032x}", OsRng.r#gen::<u128>())
 }
 fn rng(lo: u8, hi: u8) -> u8 {
     OsRng.gen_range(lo..=hi)
+}
+// The direction is chosen on use by the server, never while the item
+// is held in inventory. A broad midpoint keeps the central board fair.
+fn upward_chance(position: u8) -> u8 {
+    match position {
+        0..=10 => 90,
+        11..=20 => 80,
+        21..=30 => 70,
+        31..=40 => 60,
+        41..=59 => 50,
+        60..=69 => 40,
+        70..=79 => 30,
+        80..=89 => 20,
+        _ => 10,
+    }
+}
+
+// Return a legal direction only. An unavailable direction never turns a
+// power-up into a no-op if the other direction has a valid target.
+fn biased_direction(position: u8, can_up: bool, can_down: bool, draw: u8) -> Option<bool> {
+    match (can_up, can_down) {
+        (true, true) => Some(draw < upward_chance(position)),
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        (false, false) => None,
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -170,8 +192,8 @@ impl Tempo {
             (Self::Relaxed, true) => 6,
             (Self::Normal, true) => 4,
             (Self::Fast, true) => 2,
-            (Self::Relaxed, false) => 60,
-            (Self::Normal, false) => 45,
+            (Self::Relaxed, false) => 30,
+            (Self::Normal, false) => 30,
             (Self::Fast, false) => 30,
         }
     }
@@ -182,6 +204,13 @@ impl Tempo {
             Self::Fast => 15,
         }
     }
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnOrder {
+    #[default]
+    Random,
+    Join,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -195,6 +224,8 @@ pub struct Settings {
     pub bots: u8,
     #[serde(default)]
     pub tempo: Tempo,
+    #[serde(default)]
+    pub turn_order: TurnOrder,
 }
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
@@ -225,11 +256,14 @@ pub struct Profile {
 impl Profile {
     pub fn validate(&mut self) -> Result<(), String> {
         self.nickname = self.nickname.trim().to_string();
+        self.color = self.color.to_ascii_lowercase();
         if self.nickname.is_empty()
             || self.nickname.chars().count() > 20
             || self.nickname.chars().any(|c| c.is_control())
             || !AVATARS.contains(&self.avatar.as_str())
-            || !COLORS.contains(&self.color.as_str())
+            || self.color.len() != 7
+            || !self.color.starts_with('#')
+            || !self.color[1..].bytes().all(|b| b.is_ascii_hexdigit())
             || !SHAPES.contains(&self.shape.as_str())
         {
             return Err("Profil tidak valid".into());
@@ -248,16 +282,35 @@ pub struct Player {
     pub locked: bool,
     pub winner: bool,
     pub forfeited: bool,
+    #[serde(default)]
+    pub departed: bool,
+    #[serde(default)]
+    pub continuing: bool,
+    #[serde(default)]
+    pub wins: u32,
+    #[serde(default)]
+    pub join_order: u64,
     pub inventory: Vec<String>,
+    // Invalid automatic/overflow mine rewards wait for a valid personal turn.
+    #[serde(default)]
+    deferred_mines: u32,
     pub shield: u8,
     pub trap_shield: u8,
     pub reverse: u8,
     pub break_ladder: u8,
     pub freeze: u8,
     pub extra: u8,
+    #[serde(default)]
+    pub extra_next: u8,
     pub anchor: bool,
     pub charm: u8,
     pub heavy: u8,
+    // Presentation-only: one start notice for each uninterrupted roll effect.
+    #[serde(default)]
+    reverse_notice_pending: bool,
+    #[serde(default)]
+    heavy_notice_pending: bool,
+    #[serde(default)]
     pub lucky_chance: f64,
     pub rolls: u32,
     pub turns: u32,
@@ -267,14 +320,26 @@ pub struct Player {
     pub ladders: u32,
     pub traps: u32,
     pub skipped: u32,
+    #[serde(default)]
     pub token: String,
+    #[serde(default)]
+    pub browser_id: String,
+    #[serde(default)]
     pub last_seen: u64,
+    #[serde(default)]
     pub missed_turns: u8,
-    pub shield_birth: Option<u32>,
-    pub trap_birth: Option<u32>,
+    #[serde(default)]
     pub anchor_birth: u32,
+    #[serde(default)]
     pub action_ids: VecDeque<String>,
+    #[serde(default)]
+    pub chat_action_ids: VecDeque<String>,
+    #[serde(default)]
+    pub action_receipt: Option<RewardReceipt>,
+    #[serde(default)]
     pub rate: VecDeque<u64>,
+    #[serde(default)]
+    pub chat_rate: VecDeque<u64>,
 }
 impl Player {
     pub fn new(profile: Profile, bot: bool) -> Self {
@@ -287,16 +352,24 @@ impl Player {
             locked: false,
             winner: false,
             forfeited: false,
+            departed: false,
+            continuing: false,
+            wins: 0,
+            join_order: 0,
             inventory: vec![],
+            deferred_mines: 0,
             shield: 0,
             trap_shield: 0,
             reverse: 0,
             break_ladder: 0,
             freeze: 0,
             extra: 0,
+            extra_next: 0,
             anchor: false,
             charm: 0,
             heavy: 0,
+            reverse_notice_pending: false,
+            heavy_notice_pending: false,
             lucky_chance: 0.15,
             rolls: 0,
             turns: 0,
@@ -307,20 +380,25 @@ impl Player {
             traps: 0,
             skipped: 0,
             token: random_token(),
+            browser_id: String::new(),
             last_seen: now(),
             missed_turns: 0,
-            shield_birth: None,
-            trap_birth: None,
             anchor_birth: 0,
             action_ids: VecDeque::new(),
+            chat_action_ids: VecDeque::new(),
+            action_receipt: None,
             rate: VecDeque::new(),
+            chat_rate: VecDeque::new(),
         }
     }
+    pub fn member(&self) -> bool {
+        !self.forfeited && !self.departed
+    }
     pub fn active(&self) -> bool {
-        !self.winner && !self.forfeited
+        !self.winner && self.member()
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Trap {
     pub owner_id: String,
@@ -352,6 +430,37 @@ pub struct Movement {
     pub to: u8,
     pub source: String,
 }
+// Server epoch schedule is shared by all viewers; it contains no secret or RNG.
+const MOTION_LEAD_MS: u64 = 280;
+const ROLL_LEAD_MS: u64 = 150;
+const EFFECT_NOTICE_MS: u64 = 1250;
+const INSTANT_EFFECT_NOTICE_MS: u64 = 520;
+const INSTANT_NOTICE_ITEMS: [&str; 6] = ["friendly-fire", "swap-place", "teleport", "gravity", "dash", "cleanse"];
+const MOVEMENT_SETTLE_MS: u64 = 340;
+const CHAIN_LANDING_PAUSE_MS: u64 = 750;
+const DICE_PORTAL_CONTACT_MS: u64 = 150;
+const MINE_CONTACT_MS: u64 = 180;
+const MINE_CUE_MS: u64 = 0;
+const RAIL_HOP_MS: u64 = 250;
+const RAIL_GAP_MS: u64 = 90;
+const RAIL_LEAD_MS: u64 = 70;
+const RAIL_ROTATE_MS: u64 = 220;
+const TURN_ORDER_INTRO_MS: u64 = 2600;
+const DOUBLE_DICE_ACTIVATION: &str = "Double Dice: kesempatan roll ekstra aktif";
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MotionTiming {
+    pub start_at_ms: u64,
+    pub duration_ms: u64,
+    pub settle_ms: u64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardItems {
+    pub boxes: Vec<u8>,
+    pub bombs: BTreeMap<u8, Trap>,
+    pub freeze_traps: BTreeMap<u8, Trap>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
@@ -363,7 +472,24 @@ pub struct Frame {
     pub current_id: Option<String>,
     pub roll_number: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub motion: Option<MotionTiming>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub movement: Option<Movement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board_items: Option<BoardItems>,
+    // Only public status counters, never inventory, token or pending reward.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect_state: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect_cue: Option<EffectCue>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectCue {
+    pub player_id: String,
+    pub item: String,
+    pub position: u8,
+    pub origin: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -371,11 +497,30 @@ pub struct Pending {
     pub player_id: String,
     pub item: String,
     pub kind: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub number: u32,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewardReceipt {
+    pub outcome: String,
+    pub item: String,
+    pub source: String,
+    pub number: u32,
+    pub remaining: usize,
+    pub detail: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Reward {
     player: usize,
     item: String,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    number: u32,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -399,27 +544,67 @@ pub struct Room {
     pub chat: VecDeque<Chat>,
     pub pending: Option<Pending>,
     pub deadline: u64,
+    #[serde(default)]
+    pub motion_until_ms: u64,
+    #[serde(default)]
+    pub opening_until_ms: u64,
     pub version: u64,
+    // Old snapshots remain valid for gameplay only if intervening updates were chat.
+    #[serde(default)]
+    pub gameplay_version: u64,
     pub match_id: String,
+    #[serde(default)]
+    pub continue_deadline: u64,
+    #[serde(default)]
+    pub continued_session: bool,
+    #[serde(default)]
+    original_host_id: String,
+    #[serde(default)]
+    previous_participants: HashSet<String>,
+    #[serde(default)]
     pub current: usize,
+    #[serde(default)]
     pub replay: Vec<Frame>,
+    #[serde(default)]
     recent_frames: VecDeque<Frame>,
+    #[serde(default)]
+    presented_items: Option<BoardItems>,
     #[serde(skip)]
     pub media: BTreeMap<String, Media>,
+    #[serde(default)]
     queue: VecDeque<Reward>,
+    #[serde(default)]
     resume_roll: bool,
+    #[serde(default)]
     acted: bool,
+    #[serde(default)]
     action_count: u8,
-    extra_count: u8,
+    #[serde(default)]
     pub touched: u64,
 }
 impl Room {
+    pub fn migrate_legacy(&mut self) {
+        if self.gameplay_version != 0 { return; }
+        self.gameplay_version = self.version;
+        self.original_host_id = self.host_id.clone();
+        for (index, player) in self.players.iter_mut().enumerate() {
+            player.join_order = index as u64;
+        }
+        if let Some(pending) = &mut self.pending {
+            if pending.source.is_empty() { pending.source = "Legacy".into(); }
+        }
+        for reward in &mut self.queue {
+            if reward.source.is_empty() { reward.source = "Legacy".into(); }
+        }
+    }
+
     pub fn new(code: String, settings: Settings, map: Map, host: Player) -> Self {
         let host_id = host.id.clone();
         let mut r = Self {
             code,
             settings,
             map,
+            original_host_id: host_id.clone(),
             host_id,
             players: vec![host],
             phase: "lobby".into(),
@@ -436,17 +621,23 @@ impl Room {
             chat: VecDeque::new(),
             pending: None,
             deadline: 0,
+            motion_until_ms: 0,
+            opening_until_ms: 0,
             version: 1,
+            gameplay_version: 1,
             match_id: random_token(),
+            continue_deadline: 0,
+            continued_session: false,
+            previous_participants: HashSet::new(),
             current: 0,
             replay: vec![],
             recent_frames: VecDeque::with_capacity(48),
+            presented_items: None,
             media: BTreeMap::new(),
             queue: VecDeque::new(),
             resume_roll: false,
             acted: false,
             action_count: 0,
-            extra_count: 0,
             touched: now(),
         };
         for n in 0..r.settings.bots {
@@ -478,31 +669,113 @@ impl Room {
         COLORS
             .iter()
             .zip(SHAPES)
-            .find(|(c, s)| {
+            .find(|(c, _)| {
                 !self
                     .players
                     .iter()
-                    .any(|p| p.profile.color == **c && p.profile.shape == *s)
+                    .any(|p| p.member() && p.profile.color == **c)
             })
             .map(|(c, s)| (c.to_string(), s.to_string()))
     }
-    pub fn join(&mut self, player: Player) -> Result<(), String> {
-        if self.phase != "lobby" || self.players.len() >= self.settings.max_players as usize {
-            return Err("Room penuh atau match sudah dimulai".into());
+    pub fn human_members(&self) -> usize {
+        self.players.iter().filter(|p| p.member() && !p.bot).count()
+    }
+    pub fn occupied(&self) -> usize {
+        self.players.iter().filter(|p| p.member()).count()
+    }
+    pub fn admission_status(&self) -> &'static str {
+        if self.phase == "game_over" {
+            return "ended";
         }
-        self.check_profile(&player.profile, None)?;
+        if self.occupied() >= self.settings.max_players as usize {
+            return "full";
+        }
+        if self.players.len() >= 12 {
+            return "rotation_limit";
+        }
+        if self.continued_session {
+            let creator = self.players.iter().any(|p| {
+                p.member()
+                    && !p.bot
+                    && p.id == self.original_host_id
+                    && self.previous_participants.contains(&p.id)
+            });
+            let old_humans = self
+                .players
+                .iter()
+                .filter(|p| p.member() && !p.bot && self.previous_participants.contains(&p.id))
+                .count();
+            if !creator || old_humans < 2 {
+                return "continued";
+            }
+        }
+        if self.phase == "lobby" {
+            "lobby"
+        } else {
+            "playing"
+        }
+    }
+    pub fn join(&mut self, mut player: Player) -> Result<(), String> {
+        match self.admission_status() {
+            "lobby" | "playing" => {}
+            "rotation_limit" => {
+                return Err("Batas pergantian pemain tercapai; tunggu match berikutnya".into())
+            }
+            "continued" => {
+                return Err(
+                    "Continue hanya terbuka jika creator dan dua pemain lama masih aktif".into(),
+                )
+            }
+            _ => return Err("Room penuh atau match sudah berakhir".into()),
+        }
+        self.assign_profile(&mut player.profile, None)?;
+        player.join_order = self.version;
+        if self.phase != "lobby" {
+            player.ready = true;
+            player.locked = self.settings.hardcore;
+        }
         let name = player.profile.nickname.clone();
         self.players.push(player);
         self.note(format!("{name} bergabung"));
         Ok(())
     }
-    pub fn check_profile(&self, p: &Profile, except: Option<usize>) -> Result<(), String> {
-        if self.players.iter().enumerate().any(|(i, x)| {
-            Some(i) != except
-                && (x.profile.nickname.eq_ignore_ascii_case(&p.nickname)
-                    || (x.profile.color == p.color && x.profile.shape == p.shape))
-        }) {
-            return Err("Nickname atau kombinasi warna/bentuk sudah digunakan".into());
+    pub fn assign_profile(
+        &self,
+        profile: &mut Profile,
+        except: Option<usize>,
+    ) -> Result<(), String> {
+        // Room-scoped display names, allocated authoritatively under the room
+        // lock. Keep earlier participants' names reserved for event/replay logs.
+        let name_taken = |name: &str| {
+            let key = name.to_lowercase();
+            self.players.iter().enumerate().any(|(i, x)| {
+                Some(i) != except && x.profile.nickname.to_lowercase() == key
+            })
+        };
+        if name_taken(&profile.nickname) {
+            let base = profile.nickname.clone();
+            for number in 2.. {
+                let suffix = format!(" {number}");
+                let prefix = base.chars().take(20 - suffix.chars().count()).collect::<String>();
+                let candidate = format!("{}{suffix}", prefix.trim_end());
+                if !name_taken(&candidate) {
+                    profile.nickname = candidate;
+                    break;
+                }
+            }
+        }
+        let taken = |c: &str| {
+            self.players
+                .iter()
+                .enumerate()
+                .any(|(i, x)| Some(i) != except && x.member() && x.profile.color == c)
+        };
+        if taken(&profile.color) {
+            profile.color = COLORS
+                .iter()
+                .find(|c| !taken(c))
+                .ok_or("Warna pion penuh")?
+                .to_string();
         }
         Ok(())
     }
@@ -513,7 +786,9 @@ impl Room {
         if token.len() != 32 {
             return None;
         }
-        self.players.iter().position(|p| !p.bot && p.token == token)
+        self.players
+            .iter()
+            .position(|p| !p.bot && !p.departed && p.token == token)
     }
     pub fn current_id(&self) -> Option<String> {
         if self.phase == "lobby" || self.phase == "game_over" {
@@ -524,36 +799,32 @@ impl Room {
     }
     pub fn snapshot_for(&self, viewer: &str) -> serde_json::Value {
         let mut v = serde_json::to_value(self).unwrap();
+        // Stored state and public snapshots are different trust boundaries.
         if let Some(obj) = v.as_object_mut() {
-            for key in [
-                "current",
-                "replay",
-                "queue",
-                "resumeRoll",
-                "acted",
-                "actionCount",
-                "extraCount",
-                "touched",
-            ] {
+            for key in ["originalHostId", "previousParticipants", "current", "replay", "queue", "resumeRoll", "acted", "actionCount", "presentedItems", "touched", "recentFrames"] {
                 obj.remove(key);
             }
         }
+        v["serverTimeMs"] = serde_json::json!(now_ms());
         v["currentId"] = serde_json::json!(self.current_id());
         v["replayCount"] = serde_json::json!(self.replay.len());
         v["recentFrames"] = serde_json::json!(self.recent_frames);
+        if let Some(p) = self.players.iter().find(|p| p.id == viewer) {
+            // Only the authenticated requester receives its own acknowledgement/receipt.
+            v["ackActionId"] = serde_json::json!(p.action_ids.back());
+            v["ackChatId"] = serde_json::json!(p.chat_action_ids.back());
+            v["ackRewardReceipt"] = serde_json::json!(p.action_receipt);
+            v["deferredMineCount"] = serde_json::json!(p.deferred_mines);
+        }
+        if let Some(i) = self.idx(viewer).filter(|&i| self.settings.tactical_inventory && self.can_roll(i)) {
+            v["inventoryUseProblems"] = serde_json::json!(self.players[i].inventory.iter()
+                .map(|item| self.inventory_use_problem(i, item))
+                .collect::<Vec<_>>());
+        }
         if let Some(players) = v["players"].as_array_mut() {
             for p in players {
                 if let Some(obj) = p.as_object_mut() {
-                    for key in [
-                        "token",
-                        "lastSeen",
-                        "missedTurns",
-                        "shieldBirth",
-                        "trapBirth",
-                        "anchorBirth",
-                        "actionIds",
-                        "rate",
-                    ] {
+                    for key in ["token", "browserId", "lastSeen", "missedTurns", "anchorBirth", "actionIds", "chatActionIds", "actionReceipt", "rate", "chatRate", "deferredMines", "reverseNoticePending", "heavyNoticePending", "luckyChance"] {
                         obj.remove(key);
                     }
                 }
@@ -561,17 +832,30 @@ impl Room {
                     serde_json::json!(p["inventory"].as_array().map(|a| a.len()).unwrap_or(0));
                 if p["id"].as_str() != Some(viewer) {
                     p["inventory"] = serde_json::json!([]);
-                    p["luckyChance"] = serde_json::Value::Null;
+                } else if self.phase != "pre_roll"
+                    || self.current_id().as_deref() != Some(viewer)
+                    || self.pending.is_some()
+                {
+                    p["inventory"] = serde_json::json!(vec![
+                        "sealed";
+                        p["inventoryCount"].as_u64().unwrap_or(0)
+                            as usize
+                    ]);
                 }
             }
         }
-        // A Mystery Box is blind even for its owner. Reveal only after Keep/Use.
-        // Freeze's second-stage choice is already an activated effect.
-        if v["pending"].is_object()
-            && (v["pending"]["kind"].as_str() == Some("reward")
-                || v["pending"]["playerId"].as_str() != Some(viewer))
-        {
+        if let Some(pending) = &self.pending {
             v["pending"]["item"] = serde_json::Value::Null;
+            if pending.player_id == viewer {
+                v["pending"]["remaining"] = serde_json::json!(self
+                    .queue
+                    .iter()
+                    .filter(|r| self.players.get(r.player).is_some_and(|p| p.id == viewer))
+                    .count());
+            } else {
+                v["pending"]["number"] = serde_json::Value::Null;
+                v["pending"]["source"] = serde_json::Value::Null;
+            }
         }
         v
     }
@@ -581,14 +865,232 @@ impl Room {
 
     // The client gets a bounded, ordered, authoritative motion timeline.
     // It never generates or mutates gameplay state.
+    fn motion_timing(&mut self, text: &str, movement: Option<&Movement>) -> Option<MotionTiming> {
+        let previous = self.recent_frames.back();
+        let new_roll = self.roll_number > 0
+            && self.dice.is_some()
+            && previous.is_none_or(|f| f.roll_number < self.roll_number);
+        let fx = movement.is_none()
+            && ((text.contains("Mystery Box") && text.contains("memperoleh"))
+                || text.contains("Freeze Trap aktif")
+                || text.starts_with("🔓")
+                || text.contains("memblokir")
+                || text.starts_with("Land Mine meledak")
+                || text.starts_with("Friendly Fire aktif pada")
+                || text.ends_with(" kehilangan satu giliran karena Freeze")
+                || text == DOUBLE_DICE_ACTIVATION
+                || text.starts_with("Reverse Dice aktif")
+                || text.starts_with("Heavy Dice aktif")
+                || text
+                    .rsplit_once(" menggunakan ")
+                    .is_some_and(|(_, item)| {
+                        !["double-dice", "reverse-dice", "heavy-dice"].contains(&item)
+                            && ITEMS.contains(&item)
+                    }));
+        // Hardcore waiting rail follows actual turn order, not the future
+        // server snapshot. If a still-waiting actor's turn ends, reserve the
+        // time for them to hop back and the others to fill the gap.
+        let waiting = self.players.iter().filter(|p| p.active() && p.position == 0).count() as u64;
+        let rail_turn = self.settings.hardcore && movement.is_none()
+            && text.starts_with("Giliran ") && waiting > 1
+            && previous.and_then(|f| f.current_id.as_ref()).is_some_and(|id| {
+                id != &self.players[self.current].id
+                    && self.players.iter().any(|p| &p.id == id && p.active() && p.position == 0)
+            });
+        if !new_roll && movement.is_none() && !fx && !rail_turn {
+            return None;
+        }
+        // A swap pair starts together, not one pawn after another.
+        if let Some(m) = movement.filter(|m| m.source == "Swap") {
+            if let Some(f) = previous {
+                if let Some(other) = &f.movement {
+                    if other.source == "Swap"
+                        && m.from == other.to
+                        && m.to == other.from
+                        && m.player_id != other.player_id
+                    {
+                        if let Some(timing) = f.motion {
+                            return Some(timing);
+                        }
+                    }
+                }
+            }
+        }
+        let mine_hit = fx && text.starts_with("Land Mine meledak");
+        let collision = fx && text.starts_with("Friendly Fire aktif pada");
+        // A follow-up movement or visible effect in the SAME resolution must
+        // leave a readable landing beat. Ordinary moves and next-turn rolls
+        // retain the shorter settle. Extend the already-planned frame before
+        // the atomic action's snapshot is published, including a swap pair.
+        if !new_roll && self.motion_until_ms > now_ms() {
+            let prior = self.recent_frames.iter().rev().find(|f| f.motion.is_some())
+                .filter(|f| f.turn == self.turn)
+                .and_then(|f| Some((f.motion?, f.movement.as_ref()?)));
+            if let Some((t, landing)) = prior {
+                // A routine roll landing directly on a snake/ladder should
+                // trigger it promptly. A power-up arriving there retains the
+                // longer readable chain beat. The start rail cannot be shortened.
+                let direct_dice_portal = landing.source == "dice" &&
+                    (movement.is_some_and(|m| m.player_id == landing.player_id && m.from == landing.to &&
+                        ["Ular", "Tangga"].contains(&m.source.as_str())) ||
+                     (fx && (text.contains("memblokir ular") || text.contains("memblokir tangga"))));
+                let end = t.start_at_ms.saturating_add(t.duration_ms);
+                let short_contact = mine_hit || direct_dice_portal || collision;
+                let next_settle = if short_contact {
+                    if t.settle_ms == MOVEMENT_SETTLE_MS && self.motion_until_ms == end.saturating_add(t.settle_ms) {
+                        if mine_hit { MINE_CONTACT_MS } else { DICE_PORTAL_CONTACT_MS }
+                    } else { t.settle_ms }
+                } else { t.settle_ms.max(CHAIN_LANDING_PAUSE_MS) };
+                if next_settle != t.settle_ms {
+                    self.motion_until_ms = if short_contact { end.saturating_add(next_settle) } else { self.motion_until_ms.max(end.saturating_add(next_settle)) };
+                    let turn = self.turn;
+                    let extend = |frame: &mut Frame| {
+                        if frame.turn == turn && frame.movement.is_some() {
+                            if let Some(m) = &mut frame.motion {
+                                if m.start_at_ms == t.start_at_ms && m.duration_ms == t.duration_ms {
+                                    m.settle_ms = next_settle;
+                                }
+                            }
+                        }
+                    };
+                    self.recent_frames.iter_mut().rev().for_each(extend);
+                    self.replay.iter_mut().rev().take(48).for_each(extend);
+                }
+            }
+        }
+        let base = if new_roll {
+            640.0
+        } else if let Some(m) = movement {
+            fn point(n: u8) -> (f64, f64) {
+                if n == 0 {
+                    return (50.0, 985.0);
+                }
+                let row = (n - 1) / 10;
+                let offset = (n - 1) % 10;
+                let col = if row % 2 == 1 { 9 - offset } else { offset };
+                (
+                    f64::from(col) * 100.0 + 50.0,
+                    f64::from(9 - row) * 100.0 + 50.0,
+                )
+            }
+            let a = point(m.from);
+            let b = point(m.to);
+            let distance = (b.0 - a.0).hypot(b.1 - a.1);
+            match m.source.as_str() {
+                "dice" => {
+                    205.0 * f64::from(m.from.abs_diff(m.to).max(1))
+                        + if m.from == 0 || m.to == 0 { 160.0 } else { 0.0 }
+                }
+                "Ular" => (1120.0 * distance / 620.0).clamp(790.0, 1580.0),
+                "Tangga" => (730.0 * distance / 580.0).clamp(530.0, 1000.0),
+                "Teleport" => 440.0,
+                "Swap" => 520.0,
+                "Land Mine" => 820.0,
+                _ => 540.0,
+            }
+        } else {
+            0.0
+        };
+        let factor = match self.settings.tempo {
+            Tempo::Relaxed => 1.75,
+            Tempo::Normal => 1.25,
+            Tempo::Fast => 0.9,
+        };
+        // Effect announcements have a stable readable interval, even at fast tempo.
+        let short_use = fx && text.rsplit_once(" menggunakan ")
+            .is_some_and(|(_, item)| INSTANT_NOTICE_ITEMS.contains(&item));
+        let mut duration_ms = if rail_turn {
+            RAIL_LEAD_MS + 2 * RAIL_ROTATE_MS + (waiting - 1) * (RAIL_HOP_MS + RAIL_GAP_MS)
+        } else if (mine_hit || collision) && !new_roll {
+            MINE_CUE_MS
+        } else if short_use && !new_roll {
+            // These effects animate their result, not a second icon flying
+            // from the announcement to an avatar. Keep the notice readable
+            // but move into that result promptly on the same shared clock.
+            INSTANT_EFFECT_NOTICE_MS
+        } else if fx && !new_roll {
+            EFFECT_NOTICE_MS
+        } else {
+            (base * factor).round() as u64
+        };
+        let start_at_ms = self
+            .motion_until_ms
+            .max(now_ms().saturating_add(if new_roll { ROLL_LEAD_MS } else { MOTION_LEAD_MS }));
+        let mut settle = if movement.is_some() {
+            MOVEMENT_SETTLE_MS
+        } else {
+            0
+        };
+        if let Some(m) = movement.filter(|m| m.from == 0 || m.to == 0) {
+            // Match the browser's 250ms hop, 90ms vacancy gap and 70ms lead.
+            // Start filling only after a departing pawn has reached its first
+            // board square. A returning pawn gives the rail time to open a seat.
+            let waiting = self.players.iter()
+                .filter(|p| p.member() && p.position == 0).count() as u64;
+            if m.to == 0 || m.source == "Swap" {
+                let neighbors = if m.to == 0 { waiting.saturating_sub(1) } else { waiting };
+                duration_ms = duration_ms.max(RAIL_LEAD_MS + (RAIL_HOP_MS + RAIL_GAP_MS) * neighbors);
+            }
+            if m.from == 0 && m.to != 0 {
+                let landing = if m.source == "dice" {
+                    duration_ms.saturating_mul(365) / (205 * u64::from(m.to.max(1)) + 160)
+                } else {
+                    duration_ms
+                };
+                let rail_end = landing + RAIL_LEAD_MS + (RAIL_HOP_MS + RAIL_GAP_MS) * waiting;
+                settle = settle.max(rail_end.saturating_add(RAIL_LEAD_MS).saturating_sub(duration_ms));
+            }
+        }
+        self.motion_until_ms = start_at_ms
+            .saturating_add(duration_ms)
+            .saturating_add(settle);
+        Some(MotionTiming {
+            start_at_ms,
+            duration_ms,
+            settle_ms: settle,
+        })
+    }
+    fn public_effect_state(&self) -> serde_json::Value {
+        serde_json::json!({
+            "friendlyFire": self.friendly_fire,
+            "players": self.players.iter().map(|p| serde_json::json!({
+                "id":p.id, "locked":p.locked, "shield":p.shield, "trapShield":p.trap_shield,
+                "reverse":p.reverse, "breakLadder":p.break_ladder, "freeze":p.freeze,
+                "extra":p.extra, "extraNext":p.extra_next, "anchor":p.anchor,
+                "charm":p.charm, "heavy":p.heavy, "winner":p.winner,
+                "forfeited":p.forfeited, "departed":p.departed
+            })).collect::<Vec<_>>()
+        })
+    }
+    fn effect_note(&mut self, i: usize, item: &str, origin: &str, text: String) {
+        let cue = EffectCue { player_id: self.players[i].id.clone(), item: item.into(),
+            position: self.players[i].position, origin: origin.into() };
+        self.note(text);
+        if let Some(last) = self.recent_frames.back_mut() {
+            last.effect_cue = Some(cue);
+        }
+    }
     fn record_event(&mut self, text: String, movement: Option<Movement>) {
         self.version += 1;
+        self.gameplay_version = self.version;
         self.log.push_back(text.clone());
         while self.log.len() > 75 {
             self.log.pop_front();
         }
         if self.phase != "lobby" {
-            let frame = Frame {
+            let motion = self.motion_timing(&text, movement.as_ref());
+            let items = BoardItems {
+                boxes: self.boxes.clone(),
+                bombs: self.bombs.clone(),
+                freeze_traps: self.freeze_traps.clone(),
+            };
+            let board_items = if self.presented_items.as_ref() != Some(&items) {
+                self.presented_items = Some(items.clone());
+                Some(items)
+            } else {
+                None
+            };
+            let mut frame = Frame {
                 seq: self.version,
                 turn: self.turn,
                 text,
@@ -600,13 +1102,19 @@ impl Room {
                 dice: self.dice,
                 current_id: self.current_id(),
                 roll_number: self.roll_number,
+                motion,
                 movement,
+                board_items,
+                effect_state: Some(self.public_effect_state()),
+                effect_cue: None,
             };
             if self.recent_frames.len() >= 48 {
                 self.recent_frames.pop_front();
             }
             self.recent_frames.push_back(frame.clone());
             if self.replay.len() < 1200 {
+                frame.board_items = None;
+                frame.effect_state = None;
                 self.replay.push(frame);
             }
         }
@@ -623,13 +1131,22 @@ impl Room {
         {
             return Err("Minimal dua pemain dan semua non-host harus ready dan terhubung".into());
         }
-        self.players.shuffle(&mut OsRng);
+        self.players.retain(|p| p.member());
+        match self.settings.turn_order {
+            TurnOrder::Random => self.players.shuffle(&mut OsRng),
+            TurnOrder::Join => {
+                let host = &self.host_id;
+                self.players.sort_by_key(|p| (p.id != *host, p.bot, p.join_order));
+            }
+        }
         self.match_id = random_token();
         self.turn = 1;
         self.current = 0;
         self.phase = "pre_roll".into();
         self.dice = None;
         self.roll_number = 0;
+        self.opening_until_ms = now_ms() + TURN_ORDER_INTRO_MS;
+        self.motion_until_ms = self.opening_until_ms;
         self.friendly_fire = 0;
         self.bombs.clear();
         self.freeze_traps.clear();
@@ -638,23 +1155,34 @@ impl Room {
         self.forfeit_rank.clear();
         self.replay.clear();
         self.recent_frames.clear();
+        self.presented_items = None;
         self.queue.clear();
         self.pending = None;
+        self.continue_deadline = 0;
         for p in &mut self.players {
             p.position = 0;
             p.locked = self.settings.hardcore;
             p.winner = false;
             p.forfeited = false;
-            p.inventory.clear();
+            p.departed = false;
+            p.continuing = false;
+            if !self.continued_session {
+                p.inventory.clear();
+                p.deferred_mines = 0;
+                p.wins = 0;
+            }
             p.shield = 0;
             p.trap_shield = 0;
             p.reverse = 0;
             p.break_ladder = 0;
             p.freeze = 0;
             p.extra = 0;
+            p.extra_next = 0;
             p.anchor = false;
             p.charm = 0;
             p.heavy = 0;
+            p.reverse_notice_pending = false;
+            p.heavy_notice_pending = false;
             p.lucky_chance = 0.15;
             p.rolls = 0;
             p.turns = 0;
@@ -665,13 +1193,16 @@ impl Room {
             p.traps = 0;
             p.skipped = 0;
             p.missed_turns = 0;
-            p.shield_birth = None;
-            p.trap_birth = None;
         }
         self.seed_arena_traps();
         self.respawn();
-        self.note("Pertandingan dimulai. Giliran diacak.".into());
+        self.note(match self.settings.turn_order {
+            TurnOrder::Random => "Pertandingan dimulai. Giliran diacak.",
+            TurnOrder::Join => "Pertandingan dimulai. Giliran sesuai urutan bergabung.",
+        }.into());
         self.prepare_turn();
+        // The opening presentation is shared and cannot consume the first turn's clock.
+        self.deadline = self.deadline.saturating_add(self.opening_until_ms.saturating_sub(now_ms()).div_ceil(1000));
         Ok(())
     }
     fn seed_arena_traps(&mut self) {
@@ -742,16 +1273,48 @@ impl Room {
                 .tempo
                 .turn_seconds(self.players[self.current].bot);
     }
+    fn finish_if_last(&mut self) -> bool {
+        if self.phase == "lobby" || self.phase == "game_over" {
+            return self.phase == "game_over";
+        }
+        let mut active = self.players.iter().filter(|p| p.active());
+        let first = active.next().map(|p| p.id.clone());
+        if active.next().is_some() {
+            return false;
+        }
+        if let Some(id) = first {
+            if self.rankings.is_empty() {
+                if let Some(i) = self.idx(&id) {
+                    self.players[i].wins += 1;
+                }
+            }
+            if !self.rankings.contains(&id) {
+                self.rankings.push(id);
+            }
+        }
+        self.phase = "game_over".into();
+        self.deadline = 0;
+        self.pending = None;
+        self.queue.clear();
+        self.continue_deadline = now() + 60;
+        self.previous_participants = self
+            .players
+            .iter()
+            .filter(|p| p.member() && !p.bot)
+            .map(|p| p.id.clone())
+            .collect();
+        for p in &mut self.players {
+            p.continuing = p.bot && p.member();
+        }
+        self.note("Pertandingan selesai!".into());
+        true
+    }
     fn prepare_turn(&mut self) {
-        if self.players.iter().all(|p| !p.active()) {
-            self.phase = "game_over".into();
-            self.deadline = 0;
-            self.note("Pertandingan selesai!".into());
+        if self.finish_if_last() {
             return;
         }
         self.acted = false;
         self.action_count = 0;
-        self.extra_count = 0;
         self.dice = None;
         self.resume_roll = false;
         self.players[self.current].turns += 1;
@@ -764,48 +1327,44 @@ impl Room {
             "Giliran {}",
             self.players[self.current].profile.nickname
         ));
-        self.skip_if_frozen();
-    }
-    fn skip_if_frozen(&mut self) {
-        // Each pending freeze skips just one available opportunity.
-        while self.phase == "pre_roll"
-            && self.players[self.current].active()
-            && self.players[self.current].freeze > 0
-        {
+        // Personal-turn effects are consumed only when a new turn starts.
+        // A Freeze obtained during the current turn never cancels that turn.
+        if self.players[self.current].freeze > 0 {
             let i = self.current;
             self.players[i].freeze -= 1;
             self.players[i].skipped += 1;
             self.note(format!(
-                "{} kehilangan satu roll karena Freeze",
+                "{} kehilangan satu giliran karena Freeze",
                 self.players[i].profile.nickname
             ));
-            if self.players[i].extra > 0 {
-                self.players[i].extra -= 1;
-                self.set_pre_roll();
-            } else {
-                self.end_turn();
-                return;
-            }
+            self.end_turn();
+            return;
+        }
+        // A rejected automatic or overflow Land Mine is never erased. Place
+        // at most one on the next legal playable personal turn; do not reroll
+        // rewards, exceed the three normal inventory slots or keep overwriting.
+        let i = self.current;
+        if self.players[i].deferred_mines > 0 && self.mine_placement_problem(i).is_none() {
+            self.players[i].deferred_mines -= 1;
+            self.note(format!("{} memasang Land Mine yang ditahan", self.players[i].profile.nickname));
+            self.apply_item(i, "land-mine", None);
+        }
+        // Keep queued Double Dice through a frozen turn; it activates on the
+        // next playable personal turn, never on the turn it was acquired.
+        let p = &mut self.players[self.current];
+        p.extra = std::mem::take(&mut p.extra_next).min(2);
+        if p.extra > 0 {
+            let i = self.current;
+            self.effect_note(i, "double-dice", "notice", DOUBLE_DICE_ACTIVATION.into());
         }
     }
     fn end_turn(&mut self) {
         let i = self.current;
         let p = &mut self.players[i];
         p.extra = 0;
-        if p.shield_birth != Some(self.turn) {
-            p.shield = p.shield.saturating_sub(1)
-        }
-        if p.trap_birth != Some(self.turn) {
-            p.trap_shield = p.trap_shield.saturating_sub(1)
-        }
-        self.friendly_fire = self.friendly_fire.saturating_sub(1);
         self.turn += 1;
         self.respawn();
-        if self.players.iter().all(|x| !x.active()) {
-            self.phase = "game_over".into();
-            self.deadline = 0;
-            self.pending = None;
-            self.note("Pertandingan selesai!".into());
+        if self.finish_if_last() {
             return;
         }
         for _ in 0..self.players.len() {
@@ -816,17 +1375,21 @@ impl Room {
         }
         self.prepare_turn();
     }
+    fn arm_traps_at(&mut self, i: usize, position: u8) {
+        let id = &self.players[i].id;
+        for (pos, trap) in self.bombs.iter_mut().chain(self.freeze_traps.iter_mut()) {
+            if *pos == position && &trap.owner_id == id {
+                trap.armed = true;
+            }
+        }
+    }
     fn step(&mut self, i: usize, to: u8, source: &str) {
         let old = self.players[i].position;
         if old == to {
             return;
         }
+        self.arm_traps_at(i, old);
         let id = self.players[i].id.clone();
-        for (pos, trap) in self.bombs.iter_mut().chain(self.freeze_traps.iter_mut()) {
-            if *pos == old && trap.owner_id == id {
-                trap.armed = true
-            }
-        }
         self.players[i].position = to;
         self.record_event(
             format!(
@@ -848,6 +1411,10 @@ impl Room {
         self.players[i].winner = true;
         self.players[i].locked = false;
         self.players[i].extra = 0;
+        self.players[i].extra_next = 0;
+        if self.rankings.is_empty() {
+            self.players[i].wins += 1;
+        }
         self.rankings.push(self.players[i].id.clone());
         self.note(format!(
             "🏆 {} finis #{}",
@@ -863,18 +1430,44 @@ impl Room {
         self.landing(i, source == "dice")
     }
     fn landing(&mut self, i: usize, direct_dice: bool) {
+        let (blocked_ladder, blocked_snake, blocked_trap) = self.resolve_landing(i, direct_dice, false);
+        // A dice-driven chain spends its charge in roll_inner, even if no
+        // ladder was reached. An independent power-up spends one charge only
+        // after at least one actual block, never more than once in the chain.
+        if blocked_ladder && !direct_dice {
+            self.players[i].break_ladder = self.players[i].break_ladder.saturating_sub(1);
+            self.note(format!("Break Ladders {}: tersisa {} roll",
+                self.players[i].profile.nickname, self.players[i].break_ladder));
+        }
+        if blocked_snake && !direct_dice {
+            self.players[i].shield = self.players[i].shield.saturating_sub(1);
+            self.note(format!("Shield {}: tersisa {} charge",
+                self.players[i].profile.nickname, self.players[i].shield));
+        }
+        if blocked_trap && !direct_dice {
+            self.players[i].trap_shield = self.players[i].trap_shield.saturating_sub(1);
+            self.note(format!("Shield Trap {}: tersisa {} charge",
+                self.players[i].profile.nickname, self.players[i].trap_shield));
+        }
+    }
+    // A protection covers its entire landing chain. Spend only once after
+    // the resolution (one normal roll, or one independent actual block).
+    fn resolve_landing(&mut self, i: usize, direct_dice: bool, stationary_first: bool) -> (bool, bool, bool) {
+        let mut blocked_ladder = false;
+        let mut blocked_snake = false;
+        let mut blocked_trap = false;
         let mut seen = HashSet::new();
         for depth in 0..32 {
             if !self.players[i].active() {
-                return;
+                return (blocked_ladder, blocked_snake, blocked_trap);
             }
             let p = self.players[i].position;
             if p == 100 {
                 self.win(i);
-                return;
+                return (blocked_ladder, blocked_snake, blocked_trap);
             }
             if p == 0 {
-                return;
+                return (blocked_ladder, blocked_snake, blocked_trap);
             }
             // Track changing trap durability; portal cycles are disallowed at map validation.
             let signature = (
@@ -884,40 +1477,53 @@ impl Room {
             );
             if !seen.insert(signature) {
                 self.note("Chain dihentikan: siklus terdeteksi".into());
-                return;
+                return (blocked_ladder, blocked_snake, blocked_trap);
             }
-            if depth == 0 && direct_dice && self.friendly_fire > 0 {
-                let others: Vec<usize> = (0..self.players.len())
-                    .filter(|&j| {
-                        j != i && self.players[j].active() && self.players[j].position == p
-                    })
-                    .collect();
-                for j in others {
-                    self.step(j, 0, "Friendly Fire");
+            // An accepted stationary roll counts as returning to the tile for
+            // trap contact only, including freshly armed owner traps. It does
+            // not replay portals, collisions or gifts. A mine displacement
+            // creates a real landing; following chain steps are normal.
+            let stationary = depth == 0 && stationary_first;
+            if !stationary {
+                if depth == 0 && direct_dice && self.friendly_fire > 0 {
+                    let others: Vec<usize> = (0..self.players.len())
+                        .filter(|&j| {
+                            j != i && self.players[j].active() && self.players[j].position == p
+                        })
+                        .collect();
+                    for j in others {
+                        self.effect_note(j, "friendly-fire", "collision", format!(
+                            "Friendly Fire aktif pada {}",
+                            self.players[j].profile.nickname
+                        ));
+                        self.step(j, 0, "Friendly Fire");
+                    }
                 }
-            }
-            if let Some(&to) = self.map.snakes.get(&p) {
-                if self.players[i].shield == 0 {
-                    self.players[i].snakes += 1;
-                    self.step(i, to, "Ular");
-                    continue;
-                } else {
-                    self.note(format!(
-                        "Shield {} memblokir ular",
-                        self.players[i].profile.nickname
-                    ));
+                if let Some(&to) = self.map.snakes.get(&p) {
+                    if self.players[i].shield == 0 {
+                        self.players[i].snakes += 1;
+                        self.step(i, to, "Ular");
+                        continue;
+                    } else {
+                        blocked_snake = true;
+                        self.effect_note(i, "shield", "blocked", format!(
+                            "Shield {} memblokir ular",
+                            self.players[i].profile.nickname
+                        ));
+                    }
                 }
-            }
-            if let Some(&to) = self.map.ladders.get(&p) {
-                if self.players[i].break_ladder == 0 {
-                    self.players[i].ladders += 1;
-                    self.step(i, to, "Tangga");
-                    continue;
-                } else {
-                    self.note(format!(
-                        "Break Ladders {} memblokir tangga",
-                        self.players[i].profile.nickname
-                    ));
+                if let Some(&to) = self.map.ladders.get(&p) {
+                    if self.players[i].break_ladder == 0 {
+                        self.players[i].ladders += 1;
+                        self.step(i, to, "Tangga");
+                        continue;
+                    } else {
+                        blocked_ladder = true;
+                        self.effect_note(i, "break-ladders", "blocked", format!(
+                            "Break Ladders {} memblokir tangga",
+                            self.players[i].profile.nickname
+                        ));
+                    }
                 }
             }
             if self.bombs.get(&p).is_some_and(|t| t.armed) {
@@ -928,31 +1534,35 @@ impl Room {
                 }
                 self.players[i].traps += 1;
                 if self.players[i].trap_shield == 0 {
+                    self.effect_note(i, "land-mine", "trap", format!("Land Mine meledak di petak {p}"));
                     self.step(i, p.saturating_sub(10), "Land Mine");
                     continue;
                 } else {
-                    self.note("Shield Trap memblokir Land Mine".into());
+                    blocked_trap = true;
+                    self.effect_note(i, "shield-trap", "blocked", "Shield Trap memblokir Land Mine".into());
                 }
             }
             if self.freeze_traps.get(&p).is_some_and(|t| t.armed) {
                 self.freeze_traps.remove(&p);
                 self.players[i].traps += 1;
                 if self.players[i].trap_shield == 0 {
-                    self.players[i].freeze = self.players[i].freeze.saturating_add(1);
-                    self.note("Freeze Trap aktif".into());
+                    self.players[i].freeze = self.players[i].freeze.saturating_add(1).min(2);
+                    self.effect_note(i, "freeze", "trap", "Freeze Trap aktif".into());
                 } else {
-                    self.note("Shield Trap memblokir Freeze Trap".into());
+                    blocked_trap = true;
+                    self.effect_note(i, "shield-trap", "blocked", "Shield Trap memblokir Freeze Trap".into());
                 }
             }
-            if self.settings.power() {
+            if !stationary && self.settings.power() {
                 if let Some(ix) = self.boxes.iter().position(|&x| x == p) {
                     self.boxes.remove(ix);
                     self.reward(i, "Board");
                 }
             }
-            return;
+            return (blocked_ladder, blocked_snake, blocked_trap);
         }
         self.note("Chain dihentikan: batas 32".into());
+        (blocked_ladder, blocked_snake, blocked_trap)
     }
     fn reward(&mut self, i: usize, source: &str) {
         if !self.players[i].active() || !self.settings.power() {
@@ -960,52 +1570,33 @@ impl Room {
         }
         let item = draw_item(self.players[i].locked).to_string();
         self.players[i].boxes += 1;
-        self.note(format!(
+        self.effect_note(i, "gift", if source == "Board" { "gift" } else { "notice" }, format!(
             "{} memperoleh {} Mystery Box",
             self.players[i].profile.nickname, source
         ));
-        self.queue.push_back(Reward { player: i, item })
+        self.queue.push_back(Reward {
+            player: i,
+            item,
+            source: source.into(),
+            number: self.players[i].boxes,
+        })
     }
     // A completed authoritative action can contain several visual moves. Give
     // the next turn/decision its full clock after a bounded animation allowance.
-    fn extend_motion_deadline(&mut self, since: u64, rolled: bool) {
-        if self.deadline == 0 || self.phase == "game_over" {
+    fn extend_motion_deadline(&mut self, since: u64, _rolled: bool) {
+        if self.deadline == 0
+            || self.phase == "game_over"
+            || !self
+                .recent_frames
+                .iter()
+                .any(|f| f.seq > since && f.motion.is_some())
+        {
             return;
         }
-        let mut base_ms = if rolled { 640u64 } else { 0 };
-        let mut movements = 0u64;
-        for frame in self.recent_frames.iter().filter(|f| f.seq > since) {
-            if let Some(m) = &frame.movement {
-                movements += 1;
-                base_ms += match m.source.as_str() {
-                    "dice" => 205 * u64::from(m.from.abs_diff(m.to)),
-                    "Ular" => 1580,
-                    "Tangga" => 1000,
-                    "Land Mine" => 820,
-                    "Teleport" => 440,
-                    "Swap" => 520,
-                    _ => 540,
-                };
-            }
-        }
-        if base_ms == 0 {
-            return;
-        }
-        let percent = match self.settings.tempo {
-            Tempo::Relaxed => 175,
-            Tempo::Normal => 125,
-            Tempo::Fast => 90,
-        };
-        let settle = if self.settings.tempo == Tempo::Relaxed {
-            110 * movements
-        } else {
-            0
-        };
-        // 800 ms poll allowance; long catch-up chains snap safely on clients.
-        let seconds = (base_ms * percent / 100 + settle + 800)
-            .div_ceil(1000)
-            .min(12);
-        self.deadline = self.deadline.saturating_add(seconds);
+        // Give every participant the same full decision/turn clock after the
+        // authoritative presentation schedule (including the shared lead time).
+        let remaining = self.motion_until_ms.saturating_sub(now_ms());
+        self.deadline = self.deadline.saturating_add(remaining.div_ceil(1000));
     }
     pub fn roll(&mut self, i: usize) -> Result<(), String> {
         if !self.can_roll(i) {
@@ -1021,6 +1612,20 @@ impl Room {
             && i == self.current
             && self.players[i].active()
             && self.pending.is_none()
+    }
+    fn stationary_roll(&mut self, i: usize, reason: &str) {
+        let p = self.players[i].position;
+        // Treat a valid stationary roll as a return to the current tile for
+        // trap contact. Arm first and publish the armed board frame after the
+        // dice frame, then trigger on that same roll after a short visual beat.
+        self.arm_traps_at(i, p);
+        self.note(reason.into());
+        if self.bombs.get(&p).is_some_and(|t| t.armed)
+            || self.freeze_traps.get(&p).is_some_and(|t| t.armed)
+        {
+            self.motion_until_ms = self.motion_until_ms.max(now_ms()).saturating_add(MINE_CONTACT_MS);
+            self.resolve_landing(i, true, true);
+        }
     }
     fn roll_inner(&mut self, i: usize, forced: Option<u8>) {
         let locked = self.players[i].locked;
@@ -1041,6 +1646,18 @@ impl Room {
         });
         self.phase = "resolving".into();
         self.acted = true;
+        if heavy > 0 && std::mem::take(&mut self.players[i].heavy_notice_pending) {
+            self.effect_note(i, "heavy-dice", "notice", format!(
+                "Heavy Dice aktif · {}",
+                self.players[i].profile.nickname
+            ));
+        }
+        if reverse > 0 && !locked && std::mem::take(&mut self.players[i].reverse_notice_pending) {
+            self.effect_note(i, "reverse-dice", "notice", format!(
+                "Reverse Dice aktif · {}",
+                self.players[i].profile.nickname
+            ));
+        }
         self.roll_number += 1;
         self.players[i].rolls += 1;
         self.dice = Some(d);
@@ -1049,16 +1666,25 @@ impl Room {
         if locked {
             if d == 1 {
                 self.players[i].locked = false;
+                self.note(format!(
+                    "{} membuka Hardcore Lock",
+                    self.players[i].profile.nickname
+                ));
                 self.move_to(i, 1, "dice")
             } else {
-                self.note("Hardcore: perlu angka 1".into())
+                self.stationary_roll(i, "Hardcore: perlu angka 1")
             }
         } else if reverse > 0 {
-            self.move_to(i, p.saturating_sub(d), "dice")
+            let to = p.saturating_sub(d);
+            if to == p {
+                self.stationary_roll(i, "Reverse Dice: posisi tidak berubah");
+            } else {
+                self.move_to(i, to, "dice");
+            }
         } else if p + d <= 100 {
             self.move_to(i, p + d, "dice")
         } else {
-            self.note("Overshoot: posisi tidak berubah".into());
+            self.stationary_roll(i, "Overshoot: posisi tidak berubah");
         }
         if self.settings.power() && self.players[i].active() {
             let chance = (self.players[i].lucky_chance + if charm > 0 { 0.10 } else { 0.0 })
@@ -1074,8 +1700,23 @@ impl Room {
         let player = &mut self.players[i];
         player.reverse = player.reverse.saturating_sub(1);
         player.break_ladder = player.break_ladder.saturating_sub(1);
+        player.shield = player.shield.saturating_sub(1);
+        player.trap_shield = player.trap_shield.saturating_sub(1);
         player.charm = player.charm.saturating_sub(1);
         player.heavy = player.heavy.saturating_sub(1);
+        if player.reverse == 0 {
+            player.reverse_notice_pending = false;
+        }
+        if player.heavy == 0 {
+            player.heavy_notice_pending = false;
+        }
+        // Friendly Fire lasts for completed global rolls, including each
+        // bonus roll. A skipped turn or a separately used movement item
+        // spends nothing. Consume before processing newly earned rewards.
+        if self.friendly_fire > 0 {
+            self.friendly_fire -= 1;
+            self.note(format!("Friendly Fire: {} roll tersisa", self.friendly_fire));
+        }
         self.resume_roll = true;
         self.process_queue();
     }
@@ -1096,11 +1737,18 @@ impl Room {
                         player_id: self.players[r.player].id.clone(),
                         item: r.item,
                         kind: "reward".into(),
+                        source: r.source,
+                        number: r.number,
                     });
                     self.phase = "decision".into();
                     self.deadline = now() + self.settings.tempo.decision_seconds();
                     self.version += 1;
+                    self.gameplay_version = self.version;
                     return;
+                }
+                if self.item_at_cap(r.player, &r.item) {
+                    self.note(format!("{} membuang item", self.players[r.player].profile.nickname));
+                    continue;
                 }
                 if self.settings.tactical_inventory && self.players[r.player].bot {
                     if ["break-ladders", "reverse-dice", "heavy-dice"].contains(&r.item.as_str()) {
@@ -1125,7 +1773,10 @@ impl Room {
         if self.pending.is_some() {
             return;
         }
-        if self.players[self.current].winner || self.players[self.current].forfeited {
+        if self.finish_if_last() {
+            return;
+        }
+        if !self.players[self.current].active() {
             self.end_turn();
             return;
         }
@@ -1134,59 +1785,165 @@ impl Room {
             if self.players[self.current].extra > 0 {
                 self.players[self.current].extra -= 1;
                 self.set_pre_roll();
-                self.note("Double Dice: kesempatan roll ekstra".into());
-                self.skip_if_frozen();
+                // This is an available roll in the already activated bonus,
+                // not a fresh activation or another map notification.
+                self.note("Roll tambahan Double Dice tersedia".into());
             } else {
                 self.end_turn();
             }
         } else {
             self.set_pre_roll();
-            self.skip_if_frozen();
         }
     }
-    pub fn decide(&mut self, i: usize, choice: &str) -> Result<(), String> {
+    fn remaining_rewards(&self, i: usize) -> usize {
+        let id = &self.players[i].id;
+        self.queue.iter().filter(|r| r.player == i).count()
+            + usize::from(self.pending.as_ref().is_some_and(|p| &p.player_id == id))
+    }
+    fn mine_placement_problem(&self, i: usize) -> Option<&'static str> {
+        let p = self.players[i].position;
+        if p == 0 || p == 100 { Some("START/FINISH tidak boleh dipasangi bom") }
+        else if self.map.snakes.contains_key(&p) { Some("kepala ular tidak boleh dipasangi bom") }
+        else if !self.settings.bomb_landing && self.bombs.contains_key(&p) { Some("petak sudah berisi bom") }
+        else { None }
+    }
+    fn item_at_cap(&self, i: usize, item: &str) -> bool {
+        let p = &self.players[i];
+        match item {
+            "friendly-fire" => self.friendly_fire >= 16,
+            "shield" => p.shield >= 2,
+            "shield-trap" => p.trap_shield >= 2,
+            "break-ladders" => p.break_ladder >= 2,
+            "reverse-dice" => p.reverse >= 2,
+            "lucky-charm" => p.charm >= 2,
+            "heavy-dice" => p.heavy >= 1,
+            "double-dice" => if self.current == i && !self.acted {
+                p.extra >= 2
+            } else {
+                p.extra_next >= 2
+            },
+            "freeze" => p.freeze >= 2,
+            // Anchor already lasts until its owner's next personal turn.
+            // A duplicate in the same validity period cannot extend it.
+            "anchor" => p.anchor && p.anchor_birth == p.turns,
+            _ => false,
+        }
+    }
+    fn inventory_use_problem(&self, i: usize, item: &str) -> Option<String> {
+        if self.item_at_cap(i, item) {
+            return Some("Efek sudah mencapai batas maksimum. Item tetap tersimpan.".into());
+        }
+        if item == "land-mine" {
+            if let Some(reason) = self.mine_placement_problem(i) {
+                return Some(format!("Petak tidak valid: {reason}. Land Mine tetap tersimpan."));
+            }
+        }
+        None
+    }
+    fn ladder_foot_hint(&self, position: u8) -> &'static str {
+        if self.map.ladders.contains_key(&position) { " · kaki tangga: hanya kena jika gagal naik" } else { "" }
+    }
+    fn defer_mine(&mut self, i: usize) {
+        self.players[i].deferred_mines = self.players[i].deferred_mines.saturating_add(1);
+        self.note(format!("{}: Petak tidak valid · hadiah ditahan",self.players[i].profile.nickname));
+    }
+    pub fn decide(&mut self, i: usize, choice: &str) -> Result<RewardReceipt, String> {
         let p = self.pending.clone().ok_or("Tidak ada keputusan pending")?;
         if p.player_id != self.players[i].id {
             return Err("Bukan keputusan milikmu".into());
         }
-        if p.kind == "reward" && !["use", "keep", "discard"].contains(&choice) {
+        if p.kind != "reward" || !["use", "keep", "discard"].contains(&choice) {
             return Err("Pilihan reward salah".into());
         }
-        if p.kind == "freeze" && !["self", "trap"].contains(&choice) {
-            return Err("Pilihan Freeze salah".into());
+        // A blind gift is still sealed on an invalid attempt. Do not mutate
+        // pending state, announce the item publicly, or consume inventory.
+        if choice == "use" && self.item_at_cap(i, &p.item) {
+            return Err("Efek sudah mencapai batas maksimum. Hadiah tetap tersedia; pilih Keep atau Discard.".into());
         }
         let before = self.version;
         self.pending = None;
         self.phase = "resolving".into();
-        if p.kind == "freeze" {
-            self.resolve_freeze(i, choice);
-        } else {
-            match choice {
-                "keep" => {
-                    if self.players[i].inventory.len() < 3 {
-                        self.players[i].inventory.push(p.item.clone());
-                        self.note(format!(
-                            "{} menyimpan item",
-                            self.players[i].profile.nickname
-                        ));
-                    } else {
-                        self.note("Inventory penuh; item baru hilang".into());
-                    }
+        let invalid_mine = if p.item == "land-mine" && choice == "use" { self.mine_placement_problem(i) } else { None };
+        let (outcome, item, detail) = match choice {
+            "use" if invalid_mine.is_some() => {
+                let reason=invalid_mine.unwrap();
+                if self.players[i].inventory.len() < 3 {
+                    self.players[i].inventory.push(p.item.clone());
+                    self.note(format!("{} menyimpan item karena petak tidak valid", self.players[i].profile.nickname));
+                    ("kept", "sealed".to_string(), format!("Petak tidak valid: {reason}. Land Mine disimpan, tidak dikonsumsi."))
+                } else {
+                    self.defer_mine(i);
+                    ("kept", "sealed".to_string(), format!("Petak tidak valid: {reason}. Inventory penuh; Land Mine ditahan hingga giliran dengan petak sah."))
                 }
-                "use" => self.apply_item(i, &p.item, None),
-                _ => self.note(format!(
+            }
+            "keep" if self.players[i].inventory.len() < 3 => {
+                self.players[i].inventory.push(p.item.clone());
+                self.note(format!(
+                    "{} menyimpan item",
+                    self.players[i].profile.nickname
+                ));
+                (
+                    "kept",
+                    "sealed".to_string(),
+                    format!("Inventory {}/3 terisi", self.players[i].inventory.len()),
+                )
+            }
+            "use" => {
+                self.apply_item(i, &p.item, None);
+                ("used", p.item.clone(), self.effect_detail(i, &p.item))
+            }
+            _ => {
+                self.note(format!(
                     "{} membuang item",
                     self.players[i].profile.nickname
-                )),
+                ));
+                ("discarded", p.item.clone(), "Hadiah dibuang.".into())
             }
-        }
+        };
         if self.pending.is_none() {
-            self.process_queue()
+            self.process_queue();
         }
         self.extend_motion_deadline(before, false);
-        Ok(())
+        Ok(RewardReceipt {
+            outcome: outcome.into(),
+            item,
+            source: p.source,
+            number: p.number,
+            remaining: self.remaining_rewards(i),
+            detail,
+        })
     }
-    pub fn use_inventory(&mut self, i: usize, slot: usize) -> Result<(), String> {
+    fn effect_detail(&self, i: usize, item: &str) -> String {
+        let p = &self.players[i];
+        match item {
+            "shield" => format!("Perlindungan ular aktif · {} charge", p.shield),
+            "shield-trap" => format!(
+                "Perlindungan jebakan aktif · {} charge",
+                p.trap_shield
+            ),
+            "gravity" | "teleport" | "swap-place" | "dash" => {
+                format!("Posisi akhir: petak {}", p.position)
+            }
+            "freeze" => {
+                if p.freeze > 0 {
+                    "Self Freeze · giliran pribadi berikutnya dilewati".into()
+                } else {
+                    "Efek Freeze diselesaikan server".into()
+                }
+            }
+            "land-mine" => format!("Land Mine · petak {}{}", p.position, self.ladder_foot_hint(p.position)),
+            "double-dice" => if self.current == i && !self.acted {
+                "Double Dice · roll tambahan aktif pada giliran ini".into()
+            } else {
+                "Double Dice · aktif pada giliran pribadi berikutnya".into()
+            },
+            "break-ladders" => "Break Ladders · langsung aktif; berkurang setiap roll atau jika gerak item memblokir tangga".into(),
+            "reverse-dice" | "heavy-dice" | "lucky-charm" | "friendly-fire"
+            | "anchor" | "cleanse" => "Efek item diterapkan.".into(),
+            _ => "Item dipakai.".into(),
+        }
+    }
+    pub fn use_inventory(&mut self, i: usize, slot: usize) -> Result<RewardReceipt, String> {
         if !self.settings.tactical_inventory
             || !self.can_roll(i)
             || slot >= self.players[i].inventory.len()
@@ -1194,23 +1951,35 @@ impl Room {
         {
             return Err("Inventory tidak bisa digunakan saat ini".into());
         }
+        if let Some(problem) = self.inventory_use_problem(i, &self.players[i].inventory[slot]) {
+            return Err(problem);
+        }
         let before = self.version;
         self.action_count += 1;
         let item = self.players[i].inventory.remove(slot);
         self.phase = "resolving".into();
         self.resume_roll = false;
         self.apply_item(i, &item, None);
+        let detail = self.effect_detail(i, &item);
         if self.pending.is_none() {
-            self.process_queue()
+            self.process_queue();
         }
         self.extend_motion_deadline(before, false);
-        Ok(())
+        Ok(RewardReceipt {
+            outcome: "used".into(),
+            item,
+            source: "Inventory".into(),
+            number: 0,
+            remaining: self.remaining_rewards(i),
+            detail,
+        })
     }
     pub fn clear_inventory(&mut self, i: usize) -> Result<(), String> {
         if !self.settings.tactical_inventory || !self.can_roll(i) {
             return Err("Inventory belum bisa dibersihkan".into());
         }
         self.players[i].inventory.clear();
+        self.players[i].deferred_mines = 0;
         self.note("Inventory dibersihkan".into());
         Ok(())
     }
@@ -1218,29 +1987,72 @@ impl Room {
         if !self.settings.power() || !self.players[i].active() {
             return;
         }
+        if item == "land-mine" && self.mine_placement_problem(i).is_some() {
+            self.defer_mine(i);
+            return;
+        }
+        if self.item_at_cap(i, item) {
+            return;
+        }
         self.players[i].used += 1;
-        self.note(format!(
+        if item == "double-dice" {
+            // Eligibility depends on the recipient's actual turn and first
+            // roll, not on the reward source. A pre-roll tile reward and a
+            // kept inventory item behave alike. Once a roll was made (even
+            // if a bonus remains), or outside the owner's turn, defer it.
+            if self.current == i && !self.acted {
+                let first = self.players[i].extra == 0;
+                self.players[i].extra = self.players[i].extra.saturating_add(1).min(2);
+                if first {
+                    self.effect_note(i, "double-dice", "notice", DOUBLE_DICE_ACTIVATION.into());
+                } else {
+                    self.note(format!("{} menambah Double Dice untuk giliran ini", self.players[i].profile.nickname));
+                }
+            } else {
+                self.players[i].extra_next = self.players[i].extra_next.saturating_add(1).min(2);
+                self.note(format!(
+                    "{} menyiapkan Double Dice untuk giliran berikutnya",
+                    self.players[i].profile.nickname
+                ));
+            }
+            return;
+        }
+        if item == "reverse-dice" || item == "heavy-dice" {
+            let p = &mut self.players[i];
+            let name = if item == "reverse-dice" {
+                // Refreshing a running status only changes its remaining count.
+                if p.reverse == 0 {
+                    p.reverse_notice_pending = true;
+                }
+                p.reverse = p.reverse.max(2);
+                "Reverse Dice"
+            } else {
+                if p.heavy == 0 {
+                    p.heavy_notice_pending = true;
+                }
+                p.heavy = p.heavy.max(1);
+                "Heavy Dice"
+            };
+            self.note(format!(
+                "{} menyiapkan {name} untuk roll berikutnya",
+                self.players[i].profile.nickname
+            ));
+            return;
+        }
+        self.effect_note(i, item, "notice", format!(
             "{} menggunakan {}",
             self.players[i].profile.nickname, item
         ));
+        let use_seq = self.version;
+        let freeze_before = self.players[i].freeze;
         let p = self.players[i].position;
         match item {
             "friendly-fire" => self.friendly_fire = self.friendly_fire.max(rng(5, 16)),
             "shield" => {
-                self.players[i].shield = self.players[i].shield.max(rng(1, 2));
-                self.players[i].shield_birth = if self.current == i && self.acted {
-                    Some(self.turn)
-                } else {
-                    None
-                };
+                self.players[i].shield = self.players[i].shield.saturating_add(rng(1, 2)).min(2);
             }
             "shield-trap" => {
-                self.players[i].trap_shield = self.players[i].trap_shield.max(rng(1, 2));
-                self.players[i].trap_birth = if self.current == i && self.acted {
-                    Some(self.turn)
-                } else {
-                    None
-                };
+                self.players[i].trap_shield = self.players[i].trap_shield.saturating_add(rng(1, 2)).min(2);
             }
             "swap-place" => {
                 let targets: Vec<usize> = (0..self.players.len())
@@ -1251,7 +2063,22 @@ impl Room {
                             && (self.players[i].locked || !self.players[j].locked)
                     })
                     .collect();
-                if let Some(&j) = targets.choose(&mut OsRng) {
+                let up: Vec<_> = targets
+                    .iter()
+                    .copied()
+                    .filter(|&j| self.players[j].position > p)
+                    .collect();
+                let down: Vec<_> = targets
+                    .iter()
+                    .copied()
+                    .filter(|&j| self.players[j].position < p)
+                    .collect();
+                let pool = match biased_direction(p, !up.is_empty(), !down.is_empty(), rng(0, 99)) {
+                    Some(true) => &up,
+                    Some(false) => &down,
+                    None => &targets,
+                };
+                if let Some(&j) = pool.choose(&mut OsRng) {
                     let q = self.players[j].position;
                     // Both positions change before either landing resolves.
                     self.step(i, q, "Swap");
@@ -1275,24 +2102,10 @@ impl Room {
                 let back = (p.saturating_sub(50), p.saturating_sub(1).min(90));
                 let f = p < 90 && forward.0 <= forward.1;
                 let b = p > 0 && back.0 <= back.1;
-                let chance = match p {
-                    0..=10 => 0.9,
-                    11..=20 => 0.8,
-                    21..=30 => 0.7,
-                    31..=40 => 0.6,
-                    41..=50 => 0.5,
-                    51..=60 => 0.45,
-                    61..=69 => 0.35,
-                    70..=79 => 0.25,
-                    80..=89 => 0.15,
-                    _ => 0.0,
-                };
-                let to = if f && (!b || OsRng.gen_bool(chance)) {
-                    Some(rng(forward.0, forward.1))
-                } else if b {
-                    Some(rng(back.0, back.1))
-                } else {
-                    None
+                let to = match biased_direction(p, f, b, rng(0, 99)) {
+                    Some(true) => Some(rng(forward.0, forward.1)),
+                    Some(false) => Some(rng(back.0, back.1)),
+                    None => None,
                 };
                 if let Some(q) = to {
                     if q > 0 {
@@ -1302,76 +2115,29 @@ impl Room {
                 }
             }
             "freeze" => {
-                if let Some(c) = freeze_choice {
-                    self.resolve_freeze(i, c)
-                } else if self.settings.tactical_inventory && !self.players[i].bot {
-                    self.pending = Some(Pending {
-                        player_id: self.players[i].id.clone(),
-                        item: item.into(),
-                        kind: "freeze".into(),
-                    });
-                    self.phase = "decision".into();
-                    self.deadline = now() + self.settings.tempo.decision_seconds();
-                    self.version += 1;
-                } else {
-                    self.resolve_freeze(i, "self")
-                }
+                let choice =
+                    freeze_choice
+                        .unwrap_or_else(|| if OsRng.gen_bool(0.5) { "trap" } else { "self" });
+                self.resolve_freeze(i, choice);
             }
             "break-ladders" => self.players[i].break_ladder = self.players[i].break_ladder.max(2),
             "gravity" => {
-                // Each activation draws a fresh secret 0–100% upward chance,
-                // then independently resolves the direction. Nothing is sampled or
-                // serialized in the gift or inventory beforehand.
-                let up_chance = rng(0, 100);
-                let up = rng(0, 99) < up_chance;
                 if self.players[i].locked {
                     self.note("Gravity: Hardcore Lock masih aktif".into());
                 } else {
-                    let limit = if up {
-                        94u8.saturating_sub(p).min(35)
-                    } else {
-                        p.min(35)
-                    };
-                    if limit > 0 {
-                        let distance = rng(1, limit);
-                        let q = if up { p + distance } else { p - distance };
-                        self.move_to(i, q, "Gravity");
-                    } else {
-                        self.note("Gravity: arah acak mencapai batas papan".into());
+                    let up_limit = 94u8.saturating_sub(p).min(35);
+                    let down_limit = p.min(35);
+                    match biased_direction(p, up_limit > 0, down_limit > 0, rng(0, 99)) {
+                        Some(true) => self.move_to(i, p + rng(1, up_limit), "Gravity"),
+                        Some(false) => self.move_to(i, p - rng(1, down_limit), "Gravity"),
+                        None => self.note("Gravity: tidak ada tujuan sah".into()),
                     }
                 }
             }
-            "reverse-dice" => self.players[i].reverse = self.players[i].reverse.max(2),
-            "double-dice" => {
-                if self.extra_count < 8 {
-                    self.players[i].extra += 1;
-                    self.extra_count += 1;
-                }
-            }
             "land-mine" => {
-                if p == 0
-                    || p == 100
-                    || self.map.snakes.contains_key(&p)
-                    || (!self.settings.bomb_landing && self.bombs.contains_key(&p))
-                {
-                    self.note("Land Mine: pemasangan tidak sah".into())
-                } else {
-                    let hits = if self.settings.bomb_landing {
-                        rng(1, self.settings.bomb_landing_limit)
-                    } else {
-                        1
-                    };
-                    self.bombs.insert(
-                        p,
-                        Trap {
-                            owner_id: self.players[i].id.clone(),
-                            armed: false,
-                            remaining_hits: hits,
-                            initial_hits: hits,
-                        },
-                    );
-                    self.note(format!("Land Mine di {p}, durability {hits} (belum armed)"));
-                }
+                let hits = if self.settings.bomb_landing { rng(1, self.settings.bomb_landing_limit) } else { 1 };
+                self.bombs.insert(p, Trap { owner_id: self.players[i].id.clone(), armed: false, remaining_hits: hits, initial_hits: hits });
+                self.note(format!("Land Mine di {p}, durability {hits} (belum armed){}", self.ladder_foot_hint(p)));
             }
             "dash" => {
                 if !self.players[i].locked && p < 94 {
@@ -1385,22 +2151,36 @@ impl Room {
                 self.players[i].anchor_birth = self.players[i].turns;
             }
             "lucky-charm" => self.players[i].charm = self.players[i].charm.max(2),
-            "heavy-dice" => self.players[i].heavy = self.players[i].heavy.max(1),
             "cleanse" => {
                 let p = &mut self.players[i];
                 p.reverse = 0;
                 p.break_ladder = 0;
                 p.heavy = 0;
+                p.reverse_notice_pending = false;
+                p.heavy_notice_pending = false;
                 p.freeze = p.freeze.saturating_sub(1);
             }
             _ => {}
+        }
+        let visual = self.public_effect_state();
+        if item == "freeze" && self.players[i].freeze > freeze_before {
+            if let Some(frame) = self.recent_frames.iter_mut().find(|f| f.seq == use_seq) {
+                if let Some(cue) = frame.effect_cue.as_mut() {
+                    cue.origin = "self".into();
+                }
+                frame.effect_state = Some(visual.clone());
+            }
+        }
+        if let Some(frame) = self.recent_frames.back_mut() {
+            frame.effect_state = Some(visual);
         }
     }
     fn resolve_freeze(&mut self, i: usize, choice: &str) {
         if choice == "trap" {
             let p = self.players[i].position;
             if p == 0 || p == 100 || self.freeze_traps.contains_key(&p) {
-                self.note("Freeze Trap: posisi tidak sah".into())
+                self.players[i].freeze = self.players[i].freeze.saturating_add(1).min(2);
+                self.note("Freeze Trap: posisi tidak sah; Self Freeze".into())
             } else {
                 self.freeze_traps.insert(
                     p,
@@ -1411,56 +2191,137 @@ impl Room {
                         initial_hits: 1,
                     },
                 );
-                self.note(format!("Freeze Trap dipasang di {p}"));
+                self.note(format!("Freeze Trap dipasang di {p}{}", self.ladder_foot_hint(p)));
             }
         } else {
-            self.players[i].freeze = self.players[i].freeze.saturating_add(1);
+            self.players[i].freeze = self.players[i].freeze.saturating_add(1).min(2);
+            self.note("Self Freeze: giliran pribadi berikutnya dilewati".into());
+        }
+    }
+    fn migrate_host(&mut self) {
+        if self
+            .players
+            .iter()
+            .any(|p| p.id == self.host_id && p.member() && !p.bot)
+        {
+            return;
+        }
+        if let Some(p) = self
+            .players
+            .iter()
+            .filter(|p| p.member() && !p.bot)
+            .min_by_key(|p| p.join_order)
+        {
+            self.host_id = p.id.clone();
+            self.note("Host bermigrasi".into());
         }
     }
     pub fn leave(&mut self, i: usize) {
+        if i >= self.players.len() || self.players[i].departed {
+            return;
+        }
         if self.phase == "lobby" {
+            let name = self.players[i].profile.nickname.clone();
             self.players.remove(i);
-            if !self.players.iter().any(|p| p.id == self.host_id) {
-                if let Some(p) = self.players.iter().find(|p| !p.bot) {
-                    self.host_id = p.id.clone()
-                }
-            }
-            self.note("Pemain keluar lobby".into());
-        } else if self.players[i].active() {
+            self.migrate_host();
+            self.note(format!("{name} keluar lobby"));
+            return;
+        }
+        let id = self.players[i].id.clone();
+        let was_active = self.players[i].active();
+        self.players[i].departed = true;
+        self.players[i].continuing = false;
+        if was_active && self.phase != "game_over" {
             self.players[i].forfeited = true;
-            self.forfeit_rank.push(self.players[i].id.clone());
-            self.note(format!("{} forfeited", self.players[i].profile.nickname));
-            if self
-                .pending
-                .as_ref()
-                .is_some_and(|p| p.player_id == self.players[i].id)
-            {
-                self.pending = None;
-                self.process_queue()
-            } else if i == self.current && self.pending.is_none() {
-                self.end_turn()
-            } else if self.players.iter().all(|x| !x.active()) {
-                self.phase = "game_over".into();
-                self.note("Pertandingan selesai".into());
+            if !self.forfeit_rank.contains(&id) {
+                self.forfeit_rank.push(id.clone())
             }
+        }
+        self.note(format!("{} keluar room", self.players[i].profile.nickname));
+        if self.phase == "game_over" {
+            self.try_continue(false);
+            return;
+        }
+        if self.finish_if_last() {
+            return;
+        }
+        self.migrate_host();
+        self.queue.retain(|x| x.player != i);
+        if self.pending.as_ref().is_some_and(|p| p.player_id == id) {
+            self.pending = None;
+            self.process_queue();
+        } else if i == self.current && self.pending.is_none() {
+            self.end_turn();
         }
     }
-    pub fn rematch(&mut self, i: usize) -> Result<(), String> {
-        if self.players[i].id != self.host_id || self.phase != "game_over" {
-            return Err("Rematch hanya host setelah selesai".into());
+    pub fn continue_match(&mut self, i: usize) -> Result<(), String> {
+        if self.phase != "game_over"
+            || self.continue_deadline == 0
+            || !self.players[i].member()
+            || self.players[i].bot
+        {
+            return Err("Continue hanya untuk pemain ronde sebelumnya".into());
         }
-        self.phase = "lobby".into();
-        self.players.retain(|p| !p.forfeited);
-        for p in &mut self.players {
-            p.ready = p.bot;
-            p.position = 0;
+        if !self.players[i].continuing {
+            self.players[i].continuing = true;
+            self.note(format!(
+                "{} memilih Continue",
+                self.players[i].profile.nickname
+            ));
         }
-        self.pending = None;
-        self.deadline = 0;
-        self.note("Lobby rematch siap".into());
+        self.try_continue(false);
         Ok(())
     }
+    pub fn rematch(&mut self, i: usize) -> Result<(), String> {
+        self.continue_match(i)
+    }
+    fn try_continue(&mut self, expired: bool) {
+        if self.phase != "game_over" || self.continue_deadline == 0 {
+            return;
+        }
+        if !expired && self.players.iter().any(|p| p.member() && !p.continuing) {
+            return;
+        }
+        self.players.retain(|p| p.member() && p.continuing);
+        if self.human_members() == 0 || self.players.len() < 2 {
+            for p in &mut self.players {
+                p.departed = true;
+                p.continuing = false;
+            }
+            self.continue_deadline = 0;
+            self.note("Room selesai; minimal dua pemain untuk Continue".into());
+            return;
+        }
+        self.phase = "lobby".into();
+        self.continued_session = true;
+        self.continue_deadline = 0;
+        self.deadline = 0;
+        self.motion_until_ms = 0;
+        self.opening_until_ms = 0;
+        self.pending = None;
+        self.current = 0;
+        self.queue.clear();
+        self.rankings.clear();
+        self.forfeit_rank.clear();
+        for p in &mut self.players {
+            p.ready = true;
+            p.position = 0;
+            p.winner = false;
+            p.forfeited = false;
+            p.departed = false;
+            p.continuing = false;
+            p.locked = self.settings.hardcore;
+        }
+        self.migrate_host();
+        self.note("Lobby berikutnya siap · inventory dibawa".into());
+    }
     pub fn tick(&mut self, t: u64) {
+        if self.phase == "game_over" {
+            if self.continue_deadline > 0 && t >= self.continue_deadline {
+                self.try_continue(true);
+            }
+            return;
+        }
         if !self
             .players
             .iter()
@@ -1478,7 +2339,11 @@ impl Room {
         if self.phase == "lobby" {
             return;
         }
-        if self.phase == "game_over" || self.deadline == 0 || t < self.deadline {
+        if self.phase == "game_over"
+            || self.deadline == 0
+            || t < self.deadline
+            || t.saturating_mul(1000) < self.motion_until_ms
+        {
             return;
         }
         if let Some(p) = self.pending.clone() {
@@ -1521,7 +2386,7 @@ impl Room {
                 if let Some(s) = self.players[i]
                     .inventory
                     .iter()
-                    .position(|x| helpful.contains(&x.as_str()))
+                    .position(|x| helpful.contains(&x.as_str()) && self.inventory_use_problem(i, x).is_none())
                 {
                     let _ = self.use_inventory(i, s);
                     return;
@@ -1571,6 +2436,7 @@ mod tests {
                 bomb_landing_limit: 20,
                 bots: 0,
                 tempo: Tempo::Relaxed,
+                turn_order: TurnOrder::Random,
             },
             maps()[0].clone(),
             Player::new(profile(0), false),
@@ -1580,6 +2446,183 @@ mod tests {
         r.join(p).unwrap();
         r.start(0).unwrap();
         r
+    }
+    #[test]
+    fn room_nickname_collisions_allocate_unique_suffixes() {
+        let mut r = room(false, false);
+        r.phase = "lobby".into();
+        r.players[0].profile.nickname = "Mochi".into();
+        r.players[1].profile.nickname = "Mochi 2".into();
+        let mut p = profile(2);
+        p.nickname = "mochi".into();
+        r.join(Player::new(p, false)).unwrap();
+        assert_eq!(r.players.last().unwrap().profile.nickname, "mochi 3");
+        let i = r.players.len() - 1;
+        let mut edit = r.players[i].profile.clone();
+        r.assign_profile(&mut edit, Some(i)).unwrap();
+        assert_eq!(edit.nickname, "mochi 3");
+        r.players[0].profile.nickname = "あ".repeat(20);
+        let mut long = profile(3);
+        long.nickname = "あ".repeat(20);
+        r.join(Player::new(long, false)).unwrap();
+        let assigned = &r.players.last().unwrap().profile.nickname;
+        assert_eq!(assigned, &format!("{} 2", "あ".repeat(18)));
+        assert_eq!(assigned.chars().count(), 20);
+        let mut other = profile(4);
+        other.nickname = "MOCHI 2".into();
+        r.assign_profile(&mut other, None).unwrap();
+        assert_eq!(other.nickname, "MOCHI 2 2");
+    }
+    #[test]
+    fn join_order_host_humans_then_bots_and_legacy_random() {
+        let mut r = room(false, false);
+        let mut settings = serde_json::to_value(&r.settings).unwrap();
+        settings.as_object_mut().unwrap().remove("turnOrder");
+        assert_eq!(serde_json::from_value::<Settings>(settings).unwrap().turn_order, TurnOrder::Random);
+        r.phase = "lobby".into();
+        r.settings.turn_order = TurnOrder::Join;
+        // Deliberately scrambled seats: the host and later human join precede bots.
+        let host = r.host_id.clone();
+        let guest = r.players.iter().find(|p| p.id != host).unwrap().id.clone();
+        r.players.retain(|p| p.id == host || p.id == guest);
+        let mut bot = Player::new(profile(2), true); bot.ready = true; r.join(bot).unwrap();
+        let mut late = Player::new(profile(3), false); late.ready = true; let late_id=late.id.clone(); r.join(late).unwrap();
+        let host_idx=r.idx(&host).unwrap();
+        let started=now_ms(); r.start(host_idx).unwrap();
+        assert_eq!(r.players[0].id,host); assert_eq!(r.players[1].id,guest); assert_eq!(r.players[2].id,late_id); assert!(r.players[3].bot);
+        assert_eq!(r.current,0); assert!(r.opening_until_ms>=started+TURN_ORDER_INTRO_MS);
+        assert_eq!(r.motion_until_ms,r.opening_until_ms);
+        assert!(r.deadline>=now()+32);
+        r.end_turn(); assert_eq!(r.players[r.current].id,guest);
+        r.end_turn(); assert_eq!(r.players[r.current].id,late_id);
+        // Random still chooses all seats, not just the first human, with a
+        // server shuffle for each fresh start. Check a set of non-flaky runs.
+        r.settings.turn_order=TurnOrder::Random;
+        let mut orders=HashSet::new();
+        for _ in 0..16 {r.phase="lobby".into();r.players.iter_mut().for_each(|p|p.ready=true); let i=r.idx(&host).unwrap();r.start(i).unwrap();orders.insert(r.players.iter().map(|p|p.id.clone()).collect::<Vec<_>>());}
+        assert!(orders.len()>1);
+    }
+    #[test]
+    fn shared_motion_timeline_and_private_ack() {
+        let mut r = room(false, false);
+        let current = r.current;
+        let viewer = r.players[current].id.clone();
+        let other = r.players[(current + 1) % 2].id.clone();
+        let start = now_ms();
+        r.roll_inner(current, Some(4));
+        let a = r.snapshot_for(&viewer);
+        let b = r.snapshot_for(&other);
+        assert_eq!(a["recentFrames"], b["recentFrames"]);
+        let frames = &r.recent_frames;
+        let first = frames
+            .iter()
+            .find(|f| f.roll_number == 1 && f.motion.is_some())
+            .unwrap();
+        let dice = first.motion.unwrap();
+        assert!(dice.start_at_ms >= start + ROLL_LEAD_MS);
+        assert_eq!(dice.duration_ms, 1120);
+        let movement = frames
+            .iter()
+            .find(|f| f.movement.is_some())
+            .unwrap()
+            .motion
+            .unwrap();
+        assert!(movement.start_at_ms >= dice.start_at_ms + dice.duration_ms);
+        assert!(r.motion_until_ms >= movement.start_at_ms + movement.duration_ms);
+        r.players[current]
+            .action_ids
+            .push_back("private-action".into());
+        r.players[current].action_receipt = Some(RewardReceipt {
+            outcome: "kept".into(),
+            item: "sealed".into(),
+            source: "Lucky".into(),
+            number: 1,
+            remaining: 0,
+            detail: "Inventory 1/3".into(),
+        });
+        assert_eq!(r.snapshot_for(&viewer)["ackActionId"], "private-action");
+        assert_eq!(
+            r.snapshot_for(&viewer)["ackRewardReceipt"]["item"],
+            "sealed"
+        );
+        assert!(r.snapshot_for(&other)["ackActionId"].is_null());
+        assert!(r.snapshot_for(&other)["ackRewardReceipt"].is_null());
+    }
+    #[test]
+    fn all_powerups_announce_before_movement() {
+        for item in ITEMS {
+            let mut r = room(true, false);
+            let i = r.current;
+            r.players[i].position = 40;
+            r.players[(i + 1) % 2].position = 61;
+            r.map.snakes.clear();
+            r.map.ladders.clear();
+            r.motion_until_ms = 0;
+            let seq = r.version;
+            r.acted = true; // reward after the first roll: deferred Double Dice
+            r.apply_item(i, item, Some("trap"));
+            let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > seq).collect();
+            let notice = frames.first().unwrap();
+            if ["double-dice", "reverse-dice", "heavy-dice"].contains(&item) {
+                let ending = match item {
+                    "double-dice" => "menyiapkan Double Dice untuk giliran berikutnya",
+                    "reverse-dice" => "menyiapkan Reverse Dice untuk roll berikutnya",
+                    _ => "menyiapkan Heavy Dice untuk roll berikutnya",
+                };
+                assert!(notice.text.ends_with(ending));
+                assert!(notice.motion.is_none() && notice.effect_cue.is_none());
+                continue;
+            }
+            assert!(
+                notice.text.ends_with(&format!(" menggunakan {item}")),
+                "{item}"
+            );
+            let timing = notice.motion.unwrap();
+            let expected = if INSTANT_NOTICE_ITEMS.contains(&item) {
+                INSTANT_EFFECT_NOTICE_MS
+            } else {
+                EFFECT_NOTICE_MS
+            };
+            assert_eq!(timing.duration_ms, expected, "{item}");
+            for move_frame in frames.iter().filter(|f| f.movement.is_some()) {
+                assert!(
+                    move_frame.motion.unwrap().start_at_ms
+                        >= timing.start_at_ms + timing.duration_ms,
+                    "{item}"
+                );
+            }
+            assert!(r.motion_until_ms >= timing.start_at_ms + timing.duration_ms);
+        }
+    }
+    #[test]
+    fn simultaneous_swap_uses_one_shared_time_window() {
+        let mut r = room(true, false);
+        let a = r.players[0].id.clone();
+        let b = r.players[1].id.clone();
+        r.record_event(
+            "swap a".into(),
+            Some(Movement {
+                player_id: a,
+                from: 15,
+                to: 35,
+                source: "Swap".into(),
+            }),
+        );
+        let first = r.recent_frames.back().unwrap().motion.unwrap();
+        let end = r.motion_until_ms;
+        r.record_event(
+            "swap b".into(),
+            Some(Movement {
+                player_id: b,
+                from: 35,
+                to: 15,
+                source: "Swap".into(),
+            }),
+        );
+        let second = r.recent_frames.back().unwrap().motion.unwrap();
+        assert_eq!(first.start_at_ms, second.start_at_ms);
+        assert_eq!(first.duration_ms, second.duration_ms);
+        assert_eq!(end, r.motion_until_ms);
     }
     #[test]
     fn maps_valid() {
@@ -1624,6 +2667,359 @@ mod tests {
         assert_eq!(r.players[i].position, 100);
         r.move_to(i, 20, "test");
         assert_eq!(r.players[i].position, 100)
+    }
+    #[test]
+    fn trap_public_counters_follow_owner_departure_and_actual_hits() {
+        let mut r = room(true, false);
+        let i = r.current;
+        let j = (i + 1) % 2;
+        let owner = r.players[i].id.clone();
+        let viewer = r.players[j].id.clone();
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        r.boxes.clear();
+        r.players[i].position = 40;
+        r.players[j].position = 39;
+        r.bombs.insert(
+            40,
+            Trap {
+                owner_id: owner.clone(),
+                armed: false,
+                remaining_hits: 2,
+                initial_hits: 2,
+            },
+        );
+        // Landing before the owner leaves cannot trigger or consume durability.
+        r.move_to(j, 40, "dice");
+        assert_eq!(r.players[j].position, 40);
+        assert_eq!(r.snapshot_for(&viewer)["bombs"]["40"]["remainingHits"], 2);
+        assert_eq!(r.snapshot_for(&viewer)["bombs"]["40"]["armed"], false);
+        // The other pawn leaving does not arm the owner's mine.
+        r.step(j, 39, "dice");
+        assert!(!r.bombs[&40].armed);
+        r.step(i, 41, "dice");
+        assert_eq!(r.snapshot_for(&viewer)["bombs"]["40"]["armed"], true);
+        r.move_to(j, 40, "dice");
+        assert_eq!(r.players[j].position, 30);
+        assert_eq!(r.snapshot_for(&viewer)["bombs"]["40"]["remainingHits"], 1);
+        r.move_to(j, 40, "dice");
+        assert_eq!(r.players[j].position, 30);
+        assert!(!r.bombs.contains_key(&40));
+        // Freeze trap follows the same owner-specific arming rule, one hit.
+        r.players[i].position = 45;
+        r.resolve_freeze(i, "trap");
+        assert!(!r.freeze_traps[&45].armed);
+        r.move_to(j, 45, "dice");
+        assert_eq!(r.players[j].freeze, 0);
+        r.step(j, 44, "dice");
+        assert!(!r.freeze_traps[&45].armed);
+        r.step(i, 46, "dice");
+        assert!(r.freeze_traps[&45].armed);
+        r.move_to(j, 45, "dice");
+        assert_eq!(r.players[j].freeze, 1);
+        assert!(!r.freeze_traps.contains_key(&45));
+        r.players[i].shield = 2;
+        r.friendly_fire = 4;
+        let before_turn = r.turn;
+        r.end_turn();
+        // A turn without a completed roll does not spend a protection charge.
+        assert_eq!(r.players[i].shield, 2);
+        // Neither ending this turn without a roll nor the other player's
+        // skipped opportunity spends a global Friendly Fire roll.
+        assert_eq!(r.players[j].freeze, 0);
+        assert_eq!(r.turn, before_turn + 2);
+        assert_eq!(r.friendly_fire, 4);
+    }
+    #[test]
+    fn owner_overshoot_arms_and_triggers_on_the_same_roll() {
+        let mut r = room(true, false);
+        r.settings.tactical_inventory = true;
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        let i = r.current;
+        let j = (i + 1) % 2;
+        let owner = r.players[i].id.clone();
+        let viewer = r.players[j].id.clone();
+        r.players[i].position = 99;
+        r.players[j].position = 98;
+        r.apply_item(i, "land-mine", None);
+        r.resolve_freeze(i, "trap");
+        assert!(!r.bombs[&99].armed && !r.freeze_traps[&99].armed);
+        r.move_to(j, 99, "dice");
+        assert_eq!(r.players[j].position, 99);
+        assert_eq!(r.players[j].freeze, 0);
+        assert!(!r.bombs[&99].armed && !r.freeze_traps[&99].armed);
+        r.step(j, 98, "dice");
+        let discard = |r: &mut Room| {
+            while let Some(pending) = &r.pending {
+                let recipient = r.idx(&pending.player_id).unwrap();
+                r.decide(recipient, "discard").unwrap();
+            }
+        };
+        r.players[i].extra = 1;
+        let before = r.roll_number;
+        let seq = r.version;
+        assert!(r.can_roll(i));
+        r.roll_inner(i, Some(2));
+        discard(&mut r);
+        assert_eq!(r.roll_number, before + 1);
+        assert_eq!(r.players[i].position, 89);
+        assert_eq!(r.players[i].freeze, 0);
+        assert_eq!(r.players[i].traps, 1);
+        assert!(!r.bombs.contains_key(&99) && r.freeze_traps[&99].armed);
+        let public = r.snapshot_for(&viewer);
+        assert!(public["bombs"]["99"].is_null());
+        assert_eq!(public["freezeTraps"]["99"]["armed"], true);
+        let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > seq).collect();
+        let roll = frames.iter().find(|f| f.text.ends_with("roll 2")).unwrap();
+        let overshoot = frames.iter().find(|f| f.text.starts_with("Overshoot")).unwrap();
+        assert!(roll.board_items.as_ref().is_none_or(|items| !items.bombs[&99].armed && !items.freeze_traps[&99].armed));
+        let items = overshoot.board_items.as_ref().unwrap();
+        assert!(items.bombs[&99].armed && items.freeze_traps[&99].armed);
+        assert!(overshoot.positions.iter().any(|(id, pos)| id == &owner && *pos == 99));
+        // Both the hit and the recoil belong to the very first overshoot;
+        // the die settles, the trap visibly arms, then the explosion/recoil sync.
+        assert_eq!(frames.iter().filter(|f| f.movement.is_some()).count(), 1);
+        let hit = frames.iter().find(|f| f.text.starts_with("Land Mine meledak")).unwrap();
+        let movement = frames.iter().find(|f| f.movement.as_ref().is_some_and(|m| m.source == "Land Mine")).unwrap();
+        assert!(overshoot.seq < hit.seq && hit.seq < movement.seq);
+        let die_motion = roll.motion.unwrap();
+        assert!(hit.motion.unwrap().start_at_ms >= die_motion.start_at_ms + die_motion.duration_ms + MINE_CONTACT_MS);
+        assert_eq!(hit.motion.unwrap().start_at_ms, movement.motion.unwrap().start_at_ms);
+        r.move_to(j, 99, "dice");
+        assert_eq!(r.players[j].freeze, 1);
+        assert!(!r.freeze_traps.contains_key(&99));
+    }
+    #[test]
+    fn frozen_skipped_turn_neither_arms_nor_triggers_traps() {
+        let mut r = room(true, false);
+        r.settings.tactical_inventory = true;
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        let i = r.current;
+        let j = (i + 1) % 2;
+        r.players[i].position = 99;
+        r.apply_item(i, "land-mine", None);
+        r.resolve_freeze(i, "trap");
+        r.players[i].freeze = 1;
+        r.current = j;
+        let before = r.roll_number;
+        r.end_turn();
+        assert_eq!(r.current, j);
+        assert_eq!(r.roll_number, before);
+        assert_eq!(r.players[i].position, 99);
+        assert_eq!(r.players[i].freeze, 0);
+        assert_eq!(r.players[i].skipped, 1);
+        assert!(!r.bombs[&99].armed && !r.freeze_traps[&99].armed);
+        assert_eq!(r.players[i].traps, 0);
+        // On the next actual personal turn a roll has the agreed effect.
+        r.end_turn();
+        assert_eq!(r.current, i);
+        r.roll_inner(i, Some(2));
+        assert_eq!(r.players[i].position, 89);
+        assert_eq!(r.players[i].traps, 1);
+        assert!(r.freeze_traps[&99].armed);
+    }
+    #[test]
+    fn stationary_freeze_arms_then_hits_on_all_overshoot_tiles() {
+        for p in 95..=99 {
+            let mut r = room(true, false);
+            r.settings.tactical_inventory = true;
+            r.map.snakes.clear();
+            r.map.ladders.clear();
+            r.boxes.clear();
+            r.bombs.clear();
+            r.freeze_traps.clear();
+            let i = r.current;
+            let j = (i + 1) % 2;
+            r.players[i].position = p;
+            r.players[j].position = p;
+            r.resolve_freeze(i, "trap");
+            r.players[i].extra = 1;
+            r.friendly_fire = 5;
+            // A stationary trap activation/hit is not a new collision or
+            // gift pickup (unlike actual movement to another tile).
+            r.boxes.push(p);
+            for d in [6, 6] {
+                assert!(r.can_roll(i));
+                r.roll_inner(i, Some(d));
+                while let Some(pending) = &r.pending {
+                    let recipient = r.idx(&pending.player_id).unwrap();
+                    r.decide(recipient, "discard").unwrap();
+                }
+                assert_eq!(r.players[i].freeze, 1);
+                assert_eq!(r.players[i].traps, 1);
+                assert!(!r.freeze_traps.contains_key(&p));
+            }
+            assert_eq!(r.players[i].position, p);
+            assert_eq!(r.players[j].position, p);
+            assert_eq!(r.players[i].freeze, 1);
+            assert_eq!(r.players[i].traps, 1);
+            assert!(!r.freeze_traps.contains_key(&p));
+            assert_eq!(r.players[j].traps, 0);
+            assert_eq!(r.friendly_fire, 3);
+            assert!(r.boxes.contains(&p));
+        }
+    }
+    #[test]
+    fn moving_away_arms_public_trap_without_hitting_owner() {
+        for freeze in [false, true] {
+            let mut r = room(true, false);
+            r.settings.tactical_inventory = true;
+            r.map.snakes.clear();
+            r.map.ladders.clear();
+            r.boxes.clear();
+            r.bombs.clear();
+            r.freeze_traps.clear();
+            let i = r.current;
+            let j = (i + 1) % 2;
+            r.players[i].position = 96;
+            r.players[j].position = 95;
+            if freeze { r.resolve_freeze(i, "trap"); } else { r.apply_item(i, "land-mine", None); }
+            // Ordinary movement is a departure, not a stationary re-landing.
+            r.roll_inner(i, Some(1));
+            while let Some(pending) = &r.pending {
+                let recipient = r.idx(&pending.player_id).unwrap();
+                r.decide(recipient, "discard").unwrap();
+            }
+            assert_eq!(r.players[i].position, 97);
+            assert_eq!(r.players[i].traps, 0);
+            let armed = if freeze { r.freeze_traps[&96].armed } else { r.bombs[&96].armed };
+            assert!(armed);
+            r.roll_inner(j, Some(1));
+            if freeze {
+                assert_eq!(r.players[j].position, 96);
+                assert_eq!(r.players[j].freeze, 1);
+                assert!(!r.freeze_traps.contains_key(&96));
+            } else {
+                assert_eq!(r.players[j].position, 86);
+                assert!(!r.bombs.contains_key(&96));
+            }
+        }
+    }
+    #[test]
+    fn stationary_roll_hits_old_and_new_traps_with_one_shield_charge() {
+        let mut r = room(true, false);
+        r.settings.tactical_inventory = true;
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        let i = r.current;
+        let j = (i + 1) % 2;
+        r.players[i].position = 97;
+        r.players[j].position = 97;
+        r.players[i].trap_shield = 2;
+        r.bombs.insert(97, Trap {owner_id: r.players[j].id.clone(), armed: true, remaining_hits: 2, initial_hits: 2});
+        r.resolve_freeze(i, "trap");
+        // Both the old mine and the newly armed ice act on the first roll.
+        // Shield Trap covers the whole resolution and spends one charge.
+        r.players[i].extra = 1;
+        r.roll_inner(i, Some(5));
+        while let Some(pending) = &r.pending {
+            let recipient = r.idx(&pending.player_id).unwrap();
+            r.decide(recipient, "discard").unwrap();
+        }
+        assert_eq!(r.players[i].position, 97);
+        assert_eq!(r.players[i].traps, 2);
+        assert_eq!(r.players[i].trap_shield, 1);
+        assert_eq!(r.bombs[&97].remaining_hits, 1);
+        assert!(!r.freeze_traps.contains_key(&97));
+        assert_eq!(r.players[i].freeze, 0);
+        // The remaining armed mine is blocked again and its final hit removes it.
+        r.roll_inner(i, Some(5));
+        while let Some(pending) = &r.pending {
+            let recipient = r.idx(&pending.player_id).unwrap();
+            r.decide(recipient, "discard").unwrap();
+        }
+        assert_eq!(r.players[i].position, 97);
+        assert_eq!(r.players[i].traps, 3);
+        assert_eq!(r.players[i].trap_shield, 0);
+        assert_eq!(r.players[i].freeze, 0);
+        assert!(!r.bombs.contains_key(&97) && !r.freeze_traps.contains_key(&97));
+    }
+    #[test]
+    fn hardcore_failed_roll_rotates_rail_before_next_player_unlocks() {
+        let mut r = room(false, true);
+        let i = r.current;
+        let j = (i + 1) % 2;
+        let first = r.players[i].id.clone();
+        let second = r.players[j].id.clone();
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        assert!(r.players[i].locked && r.players[j].locked);
+        let before = r.version;
+        r.roll_inner(i, Some(3));
+        r.extend_motion_deadline(before, true);
+        assert_eq!(r.players[i].position, 0);
+        assert!(r.players[i].locked);
+        assert_eq!(r.current, j);
+        let dice = r.recent_frames.iter().find(|f| f.seq > before && f.text.ends_with("roll 3")).unwrap();
+        let rotation = r.recent_frames.iter().find(|f| f.seq > before && f.text.starts_with("Giliran ")).unwrap();
+        assert_eq!(dice.current_id.as_ref(), Some(&first));
+        assert_eq!(rotation.current_id.as_ref(), Some(&second));
+        let dice_motion = dice.motion.unwrap();
+        let rail = rotation.motion.unwrap();
+        assert!(rail.start_at_ms >= dice_motion.start_at_ms + dice_motion.duration_ms);
+        assert_eq!(rail.duration_ms, RAIL_LEAD_MS + 2 * RAIL_ROTATE_MS + RAIL_HOP_MS + RAIL_GAP_MS);
+        assert!(r.deadline * 1000 >= rail.start_at_ms + rail.duration_ms);
+        let before_second = r.version;
+        r.roll_inner(j, Some(1));
+        assert_eq!(r.players[j].position, 1);
+        assert!(!r.players[j].locked);
+        let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > before_second).collect();
+        let roll = frames.iter().find(|f| f.text.ends_with("roll 1")).unwrap();
+        let unlocked = frames.iter().find(|f| f.text.contains("membuka Hardcore Lock")).unwrap();
+        let is_locked = |f: &Frame| f.effect_state.as_ref().unwrap()["players"].as_array().unwrap().iter().find(|p| p["id"] == second).unwrap()["locked"].as_bool().unwrap();
+        assert!(is_locked(roll));
+        assert!(!is_locked(unlocked));
+        assert!(roll.seq < unlocked.seq);
+        assert!(frames.iter().any(|f| f.movement.as_ref().is_some_and(|m| m.player_id == second && m.from == 0 && m.to == 1)));
+        // The actor who entered tile 1 is no longer a waiting pawn.
+        assert!(frames.iter().filter(|f| f.text.starts_with("Giliran ")).all(|f| f.motion.is_none()));
+    }
+    #[test]
+    fn hardcore_bonus_roll_failure_does_not_rotate_same_turn() {
+        let mut r = room(true, true);
+        r.settings.tactical_inventory = true;
+        let i = r.current;
+        r.players[i].extra = 1;
+        let before = r.version;
+        r.roll_inner(i, Some(2));
+        while let Some(pending) = &r.pending {
+            let recipient = r.idx(&pending.player_id).unwrap();
+            r.decide(recipient, "discard").unwrap();
+        }
+        assert_eq!(r.current, i);
+        assert!(r.players[i].locked && r.players[i].position == 0);
+        assert!(!r.recent_frames.iter().any(|f| f.seq > before && f.text.starts_with("Giliran ")));
+    }
+    #[test]
+    fn ordinary_roll_can_return_via_snake_to_newly_armed_trap() {
+        let mut r = room(true, false);
+        r.settings.tactical_inventory = true;
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        let i = r.current;
+        r.players[i].position = 40;
+        r.map.snakes.insert(43, 40);
+        r.apply_item(i, "land-mine", None);
+        r.roll_inner(i, Some(3));
+        assert_eq!(r.players[i].position, 30);
+        assert_eq!(r.players[i].traps, 1);
+        assert!(!r.bombs.contains_key(&40));
     }
     #[test]
     fn shield_and_mine() {
@@ -1672,6 +3068,548 @@ mod tests {
         );
     }
     #[test]
+    fn self_freeze_and_double_dice_defer_to_personal_turn() {
+        let mut r = room(true, false);
+        let i = r.current;
+        r.players[i].position = 10;
+        r.apply_item(i, "freeze", Some("self"));
+        r.acted = true; // post-roll reward, still queue through the skipped turn
+        r.apply_item(i, "double-dice", None);
+        r.process_queue();
+        assert!(r.can_roll(i));
+        assert_eq!(r.players[i].extra, 0);
+        assert_eq!(r.players[i].extra_next, 1);
+        assert_eq!(r.players[i].freeze, 1);
+        let previous = r.players[i].turns;
+        r.end_turn();
+        assert_ne!(r.current, i);
+        r.end_turn(); // i's frozen turn is skipped automatically
+        assert_ne!(r.current, i);
+        assert_eq!(r.players[i].skipped, 1);
+        assert_eq!(r.players[i].turns, previous + 1);
+        assert_eq!(r.players[i].extra_next, 1);
+        r.end_turn();
+        assert_eq!(r.current, i);
+        assert_eq!(r.players[i].extra, 1);
+        assert_eq!(r.players[i].extra_next, 0);
+    }
+    #[test]
+    fn double_dice_notifies_once_on_playable_turn_not_per_roll() {
+        let mut r = room(true, false);
+        let i = r.current;
+        let id = r.players[i].id.clone();
+        let before = r.version;
+        // A pair of items acquired after a roll, before a pending frozen
+        // turn, is retained. Use/queue frames are history only.
+        r.acted = true;
+        r.apply_item(i, "double-dice", None);
+        r.apply_item(i, "double-dice", None);
+        r.apply_item(i, "freeze", Some("self"));
+        assert_eq!(r.players[i].extra_next, 2);
+        assert_eq!(r.players[i].extra, 0);
+        let queued: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > before && f.text.contains("menyiapkan Double Dice")).collect();
+        assert_eq!(queued.len(), 2);
+        assert!(queued.iter().all(|f| f.motion.is_none() && f.effect_cue.is_none()));
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).count(), 0);
+        r.end_turn();
+        r.end_turn(); // Freeze consumes this player's next opportunity.
+        assert_ne!(r.current, i);
+        assert_eq!(r.players[i].skipped, 1);
+        assert_eq!(r.players[i].extra_next, 2);
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).count(), 0);
+        r.end_turn();
+        assert_eq!(r.current, i);
+        assert_eq!(r.players[i].extra, 2);
+        assert_eq!(r.players[i].extra_next, 0);
+        let activation = r.recent_frames.iter().find(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).unwrap();
+        assert_eq!(activation.motion.unwrap().duration_ms, EFFECT_NOTICE_MS);
+        assert_eq!(activation.effect_cue.as_ref().unwrap().item, "double-dice");
+        assert_eq!(activation.effect_cue.as_ref().unwrap().player_id, id);
+        assert_eq!(activation.effect_state.as_ref().unwrap()["players"][i]["extra"], 2);
+
+        // Deterministically finish each of the three roll resolutions, without
+        // relying on random Mystery Box rolls or potential chain movement.
+        for expected in [1, 0] {
+            r.resume_roll = true;
+            r.process_queue();
+            assert_eq!(r.current, i);
+            assert!(r.can_roll(i));
+            assert_eq!(r.players[i].extra, expected);
+        }
+        r.resume_roll = true;
+        r.process_queue();
+        assert_ne!(r.current, i);
+        let events: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > before).collect();
+        assert_eq!(events.iter().filter(|f| f.text == DOUBLE_DICE_ACTIVATION).count(), 1);
+        let available: Vec<_> = events.iter().filter(|f| f.text == "Roll tambahan Double Dice tersedia").collect();
+        assert_eq!(available.len(), 2);
+        assert!(available.iter().all(|f| f.motion.is_none() && f.effect_cue.is_none()));
+        assert_eq!(r.players[i].extra, 0);
+    }
+    fn clear_timing_fixture(r: &mut Room) {
+        r.settings.tactical_inventory = true;
+        r.map.ladders.clear(); r.map.snakes.clear(); r.boxes.clear();
+        r.bombs.clear(); r.freeze_traps.clear();
+    }
+    fn discard_incidental_rewards(r: &mut Room) {
+        while let Some(p) = r.pending.clone() {
+            let recipient = r.idx(&p.player_id).unwrap();
+            r.decide(recipient, "discard").unwrap();
+        }
+    }
+    #[test]
+    fn double_dice_pre_first_roll_inventory_and_tile_reward_same_turn() {
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        let i = r.current;
+        let before = r.version;
+        r.players[i].inventory = vec!["double-dice".into(), "double-dice".into()];
+        let receipt = r.use_inventory(i, 0).unwrap();
+        assert!(receipt.detail.contains("giliran ini"));
+        assert!(r.can_roll(i));
+        assert_eq!((r.players[i].extra, r.players[i].extra_next), (1, 0));
+        r.use_inventory(i, 0).unwrap();
+        assert_eq!((r.players[i].extra, r.players[i].extra_next), (2, 0));
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).count(), 1);
+        r.players[i].position = 35;
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.current, i);
+        assert_eq!(r.players[i].extra, 1);
+        // A separate inventory activation before a bonus is post-first-roll.
+        r.players[i].inventory.push("double-dice".into());
+        let receipt = r.use_inventory(i, 0).unwrap();
+        assert!(receipt.detail.contains("berikutnya"));
+        assert_eq!((r.players[i].extra, r.players[i].extra_next), (1, 1));
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.current, i); assert_eq!(r.players[i].extra, 0);
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_ne!(r.current, i); assert_eq!(r.players[i].extra_next, 1);
+
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        let i = r.current;
+        r.players[i].position = 91; r.boxes = vec![94];
+        r.players[i].inventory.push("dash".into());
+        r.use_inventory(i, 0).unwrap();
+        assert_eq!(r.players[i].position, 94);
+        assert_eq!(r.pending.as_ref().unwrap().source, "Board");
+        assert!(!r.acted && r.roll_number == 0);
+        // Pin the RNG reward in this private engine-only fixture.
+        r.pending.as_mut().unwrap().item = "double-dice".into();
+        let receipt = r.decide(i, "use").unwrap();
+        assert!(receipt.detail.contains("giliran ini"));
+        assert_eq!((r.players[i].extra, r.players[i].extra_next), (1, 0));
+        assert_eq!(r.roll_number, 0); assert!(r.can_roll(i));
+        r.apply_item(i, "freeze", Some("self"));
+        assert!(r.can_roll(i)); assert_eq!(r.players[i].freeze, 1);
+        let j = (i + 1) % 2;
+        r.apply_item(j, "double-dice", None);
+        assert_eq!((r.players[j].extra, r.players[j].extra_next), (0, 1));
+    }
+    #[test]
+    fn break_ladders_consumes_roll_or_independent_block_once_per_resolution() {
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        let i = r.current;
+        let j = (i + 1) % 2;
+        r.map.ladders.insert(20, 50);
+        r.map.ladders.insert(10, 25);
+        r.map.snakes.insert(30, 20);
+        r.bombs.insert(20, Trap { owner_id: r.players[j].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+        r.players[i].position = 15;
+        let before = r.version;
+        r.players[i].inventory.push("break-ladders".into());
+        r.use_inventory(i, 0).unwrap();
+        assert_eq!(r.players[i].break_ladder, 2);
+        let activation = r.recent_frames.iter().find(|f|f.seq>before && f.text.ends_with("menggunakan break-ladders")).unwrap();
+        assert_eq!(activation.effect_cue.as_ref().unwrap().origin, "notice");
+        assert!(activation.motion.is_some());
+        // No ladder: a standalone movement consumes nothing.
+        r.move_to(i,18,"Dash"); assert_eq!(r.players[i].break_ladder,2);
+        // Dash hits ladder 20, mine sends it to ladder 10. Two blocks,
+        // one independent move chain = exactly one consumed charge.
+        r.move_to(i,20,"Dash");
+        assert_eq!(r.players[i].position,10);
+        assert_eq!(r.players[i].break_ladder,1);
+        assert!(!r.bombs.contains_key(&20));
+        let events:Vec<_>=r.recent_frames.iter().filter(|f|f.seq>before).collect();
+        assert_eq!(events.iter().filter(|f| f.text.contains("memblokir tangga")).count(),2);
+        assert_eq!(events.iter().filter(|f| f.text.starts_with("Break Ladders") && f.text.contains("tersisa")).count(),1);
+        assert_eq!(events.last().unwrap().effect_state.as_ref().unwrap()["players"][i]["breakLadder"],1);
+        // A normal roll without a ladder also consumes one.
+        r.players[i].position=20; r.players[i].extra=1;
+        r.roll_inner(i, Some(3)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[i].position,23);
+        assert_eq!(r.players[i].break_ladder,0);
+        assert_eq!(r.current,i);
+        // Reapply before bonus; snake -> ladder -> mine -> second ladder
+        // blocks all, but the dice-driven resolution spends only one.
+        r.apply_item(i,"break-ladders",None);
+        r.bombs.insert(20, Trap { owner_id:r.players[j].id.clone(), armed:true,remaining_hits:1,initial_hits:1 });
+        r.players[i].position=29;
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[i].position,10);
+        assert_eq!(r.players[i].break_ladder,1);
+        assert_eq!(r.current,j);
+        // A skipped personal turn does not consume the charge.
+        r.resolve_freeze(i,"self"); r.end_turn();
+        assert_eq!(r.current,j); assert_eq!(r.players[i].break_ladder,1);
+        r.end_turn(); assert_eq!(r.current,i);
+        r.players[i].position=99;
+        r.roll_inner(i,Some(6)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[i].position,99); assert_eq!(r.players[i].break_ladder,0);
+        // Each independent movement source shares the same consumption rule.
+        for source in ["Gravity","Teleport","Swap"] {
+            r.apply_item(i,"break-ladders",None);
+            r.players[i].position=19; r.move_to(i,20,source);
+            assert_eq!(r.players[i].position,20);
+            assert_eq!(r.players[i].break_ladder,1);
+            r.apply_item(i,"cleanse",None);
+            assert_eq!(r.players[i].break_ladder,0);
+        }
+    }
+    #[test]
+    fn protection_charges_spend_once_on_roll_or_independent_block() {
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        let i = r.current; let j = (i + 1) % 2;
+        let owner = r.players[j].id.clone();
+        let arm = |r: &mut Room, p| {
+            r.bombs.insert(p, Trap { owner_id: owner.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+            r.freeze_traps.insert(p, Trap { owner_id: owner.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+        };
+        r.map.snakes.insert(40, 20);
+        r.players[i].shield = 2;
+        r.players[i].trap_shield = 2;
+        r.players[i].position = 30;
+        r.move_to(i, 32, "Dash");
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), (2, 2));
+        // A snake, bomb and freeze trap overlap on the independent landing.
+        // The trap shield covers both traps but loses only one charge.
+        arm(&mut r, 40);
+        r.move_to(i, 40, "Teleport");
+        assert_eq!(r.players[i].position, 40);
+        assert_eq!(r.players[i].freeze, 0);
+        assert!(!r.bombs.contains_key(&40) && !r.freeze_traps.contains_key(&40));
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), (1, 1));
+        // Normal roll (even with no target or an overshoot) spends one.
+        r.players[i].position = 99;
+        r.roll_inner(i, Some(3)); discard_incidental_rewards(&mut r);
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), (0, 0));
+
+        // Actual dice-driven blocks do not spend twice, and bonus rolls are
+        // separate rolls even when in the same personal turn.
+        r.end_turn(); assert_eq!(r.current, i);
+        r.players[i].position = 39;
+        r.players[i].shield = 2; r.players[i].trap_shield = 2;
+        r.players[i].extra = 1;
+        arm(&mut r, 40);
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.current, i);
+        assert_eq!(r.players[i].position, 40);
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), (1, 1));
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), (0, 0));
+        // Fresh rewards applied after the roll must never lose the charge
+        // retroactively at end_turn or on another player's frozen turn.
+        r.end_turn(); assert_eq!(r.current, i);
+        r.acted = true;
+        r.apply_item(i, "shield", None);
+        r.apply_item(i, "shield-trap", None);
+        let fresh = (r.players[i].shield, r.players[i].trap_shield);
+        assert!(fresh.0 > 0 && fresh.1 > 0);
+        r.players[i].freeze = 1;
+        r.end_turn(); r.end_turn();
+        assert_ne!(r.current, i);
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), fresh);
+    }
+    #[test]
+    fn swap_spends_only_protections_that_actually_block_individually() {
+        let mut r = room(true, false); clear_timing_fixture(&mut r);
+        let i = r.current; let j = (i + 1) % 2;
+        r.map.snakes.insert(40, 20);
+        r.bombs.insert(30, Trap { owner_id: r.players[i].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+        r.players[i].position = 30; r.players[j].position = 40;
+        for player in &mut r.players {
+            player.shield = 2; player.trap_shield = 2;
+        }
+        r.apply_item(i, "swap-place", None);
+        assert_eq!((r.players[i].position, r.players[j].position), (40, 30));
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), (1, 2));
+        assert_eq!((r.players[j].shield, r.players[j].trap_shield), (2, 1));
+    }
+    #[test]
+    fn protection_refresh_from_one_guarantees_two_charges() {
+        let mut r=room(true,false);
+        let i=r.current;
+        r.players[i].shield=1;
+        r.players[i].trap_shield=1;
+        r.apply_item(i,"shield",None);
+        r.apply_item(i,"shield-trap",None);
+        assert_eq!(r.players[i].shield,2);
+        assert_eq!(r.players[i].trap_shield,2);
+    }
+    #[test]
+    fn capped_inventory_and_gift_retain_items_and_privacy() {
+        let mut r = room(true, false); clear_timing_fixture(&mut r);
+        let i = r.current; let j = (i + 1) % 2;
+        let owner = r.players[i].id.clone(); let other = r.players[j].id.clone();
+        r.players[i].reverse = 2;
+        r.players[i].inventory = vec!["reverse-dice".into(), "shield".into()];
+        let before = (r.version, r.action_count, r.players[i].used);
+        let info = r.snapshot_for(&owner);
+        assert!(info["inventoryUseProblems"][0].as_str().unwrap().contains("batas maksimum"));
+        assert!(info["inventoryUseProblems"][1].is_null());
+        assert!(r.snapshot_for(&other).get("inventoryUseProblems").is_none());
+        assert!(r.use_inventory(i, 0).unwrap_err().contains("tetap tersimpan"));
+        assert_eq!(before, (r.version, r.action_count, r.players[i].used));
+        assert_eq!(r.players[i].inventory, vec!["reverse-dice", "shield"]);
+        r.queue.push_back(Reward{player:i,item:"reverse-dice".into(),source:"Board".into(),number:1});
+        r.phase = "resolving".into(); r.process_queue();
+        let before = r.version;
+        let err = r.decide(i, "use").unwrap_err();
+        assert!(err.contains("tetap tersedia"));
+        assert!(!err.contains("Reverse") && !err.contains("reverse"));
+        assert_eq!(r.version, before);
+        assert!(r.pending.is_some());
+        assert!(r.snapshot_for(&owner)["pending"]["item"].is_null());
+        assert!(r.snapshot_for(&other)["pending"]["item"].is_null());
+        let kept = r.decide(i, "keep").unwrap();
+        assert_eq!(kept.item, "sealed"); assert_eq!(r.players[i].inventory.len(), 3);
+        // A repeated status can refresh from a partially spent charge.
+        r.players[i].reverse = 1;
+        r.use_inventory(i, 0).unwrap();
+        assert_eq!(r.players[i].reverse, 2);
+
+        // The automatic non-tactical reward route skips a saturated item once
+        // rather than looping or consuming a use; tactical blind timeout uses
+        // its original keep-or-discard decision instead.
+        r.settings.tactical_inventory = false;
+        let used = r.players[i].used;
+        r.queue.push_back(Reward{player:i,item:"reverse-dice".into(),source:"Lucky".into(),number:2});
+        r.phase = "resolving".into(); r.process_queue();
+        assert!(r.queue.is_empty() && r.pending.is_none());
+        assert_eq!(r.players[i].used, used);
+    }
+    #[test]
+    fn stacking_caps_are_enforced_and_double_budget_is_per_personal_turn() {
+        let mut r = room(true, false); clear_timing_fixture(&mut r);
+        let i = r.current;
+        r.players[i].inventory = vec!["double-dice".into(); 3];
+        r.use_inventory(i,0).unwrap();r.use_inventory(i,0).unwrap();
+        assert_eq!(r.players[i].extra, 2);
+        assert!(r.use_inventory(i,0).is_err()); assert_eq!(r.players[i].inventory.len(),1);
+        r.players[i].position = 40;
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        // After the first normal roll, only the next playable turn budget can
+        // be filled. It never adds a fourth roll to this personal turn.
+        r.use_inventory(i,0).unwrap();
+        r.players[i].inventory = vec!["double-dice".into(); 2];
+        r.use_inventory(i,0).unwrap();
+        assert_eq!(r.players[i].extra_next,2); assert_eq!(r.players[i].extra,1);
+        assert!(r.use_inventory(i,0).is_err());
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[i].rolls,3); assert_ne!(r.current,i);
+        r.end_turn(); assert_eq!(r.current,i); assert_eq!(r.players[i].extra,2);
+        assert!(r.use_inventory(i,0).is_err());
+        r.players[i].shield=2; r.players[i].trap_shield=2; r.players[i].reverse=2;
+        r.players[i].break_ladder=2; r.players[i].charm=2; r.players[i].heavy=1;
+        r.players[i].freeze=2; r.friendly_fire=16;
+        r.players[i].anchor=true; r.players[i].anchor_birth=r.players[i].turns;
+        let used = r.players[i].used;
+        for item in ["shield","shield-trap","reverse-dice","break-ladders","lucky-charm",
+            "heavy-dice","freeze","friendly-fire","anchor","double-dice"] {
+            assert!(r.item_at_cap(i,item), "{item}");
+            r.apply_item(i,item,Some("self"));
+            assert_eq!(r.players[i].used,used);
+        }
+        // A third mandatory freeze never queues a third skip, including a
+        // trap landing when not voluntarily using an item.
+        r.players[i].trap_shield = 0;
+        r.players[i].position = 44;
+        r.freeze_traps.insert(45, Trap { owner_id: r.players[i].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+        r.move_to(i,45,"Dash");
+        assert_eq!(r.players[i].freeze,2); assert!(!r.freeze_traps.contains_key(&45));
+        r.resolve_freeze(i,"self"); assert_eq!(r.players[i].freeze,2);
+    }
+    #[test]
+    fn friendly_fire_spends_each_roll_including_double_dice_not_skips() {
+        let mut r = room(true,false);
+        clear_timing_fixture(&mut r);
+        r.map.snakes.clear();r.map.ladders.clear();r.boxes.clear();
+        let i=r.current;let j=(i+1)%2;
+        r.friendly_fire=5;r.players[i].position=32;r.players[j].position=34;
+        r.players[i].extra=1;
+        r.roll_inner(i,Some(2));discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[j].position,0);
+        assert_eq!(r.friendly_fire,4);assert_eq!(r.current,i);
+        assert!(r.recent_frames.iter().any(|f| f.text=="Friendly Fire: 4 roll tersisa"));
+        r.roll_inner(i,Some(2));discard_incidental_rewards(&mut r);
+        assert_eq!(r.friendly_fire,3);
+        let current=r.current;
+        r.move_to(current,45,"Gravity");assert_eq!(r.friendly_fire,3);
+        r.end_turn();assert_eq!(r.friendly_fire,3);
+        // A post-roll activation has all its new global rolls available.
+        r.friendly_fire=0;r.apply_item(r.current,"friendly-fire",None);
+        let acquired=r.friendly_fire;assert!((5..=16).contains(&acquired));
+        r.end_turn();assert_eq!(r.friendly_fire,acquired);
+    }
+    #[test]
+    fn friendly_fire_collision_cue_matches_contact_and_victim_movement() {
+        for tempo in [Tempo::Fast, Tempo::Normal, Tempo::Relaxed] {
+            let mut r = room(true,false); clear_timing_fixture(&mut r); r.settings.tempo = tempo;
+            let i = r.current; let j = (i + 1) % 2;
+            r.friendly_fire = 5; r.players[i].position = 32; r.players[j].position = 34;
+            r.move_to(i,34,"dice");
+            let timed: Vec<_> = r.recent_frames.iter().filter(|f|f.motion.is_some()).collect();
+            let [walk,cue,victim] = timed.as_slice() else {panic!("unexpected motion")};
+            let w=walk.motion.unwrap(); let c=cue.motion.unwrap(); let v=victim.motion.unwrap();
+            assert_eq!(w.settle_ms,DICE_PORTAL_CONTACT_MS);
+            assert_eq!(c.start_at_ms,w.start_at_ms+w.duration_ms+DICE_PORTAL_CONTACT_MS);
+            assert_eq!(c.duration_ms,0); assert_eq!(v.start_at_ms,c.start_at_ms);
+            let marker=cue.effect_cue.as_ref().unwrap();
+            assert_eq!(marker.player_id,r.players[j].id);assert_eq!(marker.item,"friendly-fire");
+            assert_eq!(marker.origin,"collision");assert_eq!(marker.position,34);
+            assert_eq!(victim.movement.as_ref().unwrap().player_id,r.players[j].id);
+            assert_eq!(r.players[j].position,0);assert_eq!(r.players[i].position,34);
+        }
+    }
+    #[test]
+    fn swap_consumes_only_players_who_actually_block_a_ladder() {
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        let i=r.current; let j=(i+1)%2;
+        r.map.ladders.insert(20,50);
+        r.players[i].position=20; r.players[j].position=40;
+        r.apply_item(i,"break-ladders",None);
+        r.apply_item(j,"break-ladders",None);
+        r.apply_item(i,"swap-place",None);
+        assert_eq!(r.players[i].position,40); assert_eq!(r.players[j].position,20);
+        assert_eq!(r.players[i].break_ladder,2); // landed on normal tile
+        assert_eq!(r.players[j].break_ladder,1); // target also resolves own effect
+        r.apply_item(i,"swap-place",None);
+        assert_eq!(r.players[i].position,20); assert_eq!(r.players[j].position,40);
+        assert_eq!(r.players[i].break_ladder,1); assert_eq!(r.players[j].break_ladder,1);
+    }
+    #[test]
+    fn roll_effects_notify_first_applicable_roll_not_every_roll() {
+        let mut r = room(true, false);
+        let i = r.current;
+        let id = r.players[i].id.clone();
+        r.map.ladders.clear();
+        r.map.snakes.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        let before = r.version;
+        r.apply_item(i, "reverse-dice", None);
+        r.apply_item(i, "heavy-dice", None);
+        assert_eq!(r.players[i].reverse, 2);
+        assert_eq!(r.players[i].heavy, 1);
+        assert!(r.recent_frames.iter().filter(|f| f.seq > before).all(|f| f.motion.is_none() && f.effect_cue.is_none()));
+        // Forced dice results verify presentation without relying on RNG.
+        // Discard any incidental lucky reward rather than applying its effect.
+        r.settings.tactical_inventory = true;
+        let finish_roll = |r: &mut Room| {
+            while r.pending.is_some() {
+                let recipient = r.idx(&r.pending.as_ref().unwrap().player_id).unwrap();
+                r.decide(recipient, "discard").unwrap();
+            }
+        };
+        r.players[i].position = 40;
+        r.players[i].extra = 3;
+        r.roll_inner(i, Some(3));
+        finish_roll(&mut r);
+        assert_eq!(r.players[i].position, 37);
+        assert_eq!(r.players[i].reverse, 1);
+        assert_eq!(r.players[i].heavy, 0);
+        assert!(!r.players[i].reverse_notice_pending && !r.players[i].heavy_notice_pending);
+        // Refresh an ongoing reverse effect: no second activation popup.
+        r.apply_item(i, "reverse-dice", None);
+        r.roll_inner(i, Some(3));
+        finish_roll(&mut r);
+        assert_eq!(r.players[i].position, 34);
+        r.roll_inner(i, Some(3));
+        finish_roll(&mut r);
+        assert_eq!(r.players[i].position, 31);
+        assert_eq!(r.players[i].reverse, 0);
+        let activations: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > before &&
+            (f.text.starts_with("Heavy Dice aktif") || f.text.starts_with("Reverse Dice aktif"))).collect();
+        assert_eq!(activations.len(), 2);
+        assert!(activations.iter().all(|f| f.motion.unwrap().duration_ms == EFFECT_NOTICE_MS
+            && f.effect_cue.as_ref().unwrap().player_id == id));
+        assert_eq!(activations[0].effect_cue.as_ref().unwrap().item, "heavy-dice");
+        assert_eq!(activations[1].effect_cue.as_ref().unwrap().item, "reverse-dice");
+
+        // A new effect after expiry is a distinct activation, while a pending
+        // one cleared before applying emits no start cue.
+        r.apply_item(i, "reverse-dice", None);
+        r.apply_item(i, "heavy-dice", None);
+        r.apply_item(i, "cleanse", None);
+        assert!(!r.players[i].reverse_notice_pending && !r.players[i].heavy_notice_pending);
+        r.apply_item(i, "reverse-dice", None);
+        assert!(r.players[i].reverse_notice_pending);
+        let second = r.version;
+        r.roll_inner(i, Some(1));
+        finish_roll(&mut r);
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > second && f.text.starts_with("Reverse Dice aktif")).count(), 1);
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > second && f.text.starts_with("Heavy Dice aktif")).count(), 0);
+    }
+    #[test]
+    fn board_item_timeline_records_arming_at_owner_departure() {
+        let mut r = room(true, false);
+        let i = r.current;
+        r.players[i].position = 40;
+        r.map.snakes.remove(&40);
+        r.bombs.remove(&40);
+        r.apply_item(i, "land-mine", None);
+        let before = r.recent_frames.back().unwrap().board_items.as_ref().unwrap();
+        assert!(!before.bombs[&40].armed);
+        r.step(i, 43, "dice");
+        let frame = r.recent_frames.back().unwrap();
+        assert_eq!(frame.movement.as_ref().unwrap().from, 40);
+        assert!(frame.board_items.as_ref().unwrap().bombs[&40].armed);
+        assert!(r.replay.last().unwrap().board_items.is_none());
+    }
+    #[test]
+    fn public_effect_cues_identify_victim_and_protection() {
+        let mut r = room(true, false);
+        let i = r.current;
+        let j = (i + 1) % 2;
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        r.players[j].position = 12;
+        r.freeze_traps.insert(13, Trap {
+            owner_id: r.players[i].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1,
+        });
+        r.move_to(j, 13, "dice");
+        let trap = r.recent_frames.back().unwrap();
+        let cue = trap.effect_cue.as_ref().unwrap();
+        assert_eq!(cue.player_id, r.players[j].id);
+        assert_eq!(cue.origin, "trap");
+        let public = trap.effect_state.as_ref().unwrap();
+        assert_eq!(public["players"][j]["freeze"], 1);
+        assert!(public["players"][j].get("inventory").is_none());
+        assert!(public["players"][j].get("token").is_none());
+        let movement = r.recent_frames.iter().rev().find(|f| f.movement.is_some()).unwrap().motion.unwrap();
+        assert!(trap.motion.unwrap().start_at_ms >= movement.start_at_ms + movement.duration_ms + 170);
+        r.map.snakes.insert(14, 10);
+        r.players[j].shield = 1;
+        r.move_to(j, 14, "dice");
+        let blocked = r.recent_frames.back().unwrap();
+        assert_eq!(blocked.effect_cue.as_ref().unwrap().origin, "blocked");
+        assert_eq!(blocked.effect_cue.as_ref().unwrap().player_id, r.players[j].id);
+        assert_eq!(r.players[j].position, 14);
+        r.apply_item(j, "freeze", Some("self"));
+        let use_frame = r.recent_frames.iter().rev().find(|f| f.text.ends_with("menggunakan freeze")).unwrap();
+        assert_eq!(use_frame.effect_cue.as_ref().unwrap().origin, "self");
+        assert_eq!(use_frame.effect_state.as_ref().unwrap()["players"][j]["freeze"], 2);
+    }
+    #[test]
     fn old_powerups_and_counters() {
         let mut r = room(true, false);
         r.map.ladders.clear();
@@ -1694,8 +3632,10 @@ mod tests {
         assert!((1..=2).contains(&r.players[i].shield));
         r.apply_item(i, "shield-trap", None);
         assert!((1..=2).contains(&r.players[i].trap_shield));
+        r.acted = true;
         r.apply_item(i, "double-dice", None);
-        assert_eq!(r.players[i].extra, 1);
+        assert_eq!(r.players[i].extra_next, 1);
+        assert_eq!(r.players[i].extra, 0);
         r.apply_item(i, "friendly-fire", None);
         assert!((5..=16).contains(&r.friendly_fire));
         r.players[j].position = 35;
@@ -1713,6 +3653,22 @@ mod tests {
         assert_eq!(r.players[j].freeze, 1);
     }
     #[test]
+    fn blind_reward_animation_payload_identical_for_distinct_items() {
+        let mut r=room(true,false); r.settings.tactical_inventory=true;
+        let i=r.current; let owner=r.players[i].id.clone(); let other=r.players[(i+1)%2].id.clone();
+        r.queue.push_back(Reward{player:i,item:"shield".into(),source:"Board".into(),number:1});
+        r.phase="resolving".into();r.resume_roll=false;r.process_queue();
+        let shield_owner=r.snapshot_for(&owner);let shield_other=r.snapshot_for(&other);
+        r.pending.as_mut().unwrap().item="gravity".into();
+        let gravity_owner=r.snapshot_for(&owner);let gravity_other=r.snapshot_for(&other);
+        for (a,b) in [(shield_owner,gravity_owner),(shield_other,gravity_other)] {
+            assert_eq!(a["pending"],b["pending"]);
+            assert_eq!(a["recentFrames"],b["recentFrames"]);
+            assert_eq!(a["log"],b["log"]);
+            assert!(a["pending"]["item"].is_null());
+        }
+    }
+    #[test]
     fn blind_reward_and_clear_all_inventory() {
         let mut r = room(true, false);
         r.settings.tactical_inventory = true;
@@ -1723,6 +3679,8 @@ mod tests {
         r.queue.push_back(Reward {
             player: i,
             item: "shield".into(),
+            source: "Board".into(),
+            number: 1,
         });
         r.phase = "resolving".into();
         r.resume_roll = false;
@@ -1751,6 +3709,8 @@ mod tests {
         r.queue.push_back(Reward {
             player: i,
             item: "teleport".into(),
+            source: "Board".into(),
+            number: 1,
         });
         r.phase = "resolving".into();
         r.resume_roll = false;
@@ -1763,6 +3723,8 @@ mod tests {
         r.queue.push_back(Reward {
             player: i,
             item: "shield".into(),
+            source: "Board".into(),
+            number: 1,
         });
         r.phase = "resolving".into();
         r.resume_roll = false;
@@ -1770,6 +3732,41 @@ mod tests {
         r.decide(i, "use").unwrap();
         assert!(r.players[i].shield > 0);
         assert!(r.log.iter().any(|x| x.ends_with(" menggunakan shield")));
+    }
+    #[test]
+    fn movement_direction_is_position_biased_and_legal() {
+        for (position, expected) in [(0, 90), (10, 90), (20, 80), (30, 70), (40, 60),
+            (41, 50), (50, 50), (59, 50), (60, 40), (70, 30), (80, 20), (90, 10), (99, 10)] {
+            // Exhaust all possible random rolls: no statistically flaky assertion.
+            let up_count = (0..100)
+                .filter(|&draw| biased_direction(position, true, true, draw) == Some(true))
+                .count();
+            assert_eq!(up_count, expected);
+            for draw in 0..100 {
+                assert_eq!(biased_direction(position, true, false, draw), Some(true));
+                assert_eq!(biased_direction(position, false, true, draw), Some(false));
+                assert_eq!(biased_direction(position, false, false, draw), None);
+            }
+        }
+        let mut r = room(true, false);
+        let i = r.current;
+        r.map.ladders.clear();
+        r.map.snakes.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        r.players[i].locked = false;
+        for _ in 0..20 {
+            r.players[i].position = 0;
+            r.apply_item(i, "gravity", None);
+            assert!((1..=35).contains(&r.players[i].position));
+            r.players[i].position = 94;
+            r.apply_item(i, "gravity", None);
+            assert!((59..=93).contains(&r.players[i].position));
+            r.players[i].position = 90;
+            r.apply_item(i, "teleport", None);
+            assert!((40..=89).contains(&r.players[i].position));
+        }
     }
     #[test]
     fn gravity_bidirectional_bounds_and_lock() {
@@ -1804,6 +3801,33 @@ mod tests {
         }
     }
     #[test]
+    fn invalid_land_mine_keeps_inventory_and_blind_reward() {
+        let mut r=room(true,false);r.settings.tactical_inventory=true;r.map.snakes.clear();r.map.ladders.clear();r.boxes.clear();r.bombs.clear();
+        let i=r.current;let j=(i+1)%r.players.len();let owner=r.players[i].id.clone();let other=r.players[j].id.clone();
+        r.map.snakes.insert(54,34);r.players[i].shield=2;r.players[i].position=53;r.move_to(i,54,"dice");assert_eq!(r.players[i].position,54);
+        r.players[i].inventory.push("land-mine".into());let before=r.version;let used=r.players[i].used;let actions=r.action_count;
+        let err=r.use_inventory(i,0).unwrap_err();assert!(err.contains("Petak tidak valid"));assert_eq!(r.players[i].inventory,vec!["land-mine"]);assert_eq!(r.players[i].used,used);assert_eq!(r.action_count,actions);assert_eq!(r.version,before);assert!(r.bombs.is_empty());
+        r.queue.push_back(Reward{player:i,item:"land-mine".into(),source:"Board".into(),number:1});r.phase="resolving".into();r.resume_roll=false;r.process_queue();
+        let receipt=r.decide(i,"use").unwrap();assert_eq!(receipt.outcome,"kept");assert!(receipt.detail.contains("Petak tidak valid"));assert_eq!(r.players[i].inventory.len(),2);assert_eq!(r.players[i].used,used);assert!(r.bombs.is_empty());
+        r.players[i].inventory.push("shield".into());r.queue.push_back(Reward{player:i,item:"land-mine".into(),source:"Lucky".into(),number:2});r.phase="resolving".into();r.process_queue();
+        let receipt=r.decide(i,"use").unwrap();assert_eq!(receipt.outcome,"kept");assert_eq!(r.players[i].inventory.len(),3);assert_eq!(r.players[i].deferred_mines,1);assert_eq!(r.snapshot_for(&owner)["deferredMineCount"],1);assert_eq!(r.snapshot_for(&other)["deferredMineCount"],0);
+        r.prepare_turn();assert_eq!(r.players[i].deferred_mines,1);assert!(r.bombs.is_empty());
+        r.players[i].position=55;r.prepare_turn();assert_eq!(r.players[i].deferred_mines,0);assert_eq!(r.players[i].used,used+1);assert!(!r.bombs[&55].armed);
+        r.settings.tactical_inventory=false;r.players[i].position=54;r.apply_item(i,"land-mine",None);assert_eq!(r.players[i].deferred_mines,1);assert_eq!(r.players[i].used,used+1);
+        r.players[i].position=56;r.prepare_turn();assert_eq!(r.players[i].deferred_mines,0);assert!(!r.bombs[&56].armed);
+    }
+    #[test]
+    fn ladder_foot_traps_wait_for_blocked_ladder_and_destination_traps_resolve() {
+        let mut r=room(true,false);r.map.snakes.clear();r.map.ladders.clear();r.boxes.clear();r.bombs.clear();r.freeze_traps.clear();
+        let i=r.current;let j=(i+1)%r.players.len();r.map.ladders.insert(20,50);r.map.snakes.insert(90,60);
+        r.players[i].position=20;r.apply_item(i,"land-mine",None);r.resolve_freeze(i,"trap");assert!(r.log.iter().any(|s|s.contains("kaki tangga: hanya kena jika gagal naik")));r.move_to(i,21,"dice");assert!(r.bombs[&20].armed&&r.freeze_traps[&20].armed);
+        r.players[j].position=19;r.move_to(j,20,"dice");assert_eq!(r.players[j].position,50);assert!(r.bombs.contains_key(&20)&&r.freeze_traps.contains_key(&20));
+        r.players[j].position=19;r.players[j].break_ladder=1;r.move_to(j,20,"dice");assert_eq!(r.players[j].position,10);assert!(!r.bombs.contains_key(&20));assert!(r.freeze_traps.contains_key(&20));
+        r.players[j].position=19;r.move_to(j,20,"dice");assert_eq!(r.players[j].position,20);assert_eq!(r.players[j].freeze,1);assert!(!r.freeze_traps.contains_key(&20));
+        r.players[i].position=50;r.apply_item(i,"land-mine",None);r.move_to(i,51,"dice");r.players[j].break_ladder=0;r.players[j].position=19;r.move_to(j,20,"dice");assert_eq!(r.players[j].position,40);
+        r.players[i].position=60;r.apply_item(i,"land-mine",None);r.move_to(i,61,"dice");r.players[j].position=89;r.move_to(j,90,"dice");assert_eq!(r.players[j].position,50);
+    }
+    #[test]
     fn private_inventory() {
         let mut r = room(true, false);
         let i = r.current;
@@ -1829,6 +3853,7 @@ mod tests {
                         bomb_landing_limit: 5,
                         bots: 0,
                         tempo: Tempo::Relaxed,
+                        turn_order: TurnOrder::Random,
                     },
                     maps()[rep % 4].clone(),
                     Player::new(profile(0), false),
@@ -1856,6 +3881,100 @@ mod tests {
                     r.phase
                 );
             }
+        }
+    }
+    #[test]
+    fn mine_detonates_on_contact_and_bounces_before_ladder_hold() {
+        let mut r=room(true,false);let i=r.current;let j=(i+1)%r.players.len();
+        r.map.snakes.clear();r.map.ladders.clear();r.boxes.clear();r.bombs.clear();
+        r.map.ladders.insert(38,57);r.players[i].position=46;
+        r.bombs.insert(48,Trap{owner_id:r.players[j].id.clone(),armed:true,remaining_hits:1,initial_hits:1});
+        r.move_to(i,48,"dice");
+        let timed:Vec<_>=r.recent_frames.iter().filter(|f|f.motion.is_some()).collect();
+        let [walk,cue,bounce,ladder]=timed.as_slice() else {panic!("unexpected chain {timed:?}")};
+        let w=walk.motion.unwrap();let c=cue.motion.unwrap();let b=bounce.motion.unwrap();let l=ladder.motion.unwrap();
+        assert_eq!(w.settle_ms,MINE_CONTACT_MS);assert_eq!(c.start_at_ms,w.start_at_ms+w.duration_ms+MINE_CONTACT_MS);
+        assert_eq!(c.duration_ms,MINE_CUE_MS);assert_eq!(b.start_at_ms,c.start_at_ms);
+        assert_eq!(b.settle_ms,CHAIN_LANDING_PAUSE_MS);assert_eq!(l.start_at_ms,b.start_at_ms+b.duration_ms+CHAIN_LANDING_PAUSE_MS);
+        assert_eq!(r.players[i].position,57);assert!(!r.bombs.contains_key(&48));
+    }
+    #[test]
+    fn chained_landings_pause_before_next_motion_or_effect() {
+        // Use real landing rules, not a browser-only wait. This exercises a
+        // Gravity arrival at the foot of a ladder and a second landing effect.
+        for tempo in [Tempo::Fast, Tempo::Normal, Tempo::Relaxed] {
+            let mut r=room(true,false); r.settings.tempo=tempo;
+            let i=r.current; r.players[i].position=45;
+            r.map.ladders.clear(); r.map.snakes.clear(); r.boxes.clear();
+            r.map.ladders.insert(23,38); r.map.snakes.insert(38,12);
+            r.move_to(i,23,"Gravity");
+            let moves:Vec<_>=r.recent_frames.iter().filter(|f| f.movement.is_some()).collect();
+            assert_eq!(moves.len(),3);
+            assert_eq!(moves[0].movement.as_ref().unwrap().source,"Gravity");
+            assert_eq!(moves[1].movement.as_ref().unwrap().source,"Tangga");
+            assert_eq!(moves[2].movement.as_ref().unwrap().source,"Ular");
+            for pair in moves.windows(2) {
+                let a=pair[0].motion.unwrap();let b=pair[1].motion.unwrap();
+                assert_eq!(a.settle_ms,CHAIN_LANDING_PAUSE_MS);
+                assert_eq!(b.start_at_ms-a.start_at_ms-a.duration_ms,CHAIN_LANDING_PAUSE_MS);
+                assert_eq!(r.replay.iter().find(|f|f.seq==pair[0].seq).unwrap().motion.unwrap().settle_ms,CHAIN_LANDING_PAUSE_MS);
+            }
+            assert_eq!(moves[2].motion.unwrap().settle_ms,MOVEMENT_SETTLE_MS);
+            // Landing on protected portal: the effect itself waits for the beat.
+            r.players[i].position=45;r.players[i].shield=1;r.map.snakes.insert(40,20);
+            r.move_to(i,40,"Teleport");
+            let last=r.recent_frames.iter().rev().find(|f|f.text.contains("memblokir")).unwrap();let notice=last.motion.unwrap();
+            assert_eq!(r.players[i].shield, 0);
+            assert_eq!(r.recent_frames.back().unwrap().effect_state.as_ref().unwrap()["players"][i]["shield"], 0);
+            let teleport=r.recent_frames.iter().rev().find(|f|f.movement.as_ref().is_some_and(|m|m.source=="Teleport")).unwrap().motion.unwrap();
+            assert_eq!(teleport.settle_ms,CHAIN_LANDING_PAUSE_MS);
+            assert_eq!(notice.start_at_ms-teleport.start_at_ms-teleport.duration_ms,CHAIN_LANDING_PAUSE_MS);
+            assert_eq!(notice.duration_ms,EFFECT_NOTICE_MS);
+        }
+    }
+    #[test]
+    fn direct_dice_portal_has_short_contact_not_chain_pause() {
+        for tempo in [Tempo::Fast, Tempo::Normal, Tempo::Relaxed] {
+            for (from,landing,to,portal) in [(52,54,34,"Ular"),(36,38,57,"Tangga")] {
+                let mut r=room(false,false); r.settings.tempo=tempo; let i=r.current;
+                r.players[i].position=from; r.map.snakes.clear();r.map.ladders.clear();
+                if portal=="Ular"{r.map.snakes.insert(landing,to);}else{r.map.ladders.insert(landing,to);}
+                r.move_to(i,landing,"dice");
+                let moves:Vec<_>=r.recent_frames.iter().filter(|f|f.movement.is_some()).collect();
+                let a=moves[moves.len()-2].motion.unwrap();let b=moves[moves.len()-1].motion.unwrap();
+                assert_eq!(a.settle_ms,DICE_PORTAL_CONTACT_MS);
+                assert_eq!(b.start_at_ms,a.start_at_ms+a.duration_ms+DICE_PORTAL_CONTACT_MS);
+                assert_eq!(moves.last().unwrap().movement.as_ref().unwrap().source,portal);
+                assert_eq!(r.replay.iter().find(|f|f.seq==moves[moves.len()-2].seq).unwrap().motion.unwrap().settle_ms,DICE_PORTAL_CONTACT_MS);
+            }
+            let mut r=room(false,false);r.settings.tempo=tempo;let i=r.current;
+            r.players[i].position=52;r.players[i].shield=1;r.map.snakes.clear();r.map.ladders.clear();r.map.snakes.insert(54,34);
+            r.move_to(i,54,"dice");
+            let last=r.recent_frames.back().unwrap();let notice=last.motion.unwrap();
+            let roll=r.recent_frames.iter().rev().find(|f|f.movement.as_ref().is_some_and(|m|m.source=="dice")).unwrap().motion.unwrap();
+            assert_eq!(roll.settle_ms,DICE_PORTAL_CONTACT_MS);
+            assert_eq!(notice.start_at_ms,roll.start_at_ms+roll.duration_ms+DICE_PORTAL_CONTACT_MS);
+        }
+    }
+    #[test]
+    fn podium_queue_respects_first_landing_and_full_cadence() {
+        for tempo in [Tempo::Fast, Tempo::Normal, Tempo::Relaxed] {
+            let mut r = room(false, false);
+            for k in 2..6 {
+                r.players.push(Player::new(profile(k), true));
+            }
+            r.settings.tempo = tempo;
+            let i = r.current;
+            r.step(i, 1, "dice");
+            let first = r.recent_frames.back().unwrap().motion.unwrap();
+            // All five waiting players have room for a complete serial hop.
+            assert!(first.settle_ms >= RAIL_LEAD_MS + (RAIL_HOP_MS + RAIL_GAP_MS)*5);
+            r.step(i, 2, "dice");
+            let next = r.recent_frames.back().unwrap().motion.unwrap();
+            assert!(next.start_at_ms >= first.start_at_ms + first.duration_ms + first.settle_ms);
+            r.step(i, 0, "Land Mine");
+            let back = r.recent_frames.back().unwrap().motion.unwrap();
+            assert!(back.duration_ms >= RAIL_LEAD_MS + (RAIL_HOP_MS + RAIL_GAP_MS)*5);
         }
     }
     #[test]
@@ -1919,7 +4038,7 @@ mod tests {
             }
         }
         assert_eq!(Tempo::Relaxed.turn_seconds(true), 6);
-        assert_eq!(Tempo::Relaxed.turn_seconds(false), 60);
+        assert_eq!(Tempo::Relaxed.turn_seconds(false), 30);
         assert!(Tempo::Relaxed.decision_seconds() > Tempo::Fast.decision_seconds());
     }
     #[test]
@@ -1933,5 +4052,156 @@ mod tests {
             }
             assert_eq!(r.rankings.len(), 2);
         }
+    }
+    #[test]
+    fn recovery_continue_carries_identity_inventory_and_wins() {
+        let mut r = room(true, false);
+        let host = r.host_id.clone();
+        let a = r.players[0].id.clone();
+        let b = r.players[1].id.clone();
+        r.players[0].inventory.push("shield".into());
+        r.players[1].inventory.push("dash".into());
+        let match_before = r.match_id.clone();
+        let winner = r.current;
+        r.win(winner);
+        assert!(r.finish_if_last());
+        assert_eq!(r.phase, "game_over");
+        assert_eq!(r.rankings.len(), 2);
+        assert_eq!(r.players[winner].wins, 1);
+        r.continue_match(r.idx(&a).unwrap()).unwrap();
+        assert_eq!(r.phase, "game_over");
+        r.continue_match(r.idx(&b).unwrap()).unwrap();
+        assert_eq!(r.phase, "lobby");
+        assert!(r.continued_session);
+        assert_eq!(r.match_id, match_before);
+        assert!(r.players.iter().all(|p| p.ready && p.inventory.len() == 1));
+        r.start(r.idx(&host).unwrap()).unwrap();
+        assert_ne!(r.match_id, match_before);
+        assert_eq!(r.players.iter().map(|p| p.wins).sum::<u32>(), 1);
+        assert!(r.players.iter().all(|p| p.inventory.len() == 1));
+    }
+    #[test]
+    fn recovery_creator_gate_and_unique_colors() {
+        let mut r = Room::new(
+            "AABBCC".into(),
+            Settings {
+                mode: "classic".into(),
+                max_players: 4,
+                hardcore: false,
+                tactical_inventory: false,
+                bomb_landing: false,
+                bomb_landing_limit: 20,
+                bots: 0,
+                tempo: Tempo::Fast,
+                turn_order: TurnOrder::Random,
+            },
+            maps()[0].clone(),
+            Player::new(profile(0), false),
+        );
+        let mut another = profile(1);
+        another.color = r.players[0].profile.color.clone();
+        r.join(Player::new(another, false)).unwrap();
+        r.join(Player::new(profile(2), false)).unwrap();
+        assert_ne!(r.players[0].profile.color, r.players[1].profile.color);
+        r.continued_session = true;
+        r.previous_participants = r.players.iter().map(|p| p.id.clone()).collect();
+        assert_eq!(r.admission_status(), "lobby");
+        r.leave(r.idx(&r.original_host_id).unwrap());
+        assert_eq!(r.human_members(), 2);
+        assert_eq!(r.admission_status(), "continued");
+        assert!(r.join(Player::new(profile(3), false)).is_err());
+    }
+    #[test]
+    fn recovery_reward_sealed_outside_turn_and_receipt_queue() {
+        let mut r = room(true, false);
+        r.settings.tactical_inventory = true;
+        let i = r.current;
+        let j = (i + 1) % 2;
+        let owner = r.players[i].id.clone();
+        let other = r.players[j].id.clone();
+        r.queue.push_back(Reward {
+            player: i,
+            item: "shield".into(),
+            source: "Board".into(),
+            number: 1,
+        });
+        r.queue.push_back(Reward {
+            player: i,
+            item: "dash".into(),
+            source: "Lucky".into(),
+            number: 2,
+        });
+        r.phase = "resolving".into();
+        r.resume_roll = true;
+        r.process_queue();
+        assert_eq!(r.snapshot_for(&owner)["pending"]["remaining"], 1);
+        assert!(r.snapshot_for(&other)["pending"]["source"].is_null());
+        let receipt = r.decide(i, "keep").unwrap();
+        assert_eq!(receipt.item, "sealed");
+        assert_eq!(receipt.remaining, 1);
+        assert_eq!(
+            r.snapshot_for(&owner)["players"][i]["inventory"][0],
+            "sealed"
+        );
+        assert_eq!(r.snapshot_for(&owner)["pending"]["number"], 2);
+        r.decide(i, "discard").unwrap();
+        assert_eq!(r.current, j);
+        assert_eq!(
+            r.snapshot_for(&owner)["players"][i]["inventory"][0],
+            "sealed"
+        );
+        assert!(r.snapshot_for(&other)["players"][i]["inventory"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        r.current = i;
+        r.phase = "pre_roll".into();
+        assert_eq!(
+            r.snapshot_for(&owner)["players"][i]["inventory"][0],
+            "shield"
+        );
+    }
+    #[test]
+    fn recovery_inventory_full_timeout_and_freeze_tile_one() {
+        let mut r = room(true, false);
+        r.settings.tactical_inventory = true;
+        let i = r.current;
+        r.players[i].inventory = vec!["shield".into(), "dash".into(), "anchor".into()];
+        r.queue.push_back(Reward {
+            player: i,
+            item: "shield".into(),
+            source: "Lucky".into(),
+            number: 1,
+        });
+        r.phase = "resolving".into();
+        r.resume_roll = true;
+        r.process_queue();
+        r.tick(r.deadline);
+        assert_eq!(r.players[i].inventory.len(), 3);
+        assert!(r.pending.is_none());
+        r.players[i].position = 0;
+        r.resolve_freeze(i, "trap");
+        assert_eq!(r.players[i].freeze, 1);
+        r.players[i].freeze = 0;
+        r.players[i].position = 1;
+        r.resolve_freeze(i, "trap");
+        assert!(r.freeze_traps.contains_key(&1));
+        r.players[i].position = 100;
+        r.resolve_freeze(i, "trap");
+        assert_eq!(r.players[i].freeze, 1);
+    }
+    #[test]
+    fn recovery_early_exit_walkover() {
+        let mut r = room(false, false);
+        let i = r.current;
+        let j = (i + 1) % 2;
+        let winner = r.players[j].id.clone();
+        r.leave(i);
+        assert_eq!(r.phase, "game_over");
+        assert_eq!(r.rankings, vec![winner]);
+        assert_eq!(r.players[j].wins, 1);
+        assert!(r.players[i].departed && r.players[i].forfeited);
+        r.leave(j);
+        assert_eq!(r.human_members(), 0);
     }
 }

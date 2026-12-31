@@ -1,10 +1,10 @@
-> **Riwayat recovery · 30 Desember 2026:** Native Rust direkonstruksi dan dites terhadap binary produksi lama `32618f6`. Ini source revision baru, bukan source asli yang hilang. Native Rust kemudian dirilis sebagai V12 dan dilanjutkan ke V13. Lihat [laporan recovery](recovery/RECOVERY-REPORT.md). Edge merupakan adapter historis, bukan release realtime native.
+> **Riwayat recovery · 30 Desember 2026:** Native Rust direkonstruksi dan dites terhadap binary produksi lama `32618f6`. Ini source revision baru, bukan source asli yang hilang. Native Rust kemudian dirilis sebagai V12 dan dilanjutkan ke V13. Lihat [laporan recovery](recovery/RECOVERY-REPORT.md). Riwayat Edge V8 telah disinkronkan kembali dengan engine dan UI Native; transport Edge tetap HTTP polling, bukan WebSocket Native.
 
 # DICE-CUBE
 
 Game ular tangga multiplayer web 2–6 pemain. Rust server authoritative, lima tema arena, lima tingkat kesulitan, animasi Frog Hop, Mystery Box rahasia, inventory, GIF/WebP chat, practice bots dan Map Lab.
 
-**Produksi:** https://dice.tch.my.id/ (native Rust). Source V16 menambahkan [home dengan artwork arena asli dan setup tiga tab](native/docs/V16_HOME_CONCEPT.md). Rilis V15 mencakup [reward dan power-up](native/docs/V15_REWARD_USE_REVEAL.md), [aturan aktivasi power-up V14](native/docs/V14_ROLL_ACTIVATION.md), dan [perbaikan animasi V13](native/docs/V13_REWARD_AND_POWER_ANIMATION.md); versi yang berjalan mengikuti deployment VM.
+**Produksi:** https://dice.tch.my.id/ (native Rust). Source V16 menambahkan [home dengan artwork arena asli dan setup tiga tab](native/docs/V16_HOME_CONCEPT.md). Pembaruan berikutnya memperbaiki swipe pengaturan, nama tamu, overshoot yang memicu jebakan dalam roll yang sama, dan antrean Hardcore. Rilis V15 mencakup [reward dan power-up](native/docs/V15_REWARD_USE_REVEAL.md), [aturan aktivasi power-up V14](native/docs/V14_ROLL_ACTIVATION.md), dan [perbaikan animasi V13](native/docs/V13_REWARD_AND_POWER_ANIMATION.md); versi yang berjalan mengikuti deployment VM.
 
 ## Mulai bermain
 1. Di Home pilih Main solo, Buat room, atau Join room. Atur Classic/Power Ups, arena, pemain dan aturan khusus melalui tiga tab; tombol Buat Room selalu tersedia.
@@ -15,7 +15,7 @@ Game ular tangga multiplayer web 2–6 pemain. Rust server authoritative, lima t
 
 ## Struktur
 - `native/` — **aktif / produksi**: Rust/Axum executable, frontend, aset dan tes, Windows/Linux/macOS atau Docker. Jalankan `cd native && cargo run --release --locked`; buka localhost:8080. Windows: `native/start-windows.bat`.
-- `edge/` — **historis, tidak digunakan VM produksi**: adapter Rust/Wasm Cloudflare Worker, D1 untuk shared room state, R2 untuk media chat. Dipertahankan sebagai referensi; bukan target pengembangan V16.
+- `edge/` — **adapter yang disinkronkan kembali, bukan runtime VM produksi**: Rust/Wasm Cloudflare Worker dengan D1/R2 dan frontend yang sama. Jalankan preview lokal sesuai [README Edge](edge/README.md). HTTP polling, batas penyimpanan/replay dan masa beta berbeda dari Native; tidak diasumsikan sudah deploy ke Cloudflare.
 - `recovery/` — **arsip, bukan runtime**: laporan pemulihan, source/aset historis, dan bukti parity dari 30 Desember 2026. Tidak perlu dibangun atau dijalankan untuk memainkan native.
 - Native mempertahankan replay 20.000 event; hosted beta 1.200 untuk batas data D1. Room, token, dan gambar tidak ada di repository ini.
 - Semua media/emote aset original dan source tersedia; tidak memerlukan GitHub token untuk menjalankan game.
@@ -29,14 +29,13 @@ python tests/integration.py ./target/debug/ular-tangga-v3
 node --check web/app.js
 ```
 
-Verifikasi adapter historis (opsional, bukan deployment native):
+Verifikasi Edge lokal (bukan deployment Cloudflare atau Native):
 ```sh
 cd edge
 rustup target add wasm32-unknown-unknown
 cargo test --locked
 cargo build --release --target wasm32-unknown-unknown --locked
-cp .openai/hosting.example.json .openai/hosting.json
-node scripts/build.mjs
 node scripts/test-edge.mjs
+node scripts/preview-edge.mjs
 ```
-52 native unit tests; 19 historis edge (adapter lama), 200 random maps; 25 theme/level combos, private sessions and inventory, blind gift, Clear All only, bidirectional gravity, media validation, and multiplayer HTTP/Worker integration tests.
+61 tes unit Native dan Edge; 200 random maps; 25 theme/level combos, private sessions and inventory, blind gift, Clear All only, bidirectional gravity, media validation, and multiplayer HTTP/Worker integration tests.
