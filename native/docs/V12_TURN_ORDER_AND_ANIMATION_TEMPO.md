@@ -55,3 +55,7 @@ The local player gets immediate visual anticipation on press, without altering t
 ## Follow-up: illustrated START podiums
 
 The six player seats use small individually carved wooden feet below their avatars, with compact names directly beneath each. No horizontal name boxes or card backgrounds. A permanent labeled 0 marker is centered below tile 1. The existing shared queue choreography, first-pawn travel through 0, return placeholder, and sequential follow-the-leader hop cadence stay unchanged. Tests cover six seats, alignment and visual geometry, locked avatars, mid-flight chat, mine recoil return, and sequential vacancy fill at 320, 390, and 1440px.
+
+## Follow-up: Freeze expiry melt
+
+An expired attached Freeze badge now uses its existing 400ms expiry window to soften and squash the ice icon as two tiny (2px and 1.6px) cyan droplets fall locally and fade. The badge never detaches from the player or covers the board. Shield/Shield Trap/Break Ladders retain the separate fracture cue; dice effects retain their tumble cue; other expirations retain their fade. No effect duration, counter, server rules or reduced-motion behavior changes. A dedicated browser regression checks nonzero count, actual animated CSS droplets, removal, and reduced motion for board and podium at 320, 390, and 1440px.

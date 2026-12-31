@@ -1209,3 +1209,15 @@ body.in-room #start-tokens{height:43px;min-height:43px;max-height:43px;align-ite
    illustrated frame. */
 body.in-room #start-tokens{padding-inline:8px}
 @media(max-width:899px){body.in-room #start-tokens{padding-inline:5px}}
+
+/* Freeze expiry: keep the badge attached to its owner. The ice softens, two
+   tiny droplets fall below it, and the shell disappears. No board-wide FX. */
+.pawn-effects .pawn-effect-badge.visual-fading.badge-thaw{animation:badge-thaw-shell .40s ease-out both}
+.badge-thaw .pawn-effect-icon{transform-origin:50% 90%;animation:badge-ice-melt .40s ease-in both}
+.badge-thaw .pawn-effect-count{animation:visual-fade-out .18s ease-out both}
+.badge-thaw::before,.badge-thaw::after{content:"";position:absolute;z-index:2;top:49%;left:29%;width:2px;height:3px;border-radius:55% 55% 60% 60%;background:#9fe9f9;box-shadow:inset 0 .6px #eaffff;opacity:0;pointer-events:none;animation:badge-water-drop .34s .035s ease-in both}
+.badge-thaw::after{left:48%;width:1.6px;height:2.4px;animation-delay:.065s;animation-duration:.31s;--drop-drift:2px}
+@keyframes badge-thaw-shell{0%{opacity:1}30%{opacity:1;background-color:#2b5365}75%{opacity:.8;background-color:transparent;border-color:transparent}100%{opacity:0;background-color:transparent;border-color:transparent}}
+@keyframes badge-ice-melt{0%{opacity:1;transform:scale(1);filter:brightness(1)}38%{opacity:1;transform:translateY(.5px) scale(.88,.78);filter:brightness(1.25)}100%{opacity:0;transform:translateY(2px) scale(.52,.18);filter:brightness(1.1)}}
+@keyframes badge-water-drop{0%,20%{opacity:0;transform:translate(0,0) scale(.45)}45%{opacity:1;transform:translate(var(--drop-drift,-1px),1.5px) scale(1)}80%{opacity:.8;transform:translate(var(--drop-drift,-1px),4px) scale(.8)}100%{opacity:0;transform:translate(var(--drop-drift,-1px),5px) scale(.45)}}
+@media(prefers-reduced-motion:reduce){.badge-thaw .pawn-effect-icon,.badge-thaw .pawn-effect-count,.badge-thaw::before,.badge-thaw::after{animation:none!important}.badge-thaw::before,.badge-thaw::after{display:none!important}}
