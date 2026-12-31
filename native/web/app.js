@@ -228,7 +228,17 @@ function fadeRemove(el,ms=280){
   el.dataset.fadeIcon=icon;
   const breakable=['shield','shield-trap','break-ladders'].includes(el.dataset.effect);
   if(breakable)el.classList.add('badge-fracture');
-  else if(el.dataset.effect==='freeze')el.classList.add('badge-thaw');
+  else if(el.dataset.effect==='freeze'){
+   // An actual melting silhouette and spreading puddle, not a shrinking emoji.
+   ms=650;el.classList.add('badge-thaw');
+   const art=svgEl('svg',{class:'freeze-melt-art',viewBox:'0 0 20 20','aria-hidden':'true'});
+   art.append(svgEl('ellipse',{class:'freeze-melt-puddle',cx:10,cy:16,rx:8,ry:2.4,fill:'#67d5f8',stroke:'#c9f4ff','stroke-width':'.65'}));
+   art.append(svgEl('path',{class:'freeze-melt-ice',d:'M4 3 Q6 1 9 2 Q13 1 15 3 Q17 5 16 8 L16 13 Q14 16 10 15 Q6 16 4 13 L3 7 Q2 4 4 3 Z',fill:'#aee7fa',stroke:'#397fae','stroke-width':'.85','stroke-linejoin':'round'}));
+   art.append(svgEl('path',{class:'freeze-melt-glint',d:'M6 5 L9 4 L13 5 M5 6 L5 9',fill:'none',stroke:'#effcff','stroke-width':'1.25','stroke-linecap':'round'}));
+   art.append(svgEl('path',{class:'freeze-melt-drop freeze-melt-drop-a',d:'M4 0 Q1 4 1 5.5 A3 3 0 0 0 7 5.5 Q7 4 4 0Z',fill:'#93e6ff',stroke:'#dff9ff','stroke-width':'.5'}));
+   art.append(svgEl('path',{class:'freeze-melt-drop freeze-melt-drop-b',d:'M4 0 Q1 4 1 5.5 A3 3 0 0 0 7 5.5 Q7 4 4 0Z',fill:'#93e6ff',stroke:'#dff9ff','stroke-width':'.5'}));
+   el.append(art);
+  }
   else if(['double-dice','reverse-dice','heavy-dice'].includes(el.dataset.effect))el.classList.add('badge-tumble');
  }
  el.classList.add('visual-fading');el.setAttribute('aria-hidden','true');
@@ -243,7 +253,7 @@ function updatePawnEffects(strip,player,global=0){
  if(effects.length>3)desired.add('more');
  for(const old of [...strip.children])if(!desired.has(old.dataset.effect))fadeRemove(old);
  for(const e of shown){let chip=[...strip.children].find(x=>x.dataset.effect===e.id);if(!chip){chip=effectBadge(e);chip.classList.add('pawn-effect-changed');strip.append(chip)}
-  chip.classList.remove('visual-fading','badge-fracture','badge-thaw','badge-tumble');chip.removeAttribute('aria-hidden');chip.dataset.remaining=String(e.count);chip.title=effectDescription(e);chip.setAttribute('aria-label',chip.title);chip.querySelector('.pawn-effect-count').textContent=String(e.count);
+  chip.classList.remove('visual-fading','badge-fracture','badge-thaw','badge-tumble');chip.querySelector('.freeze-melt-art')?.remove();chip.removeAttribute('aria-hidden');chip.dataset.remaining=String(e.count);chip.title=effectDescription(e);chip.setAttribute('aria-label',chip.title);chip.querySelector('.pawn-effect-count').textContent=String(e.count);
  }
  if(effects.length>3){const rest=ranked.slice(2);let more=strip.querySelector('[data-effect="more"]');if(!more){more=E('span','pawn-effect-more');more.dataset.effect='more';strip.append(more)}more.classList.remove('visual-fading');more.removeAttribute('aria-hidden');more.textContent='+'+rest.length;more.title=rest.map(effectDescription).join(' | ');more.setAttribute('aria-label',more.title)}
  strip.classList.remove('hidden'); // Empty overlay has no size and remaining nodes may fade out.

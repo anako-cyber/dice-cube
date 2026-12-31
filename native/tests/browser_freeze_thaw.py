@@ -43,9 +43,11 @@ with sync_playwright() as pw:
                 cdp.on('Page.screencastFrame',capture);cdp.send('Page.startScreencast',{'format':'jpeg','quality':90,'maxWidth':390,'maxHeight':900,'everyNthFrame':1});p.wait_for_timeout(120)
             p.evaluate("(pos)=>freezeFixture(pos,0)",position)
             assert badge.count()==1
-            detail=badge.evaluate("""e=>{const a=getComputedStyle(e),b=getComputedStyle(e,'::before'),c=getComputedStyle(e,'::after'),ice=getComputedStyle(e.querySelector('.pawn-effect-icon'));return {fading:e.classList.contains('badge-thaw'),shell:a.animationName,drops:[b.animationName,c.animationName],ice:ice.animationName,width:parseFloat(b.width),height:parseFloat(b.height),pos:b.position}}""")
-            assert detail=={'fading':True,'shell':'badge-thaw-shell','drops':['badge-water-drop','badge-water-drop'],'ice':'badge-ice-melt','width':2,'height':3,'pos':'absolute'},detail
-            wait(p,"(()=>{const e=document.querySelector('"+root+" [data-effect=freeze].badge-thaw');if(!e)return false;const b=getComputedStyle(e,'::before');return b.transform!=='none'&&parseFloat(b.opacity)>0})()",300)
+            detail=badge.evaluate("""e=>{const a=getComputedStyle(e),art=e.querySelector('.freeze-melt-art'),ice=art.querySelector('.freeze-melt-ice'),puddle=art.querySelector('.freeze-melt-puddle');return {fading:e.classList.contains('badge-thaw'),shell:a.animationName,drops:art.querySelectorAll('.freeze-melt-drop').length,ice:getComputedStyle(ice).animationName,iceTransform:getComputedStyle(ice).transform,puddle:getComputedStyle(puddle).animationName,width:art.getBoundingClientRect().width}}""")
+            assert detail=={'fading':True,'shell':'freeze-thaw-shell','drops':2,'ice':'freeze-ice-liquefy','iceTransform':'none','puddle':'freeze-puddle','width':17},detail
+            # Require an actual changed path, visible water and at least one
+            # visible droplet. A mere scale/fade cannot satisfy these checks.
+            wait(p,"(()=>{const e=document.querySelector('"+root+" [data-effect=freeze].badge-thaw');if(!e)return false;const ice=e.querySelector('.freeze-melt-ice'),water=e.querySelector('.freeze-melt-puddle'),drop=e.querySelector('.freeze-melt-drop');return getComputedStyle(ice).d.includes('path(')&&ice.getBBox().height<12&&getComputedStyle(ice).transform==='none'&&parseFloat(getComputedStyle(water).opacity)>.4&&parseFloat(getComputedStyle(drop).opacity)>.2})()",500)
             wait(p,"!document.querySelector('#game-board .motion-token [data-effect=freeze],#start-tokens .start-pawn [data-effect=freeze]')")
             if cdp:
                 p.wait_for_timeout(100);cdp.send('Page.stopScreencast');cdp.detach()
@@ -57,10 +59,13 @@ with sync_playwright() as pw:
                     ims.append(img.crop(crop).resize(((crop[2]-crop[0])*4,(crop[3]-crop[1])*4),Image.Resampling.NEAREST).quantize(colors=128))
                     dur.append(max(25,min(250,round((frames[i+1][0]-t)*1000))) if i+1<len(frames) else 450)
                 ims[0].save(out/'Dice-Cube-v12-freeze-melt-zoom.gif',save_all=True,append_images=ims[1:],duration=dur,loop=0,optimize=True)
+            # A re-applied freeze cancels the expiry without stray art.
+            p.evaluate("(pos)=>{freezeFixture(pos,1);freezeFixture(pos,0);freezeFixture(pos,1)}",position)
+            assert badge.count()==1 and badge.locator('.freeze-melt-art').count()==0
             # Reduced motion removes the visual without any residual drops.
             p.evaluate("(pos)=>{motionPreference='reduced';syncMotionPreference();freezeFixture(pos,1);freezeFixture(pos,0)}",position)
             assert badge.count()==0
         assert not errors,errors
-        print(f'PASS {width}px Freeze counter, attached ice melt + 2 tiny drops, removal, podium & board, reduced motion',flush=True)
+        print(f'PASS {width}px Freeze counter, morphing ice + visible puddle and drops, removal, podium & board, reduced motion',flush=True)
         p.close()
     browser.close()
