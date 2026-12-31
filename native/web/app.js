@@ -809,7 +809,7 @@ function sharedNotice(text){
  if(/Break Ladders .*memblokir tangga/.test(text))return ['🪜','Tangga gagal',text];
  if(/Shield .*memblokir ular/.test(text))return ['🛡️','Shield aktif',text];
  if(text.includes('memblokir'))return ['🛡️','Efek perlindungan',text];
- if(text.startsWith('Land Mine meledak'))return ['💣','Land Mine',text];
+ if(text.startsWith('Land Mine meledak'))return ['💥','Bom meledak',text];
  if(text.startsWith('Friendly Fire aktif pada'))return ['🔥','Friendly Fire',text];
  if(text==='Double Dice: kesempatan roll ekstra aktif')return ['🎲','Double Dice',text];
  if(text.startsWith('Reverse Dice aktif'))return ['↩️','Reverse Dice',text];
