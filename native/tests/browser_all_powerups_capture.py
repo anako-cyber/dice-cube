@@ -144,7 +144,7 @@ def make_scenes():
         checks=["notice:Land Mine","trap:bomb:52:false","trap:bomb:52:true","burst:land-mine","move:1:Land Mine","pos:1:42","absent:bomb:52"],capture="move:1:Land Mine"),
       scene("14-dash","dash","Dash","Ayu maju 6 petak, 32 ke 38 lalu tangga.",
         events=[notice("dash"),move(0,32,38,"Dash",760),move(0,38,57,"Tangga",920)],
-        checks=["notice:Dash","transfer:dash","attachment:dash","dash-attached-while-moving","move:0:Dash","move:0:Tangga","pos:0:57"],capture="move:0:Dash"),
+        checks=["notice:Dash","transfer:dash","attachment:dash","dash-attached-while-moving","dash-bolt-energized","move:0:Dash","move:0:Tangga","pos:0:57"],capture="move:0:Dash"),
       scene("15-anchor","anchor","Anchor","Ayu dilindungi dari target Swap hingga turn.",
         events=[notice("anchor",effects=patch(0,anchor=True)),
                 log("Anchor berakhir di awal giliran pemilik",effects=patch(0,anchor=False))],
@@ -244,7 +244,7 @@ INIT_JS = """()=>{
   const live=$('latest-log').querySelector('.latest-highlight')?.textContent||'';
   if(live.includes('Gravity'))a.add('event:Gravity');if(live.includes('Tangga'))a.add('event:Tangga');
   if(nodes.filter(x=>x.dataset.motionSource==='Swap').length===2)a.add('swap-together');
-  if(document.querySelector('.motion-token[data-motion-source=Dash] .effect-attachment[data-item=dash]:not(.visual-fading)'))a.add('dash-attached-while-moving');
+  const dashBolt=document.querySelector('.motion-token[data-motion-source=Dash] .effect-attachment[data-item=dash]:not(.visual-fading)');if(dashBolt){a.add('dash-attached-while-moving');if(getComputedStyle(dashBolt).animationName==='dash-bolt-charge'&&getComputedStyle(dashBolt,'::after').animationName==='dash-bolt-sparks')a.add('dash-bolt-energized')}
   const ex=r.presentedEffects?.players.find(p=>p.id===qaIds[0])||state.players[0];
   const ownerToken=r.tokens.get(qaIds[0]).el;
   if(ex.extraNext>0&&!ex.extra&&ownerToken.querySelector('.pawn-effect-badge[data-effect=double-dice][data-pending=true]'))a.add('pending-extra');
