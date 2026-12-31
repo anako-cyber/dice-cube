@@ -24,5 +24,19 @@ with sync_playwright() as pw:
         wait(p,"!boardCache.get($('game-board')).running")
         assert not p.locator('.swap-side-icon').count()
         print('PASS',w,'paired icons before and during movement, small, cleaned; failed swap has no pair',flush=True)
+        for start,end,expected in [(32,45,'up'),(45,23,'down')]:
+            gravity=scene("gravity-visual","gravity","Gravity",expected,positions=(start,56),events=[notice('gravity'),move(0,start,end,'Gravity',760)])
+            p.evaluate('qaSetup',gravity);p.evaluate('qaInject',gravity)
+            seen=set();dirs=set();deadline=time.monotonic()+10
+            while time.monotonic()<deadline:
+                sample=p.evaluate("qaSample()");seen.update(sample['marks'])
+                d=p.evaluate("document.querySelector('.motion-token[data-motion-source=Gravity] .effect-attachment[data-item=gravity]')?.dataset.gravityDirection")
+                if d:dirs.add(d)
+                if not sample['running'] and not p.locator('.effect-attachment[data-item=gravity]').count():break
+                p.wait_for_timeout(32)
+            assert dirs=={expected},(w,expected,dirs)
+            assert {'gravity-attached-while-moving','gravity-icon-collapse','pos:0:'+str(end)}<=seen,(w,expected,seen)
+            assert p.locator('.effect-attachment[data-item=gravity]').count()==0
+        print('PASS',w,'Gravity both directions, live pull and collapse, no persistent icon',flush=True)
         p.close()
     b.close()
