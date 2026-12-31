@@ -1,10 +1,10 @@
-> **STATUS RECOVERY · 30 Desember 2026:** Native Rust telah direkonstruksi, dites terhadap binary produksi 32618f6 dan diintegrasikan dengan UI terbaru. Ini source revision baru, bukan source asli yang hilang; belum dideploy. Lihat [laporan recovery](recovery/RECOVERY-REPORT.md). Edge merupakan adapter historis, bukan release realtime native.
+> **Riwayat recovery · 30 Desember 2026:** Native Rust direkonstruksi dan dites terhadap binary produksi lama `32618f6`. Ini source revision baru, bukan source asli yang hilang. Native Rust kemudian dirilis sebagai V12 dan dilanjutkan ke V13. Lihat [laporan recovery](recovery/RECOVERY-REPORT.md). Edge merupakan adapter historis, bukan release realtime native.
 
 # DICE-CUBE
 
 Game ular tangga multiplayer web 2–6 pemain. Rust server authoritative, lima tema arena, lima tingkat kesulitan, animasi Frog Hop, Mystery Box rahasia, inventory, GIF/WebP chat, practice bots dan Map Lab.
 
-**Produksi:** https://dice.tch.my.id/ (release 32618f6; belum diganti oleh kandidat recovery).
+**Produksi:** https://dice.tch.my.id/ (native Rust). Source rilis V13 mencakup [perbaikan reward dan animasi](native/docs/V13_REWARD_AND_POWER_ANIMATION.md); versi yang berjalan mengikuti deployment VM.
 
 ## Mulai bermain
 1. Buat profil dan pilih Classic atau Power Ups, 2–6 pemain, tema dan level.
