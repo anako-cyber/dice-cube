@@ -133,13 +133,14 @@ with sync_playwright() as pw:
         if item in ('land-mine',) or (item=='freeze' and s['key'].startswith('08')):
             assert 'tile-flight:'+item in trace,(s['key'],trace)
         elif not s['queued']:
-            if item in ('friendly-fire','gravity','dash','teleport','swap-place','cleanse'):
+            if item in ('friendly-fire','gravity','teleport','swap-place','cleanse'):
                 assert 'shared-flight:'+item not in trace,(s['key'],trace)
                 assert 'accent:'+item in marks,(s['key'],marks)
                 if item=='friendly-fire':assert 'banner:friendly-fire' in marks
             else:
                 assert 'shared-flight:'+item in trace,(s['key'],trace)
-                assert 'badge:0:'+item in marks,(s['key'],marks)
+                if item=='dash':assert 'dash-attached-while-moving' in marks,(s['key'],marks)
+                else:assert 'badge:0:'+item in marks,(s['key'],marks)
         # Existing scene checks still apply, except pre-roll Double Dice's
         # pickup happens before the modal and is covered in the old suite.
         expected=set(s['checks'])

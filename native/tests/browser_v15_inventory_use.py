@@ -61,7 +61,7 @@ with sync_playwright() as pw:
             if key=='refresh-reverse':
                 assert ['.reward-use-badge-flight',item] not in trace and ['.effect-transfer',item] not in trace,trace
                 assert p.locator('.motion-token[data-player-id="'+p.evaluate('qaIds[0]')+'"] [data-effect=reverse-dice]').get_attribute('data-remaining')=='2'
-            if key=='dash':assert ['.effect-transfer',item] not in trace
+            if key=='dash':assert ['.effect-transfer',item] in trace and not p.locator('.effect-attachment[data-item=dash]').count()
             p.evaluate("()=>{api=origApi;act=origAct;busy=false}")
             if cdp:
                 cdp.send('Page.stopScreencast');cdp.detach();save(frames,OUT/('inventory-'+key+'.gif'))

@@ -582,7 +582,7 @@ function positionAll(record){
  layoutPawnNames(record,visible);syncStartTokens(record,record.running);
 }
 function snapMotion(record){record.visual=new Map(record.authoritative);positionAll(record)}
-function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();for(const flight of record.layer.parentElement.parentElement.querySelectorAll('.cue-flight-foreground'))flight.remove();for(const pickup of record.layer.parentElement.querySelectorAll('.gift-pickup-ready'))pickup.classList.remove('gift-pickup-ready');for(const accent of record.layer.parentElement.querySelectorAll('.power-accent,.motion-power-trail'))accent.remove();for(const icon of [...record.layer.querySelectorAll('.badge-icon-animating'),...$('start-tokens').querySelectorAll('.badge-icon-animating')])icon.classList.remove('badge-icon-animating');for(const symbol of record.layer.parentElement?.querySelectorAll('.board-item-symbol[data-detonating]')||[]){symbol.textContent='💣';delete symbol.dataset.detonating}for(const a of [...record.layer.querySelectorAll('.effect-attachment,.effect-attachment-anchor'),...$('start-tokens').querySelectorAll('.effect-attachment,.effect-attachment-anchor')])a.remove();record.presentedEffects=null;if(record.layer.parentElement?.id==='game-board')hideMapNotice();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
+function cancelMotion(record,snap){record.dashAttachment?.node.remove();record.dashAttachment=null;stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();for(const flight of record.layer.parentElement.parentElement.querySelectorAll('.cue-flight-foreground'))flight.remove();for(const pickup of record.layer.parentElement.querySelectorAll('.gift-pickup-ready'))pickup.classList.remove('gift-pickup-ready');for(const accent of record.layer.parentElement.querySelectorAll('.power-accent,.motion-power-trail'))accent.remove();for(const icon of [...record.layer.querySelectorAll('.badge-icon-animating'),...$('start-tokens').querySelectorAll('.badge-icon-animating')])icon.classList.remove('badge-icon-animating');for(const symbol of record.layer.parentElement?.querySelectorAll('.board-item-symbol[data-detonating]')||[]){symbol.textContent='💣';delete symbol.dataset.detonating}for(const a of [...record.layer.querySelectorAll('.effect-attachment,.effect-attachment-anchor'),...$('start-tokens').querySelectorAll('.effect-attachment,.effect-attachment-anchor')])a.remove();record.presentedEffects=null;if(record.layer.parentElement?.id==='game-board')hideMapNotice();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
 function animateOnce(record,element,keyframes,options,timing=null){
  if(!element.animate||gameMotionReduced()||document.hidden)return Promise.resolve();
  const elapsed=motionElapsed(timing);if(elapsed>=options.duration)return Promise.resolve();
@@ -724,9 +724,12 @@ function powerMoveTrail(record,t,event,timing,duration){
 }
 async function moveToken(record,event,speed,generation,timing=null){
  const t=record.tokens.get(event.playerId);if(!t)return;
+ const dashAttachment=event.source==='Dash'&&record.dashAttachment?.id===event.playerId?record.dashAttachment.node:null;
+ if(dashAttachment&&dashAttachment.parentElement!==t.el)t.el.append(dashAttachment);
  const isBoard=record.layer.parentElement?.id==='game-board',fromStart=isBoard&&event.from===0,toStart=isBoard&&event.to===0;
  const fallback=movementPoints(record,event),visualDuration=timing?.durationMs??Math.max(65,fallback.duration*speed*(record.tempoFactor||1.75));
  if(timing&&motionElapsed(timing)>=visualDuration){
+  if(dashAttachment){dashAttachment.remove();if(record.dashAttachment?.node===dashAttachment)record.dashAttachment=null}
   if(fromStart&&motionElapsed(timing)<visualDuration+(timing.settleMs||0)){
    syncStartTokens(record);record.startTransfers.set(event.playerId,'out');
    record.railTiming=timing;record.railLeadMs=firstBoardLandingMs(event,visualDuration);syncStartTokens(record,true);
@@ -770,6 +773,7 @@ async function moveToken(record,event,speed,generation,timing=null){
  const armTimer=setTimeout(()=>{if(generation===record.generation)armDeparture(record,event)},armDelay);
  try{await animateOnce(record,t.el,keyframes,{duration:visualDuration,easing:['dice','Land Mine','Gravity','Dash','Swap','Friendly Fire'].includes(event.source)?'linear':event.source==='Ular'?'cubic-bezier(.38,.08,.65,.98)':'cubic-bezier(.32,.05,.25,1)',fill:'none'},timing)}
  finally{clearTimeout(armTimer);if(generation===record.generation)armDeparture(record,event);tracking=false;cancelAnimationFrame(raf);t.el.style.removeProperty('--moving-tag-x');t.el.style.removeProperty('--moving-tag-y')}
+ if(dashAttachment){fadeRemove(dashAttachment,260);if(record.dashAttachment?.node===dashAttachment)record.dashAttachment=null}
  if(generation!==record.generation)return;record.startTransfers.delete(event.playerId);if(!record.startTransfers.size)record.layer.parentElement.classList.remove('start-flight');record.visual.set(event.playerId,event.to);t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource;t.el.style.opacity='1';positionAll(record);
 }
 // The six permanent cube faces have opposite values summing to seven. Rotate a rigid
@@ -1005,7 +1009,7 @@ function foregroundCueFlight(record,fly){
  Object.assign(layer.style,{left:bounds.left-box.left+'px',top:bounds.top-box.top+'px',width:bounds.width+'px',height:bounds.height+'px'});
  shell.append(layer);layer.append(fly);return layer;
 }
-const DIRECT_POWER_FX=new Set(['gravity','dash','teleport','swap-place','cleanse']);
+const DIRECT_POWER_FX=new Set(['gravity','teleport','swap-place','cleanse']);
 function pulseExistingBadge(record,cue,target,duration,timing){
  const badge=target?.querySelector('.pawn-effect-badge[data-effect="'+cue.item+'"]:not(.visual-fading)'),icon=badge?.querySelector('.pawn-effect-icon');
  if(!target)return Promise.resolve();
@@ -1073,7 +1077,14 @@ async function transferEffectCue(record,event,notice,duration){
   }else{
    attached.classList.replace('effect-attachment-anchor','effect-attachment');
    powerAccent(record,cue,target,Math.min(390,remain),lateTiming);
-   setTimeout(()=>fadeRemove(attached),Math.max(80,Math.min(remain,durable?180:remain)-110));
+   const dashMove=cue.item==='dash'&&record.queue.find(e=>e.movement?.source==='Dash'&&e.movement?.playerId===cue.playerId);
+   if(dashMove){
+    // One-use Dash icon accompanies only this authoritative movement. It
+    // is not a durable status and never survives a subsequent portal chain.
+    record.dashAttachment?.node.remove();record.dashAttachment={id:cue.playerId,node:attached};
+    attached.dataset.dashTravel='true';
+    setTimeout(()=>{if(record.dashAttachment?.node===attached){record.dashAttachment=null;fadeRemove(attached)}},Math.max(100,((dashMove.motion?.startAtMs||serverNowMs())+(dashMove.motion?.durationMs||800))-serverNowMs()+150))
+   }else setTimeout(()=>fadeRemove(attached),Math.max(80,Math.min(remain,durable?180:remain)-110));
   }
  }finally{flightLayer.remove()}
 }

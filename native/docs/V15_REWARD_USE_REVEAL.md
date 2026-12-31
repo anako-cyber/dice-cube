@@ -24,8 +24,8 @@ Only the owner sees the inventory. The existing authoritative notice starts
 on the shared clock; the mobile drawer closes rather than blocking the map.
 An initial status transfers into its real badge once. Refresh/activation with
 an existing badge uses a bounded accent and counter update, with no second
-falling emoji. Immediate movement (Dash, Gravity, Teleport, Swap) and Cleanse
-use their distinct local accent and motion; their notices last 520ms. Mine and
+falling emoji. Immediate movement (Gravity, Teleport, Swap) and Cleanse
+use their distinct local accent and motion; their notices last 520ms. Dash alone drops a small transient side icon, which travels with its one movement and fades on landing; not a status. Mine and
 Freeze Trap still land on the real cell. Friendly Fire displays the global
 banner at activation; contact burns on the victim at the start of the
 authoritative knockback, not as a travelling icon. Both Swap avatars retain

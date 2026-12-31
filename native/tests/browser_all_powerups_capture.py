@@ -144,7 +144,7 @@ def make_scenes():
         checks=["notice:Land Mine","trap:bomb:52:false","trap:bomb:52:true","burst:land-mine","move:1:Land Mine","pos:1:42","absent:bomb:52"],capture="move:1:Land Mine"),
       scene("14-dash","dash","Dash","Ayu maju 6 petak, 32 ke 38 lalu tangga.",
         events=[notice("dash"),move(0,32,38,"Dash",760),move(0,38,57,"Tangga",920)],
-        checks=["notice:Dash","move:0:Dash","move:0:Tangga","pos:0:57"],capture="move:0:Dash"),
+        checks=["notice:Dash","transfer:dash","attachment:dash","dash-attached-while-moving","move:0:Dash","move:0:Tangga","pos:0:57"],capture="move:0:Dash"),
       scene("15-anchor","anchor","Anchor","Ayu dilindungi dari target Swap hingga turn.",
         events=[notice("anchor",effects=patch(0,anchor=True)),
                 log("Anchor berakhir di awal giliran pemilik",effects=patch(0,anchor=False))],
@@ -222,7 +222,7 @@ INIT_JS = """()=>{
   if(!note.classList.contains('hidden'))a.add('notice:'+note.querySelector('b')?.textContent);
   if(document.querySelector('.mine-burst'))a.add('burst:land-mine');
   if(document.querySelector('.friendly-fire-contact'))a.add('collision:friendly-fire');
-  if(!$('ff').classList.contains('hidden')){a.add('banner:friendly-fire');const count=$('ff').textContent.match(/(\d+) turn tersisa/);if(count)a.add('global-ff:'+count[1])}
+  if(!$('ff').classList.contains('hidden')){a.add('banner:friendly-fire');const count=$('ff').textContent.match(/([0-9]+) turn tersisa/);if(count)a.add('global-ff:'+count[1])}
   for(const e of document.querySelectorAll('[data-refreshed]'))a.add('refresh:'+e.dataset.refreshed);
   for(const e of document.querySelectorAll('.effect-transfer'))a.add('transfer:'+e.dataset.item);
   for(const e of document.querySelectorAll('.effect-attachment'))a.add('attachment:'+e.dataset.item);
@@ -244,6 +244,7 @@ INIT_JS = """()=>{
   const live=$('latest-log').querySelector('.latest-highlight')?.textContent||'';
   if(live.includes('Gravity'))a.add('event:Gravity');if(live.includes('Tangga'))a.add('event:Tangga');
   if(nodes.filter(x=>x.dataset.motionSource==='Swap').length===2)a.add('swap-together');
+  if(document.querySelector('.motion-token[data-motion-source=Dash] .effect-attachment[data-item=dash]:not(.visual-fading)'))a.add('dash-attached-while-moving');
   const ex=r.presentedEffects?.players.find(p=>p.id===qaIds[0])||state.players[0];
   const ownerToken=r.tokens.get(qaIds[0]).el;
   if(ex.extraNext>0&&!ex.extra&&ownerToken.querySelector('.pawn-effect-badge[data-effect=double-dice][data-pending=true]'))a.add('pending-extra');
