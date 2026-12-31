@@ -326,10 +326,6 @@ pub struct Player {
     #[serde(skip)]
     pub missed_turns: u8,
     #[serde(skip)]
-    pub shield_birth: Option<u32>,
-    #[serde(skip)]
-    pub trap_birth: Option<u32>,
-    #[serde(skip)]
     pub anchor_birth: u32,
     #[serde(skip)]
     pub action_ids: VecDeque<String>,
@@ -384,8 +380,6 @@ impl Player {
             browser_id: String::new(),
             last_seen: now(),
             missed_turns: 0,
-            shield_birth: None,
-            trap_birth: None,
             anchor_birth: 0,
             action_ids: VecDeque::new(),
             chat_action_ids: VecDeque::new(),
@@ -437,6 +431,8 @@ pub struct Movement {
 const MOTION_LEAD_MS: u64 = 280;
 const ROLL_LEAD_MS: u64 = 150;
 const EFFECT_NOTICE_MS: u64 = 1250;
+const INSTANT_EFFECT_NOTICE_MS: u64 = 520;
+const INSTANT_NOTICE_ITEMS: [&str; 6] = ["friendly-fire", "swap-place", "teleport", "gravity", "dash", "cleanse"];
 const MOVEMENT_SETTLE_MS: u64 = 340;
 const CHAIN_LANDING_PAUSE_MS: u64 = 750;
 const DICE_PORTAL_CONTACT_MS: u64 = 150;
@@ -772,6 +768,11 @@ impl Room {
             v["ackRewardReceipt"] = serde_json::json!(p.action_receipt);
             v["deferredMineCount"] = serde_json::json!(p.deferred_mines);
         }
+        if let Some(i) = self.idx(viewer).filter(|&i| self.settings.tactical_inventory && self.can_roll(i)) {
+            v["inventoryUseProblems"] = serde_json::json!(self.players[i].inventory.iter()
+                .map(|item| self.inventory_use_problem(i, item))
+                .collect::<Vec<_>>());
+        }
         if let Some(players) = v["players"].as_array_mut() {
             for p in players {
                 p["inventoryCount"] =
@@ -853,6 +854,7 @@ impl Room {
             }
         }
         let mine_hit = fx && text.starts_with("Land Mine meledak");
+        let collision = fx && text.starts_with("Friendly Fire aktif pada");
         // A follow-up movement or visible effect in the SAME resolution must
         // leave a readable landing beat. Ordinary moves and next-turn rolls
         // retain the shorter settle. Extend the already-planned frame before
@@ -870,7 +872,7 @@ impl Room {
                         ["Ular", "Tangga"].contains(&m.source.as_str())) ||
                      (fx && (text.contains("memblokir ular") || text.contains("memblokir tangga"))));
                 let end = t.start_at_ms.saturating_add(t.duration_ms);
-                let short_contact = mine_hit || direct_dice_portal;
+                let short_contact = mine_hit || direct_dice_portal || collision;
                 let next_settle = if short_contact {
                     if t.settle_ms == MOVEMENT_SETTLE_MS && self.motion_until_ms == end.saturating_add(t.settle_ms) {
                         if mine_hit { MINE_CONTACT_MS } else { DICE_PORTAL_CONTACT_MS }
@@ -932,8 +934,15 @@ impl Room {
             Tempo::Fast => 0.9,
         };
         // Effect announcements have a stable readable interval, even at fast tempo.
-        let mut duration_ms = if mine_hit && !new_roll {
+        let short_use = fx && text.rsplit_once(" menggunakan ")
+            .is_some_and(|(_, item)| INSTANT_NOTICE_ITEMS.contains(&item));
+        let mut duration_ms = if (mine_hit || collision) && !new_roll {
             MINE_CUE_MS
+        } else if short_use && !new_roll {
+            // These effects animate their result, not a second icon flying
+            // from the announcement to an avatar. Keep the notice readable
+            // but move into that result promptly on the same shared clock.
+            INSTANT_EFFECT_NOTICE_MS
         } else if fx && !new_roll {
             EFFECT_NOTICE_MS
         } else {
@@ -1119,8 +1128,6 @@ impl Room {
             p.traps = 0;
             p.skipped = 0;
             p.missed_turns = 0;
-            p.shield_birth = None;
-            p.trap_birth = None;
         }
         self.seed_arena_traps();
         self.respawn();
@@ -1280,7 +1287,7 @@ impl Room {
         // Keep queued Double Dice through a frozen turn; it activates on the
         // next playable personal turn, never on the turn it was acquired.
         let p = &mut self.players[self.current];
-        p.extra = std::mem::take(&mut p.extra_next).min(8);
+        p.extra = std::mem::take(&mut p.extra_next).min(2);
         if p.extra > 0 {
             let i = self.current;
             self.effect_note(i, "double-dice", "notice", DOUBLE_DICE_ACTIVATION.into());
@@ -1290,12 +1297,6 @@ impl Room {
         let i = self.current;
         let p = &mut self.players[i];
         p.extra = 0;
-        if p.shield_birth != Some(self.turn) {
-            p.shield = p.shield.saturating_sub(1)
-        }
-        if p.trap_birth != Some(self.turn) {
-            p.trap_shield = p.trap_shield.saturating_sub(1)
-        }
         self.friendly_fire = self.friendly_fire.saturating_sub(1);
         self.turn += 1;
         self.respawn();
@@ -1361,30 +1362,44 @@ impl Room {
         self.landing(i, source == "dice")
     }
     fn landing(&mut self, i: usize, direct_dice: bool) {
-        let blocked = self.resolve_landing(i, direct_dice);
+        let (blocked_ladder, blocked_snake, blocked_trap) = self.resolve_landing(i, direct_dice);
         // A dice-driven chain spends its charge in roll_inner, even if no
         // ladder was reached. An independent power-up spends one charge only
         // after at least one actual block, never more than once in the chain.
-        if blocked && !direct_dice {
+        if blocked_ladder && !direct_dice {
             self.players[i].break_ladder = self.players[i].break_ladder.saturating_sub(1);
             self.note(format!("Break Ladders {}: tersisa {} roll",
                 self.players[i].profile.nickname, self.players[i].break_ladder));
         }
+        if blocked_snake && !direct_dice {
+            self.players[i].shield = self.players[i].shield.saturating_sub(1);
+            self.note(format!("Shield {}: tersisa {} charge",
+                self.players[i].profile.nickname, self.players[i].shield));
+        }
+        if blocked_trap && !direct_dice {
+            self.players[i].trap_shield = self.players[i].trap_shield.saturating_sub(1);
+            self.note(format!("Shield Trap {}: tersisa {} charge",
+                self.players[i].profile.nickname, self.players[i].trap_shield));
+        }
     }
-    fn resolve_landing(&mut self, i: usize, direct_dice: bool) -> bool {
+    // A protection covers its entire landing chain. Spend only once after
+    // the resolution (one normal roll, or one independent actual block).
+    fn resolve_landing(&mut self, i: usize, direct_dice: bool) -> (bool, bool, bool) {
         let mut blocked_ladder = false;
+        let mut blocked_snake = false;
+        let mut blocked_trap = false;
         let mut seen = HashSet::new();
         for depth in 0..32 {
             if !self.players[i].active() {
-                return blocked_ladder;
+                return (blocked_ladder, blocked_snake, blocked_trap);
             }
             let p = self.players[i].position;
             if p == 100 {
                 self.win(i);
-                return blocked_ladder;
+                return (blocked_ladder, blocked_snake, blocked_trap);
             }
             if p == 0 {
-                return blocked_ladder;
+                return (blocked_ladder, blocked_snake, blocked_trap);
             }
             // Track changing trap durability; portal cycles are disallowed at map validation.
             let signature = (
@@ -1394,7 +1409,7 @@ impl Room {
             );
             if !seen.insert(signature) {
                 self.note("Chain dihentikan: siklus terdeteksi".into());
-                return blocked_ladder;
+                return (blocked_ladder, blocked_snake, blocked_trap);
             }
             if depth == 0 && direct_dice && self.friendly_fire > 0 {
                 let others: Vec<usize> = (0..self.players.len())
@@ -1403,7 +1418,7 @@ impl Room {
                     })
                     .collect();
                 for j in others {
-                    self.note(format!(
+                    self.effect_note(j, "friendly-fire", "collision", format!(
                         "Friendly Fire aktif pada {}",
                         self.players[j].profile.nickname
                     ));
@@ -1416,6 +1431,7 @@ impl Room {
                     self.step(i, to, "Ular");
                     continue;
                 } else {
+                    blocked_snake = true;
                     self.effect_note(i, "shield", "blocked", format!(
                         "Shield {} memblokir ular",
                         self.players[i].profile.nickname
@@ -1447,6 +1463,7 @@ impl Room {
                     self.step(i, p.saturating_sub(10), "Land Mine");
                     continue;
                 } else {
+                    blocked_trap = true;
                     self.effect_note(i, "shield-trap", "blocked", "Shield Trap memblokir Land Mine".into());
                 }
             }
@@ -1454,9 +1471,10 @@ impl Room {
                 self.freeze_traps.remove(&p);
                 self.players[i].traps += 1;
                 if self.players[i].trap_shield == 0 {
-                    self.players[i].freeze = self.players[i].freeze.saturating_add(1);
+                    self.players[i].freeze = self.players[i].freeze.saturating_add(1).min(2);
                     self.effect_note(i, "freeze", "trap", "Freeze Trap aktif".into());
                 } else {
+                    blocked_trap = true;
                     self.effect_note(i, "shield-trap", "blocked", "Shield Trap memblokir Freeze Trap".into());
                 }
             }
@@ -1466,10 +1484,10 @@ impl Room {
                     self.reward(i, "Board");
                 }
             }
-            return blocked_ladder;
+            return (blocked_ladder, blocked_snake, blocked_trap);
         }
         self.note("Chain dihentikan: batas 32".into());
-        blocked_ladder
+        (blocked_ladder, blocked_snake, blocked_trap)
     }
     fn reward(&mut self, i: usize, source: &str) {
         if !self.players[i].active() || !self.settings.power() {
@@ -1588,6 +1606,8 @@ impl Room {
         let player = &mut self.players[i];
         player.reverse = player.reverse.saturating_sub(1);
         player.break_ladder = player.break_ladder.saturating_sub(1);
+        player.shield = player.shield.saturating_sub(1);
+        player.trap_shield = player.trap_shield.saturating_sub(1);
         player.charm = player.charm.saturating_sub(1);
         player.heavy = player.heavy.saturating_sub(1);
         if player.reverse == 0 {
@@ -1624,6 +1644,10 @@ impl Room {
                     self.version += 1;
                     self.gameplay_version = self.version;
                     return;
+                }
+                if self.item_at_cap(r.player, &r.item) {
+                    self.note(format!("{} membuang item", self.players[r.player].profile.nickname));
+                    continue;
                 }
                 if self.settings.tactical_inventory && self.players[r.player].bot {
                     if ["break-ladders", "reverse-dice", "heavy-dice"].contains(&r.item.as_str()) {
@@ -1682,6 +1706,39 @@ impl Room {
         else if !self.settings.bomb_landing && self.bombs.contains_key(&p) { Some("petak sudah berisi bom") }
         else { None }
     }
+    fn item_at_cap(&self, i: usize, item: &str) -> bool {
+        let p = &self.players[i];
+        match item {
+            "friendly-fire" => self.friendly_fire >= 16,
+            "shield" => p.shield >= 2,
+            "shield-trap" => p.trap_shield >= 2,
+            "break-ladders" => p.break_ladder >= 2,
+            "reverse-dice" => p.reverse >= 2,
+            "lucky-charm" => p.charm >= 2,
+            "heavy-dice" => p.heavy >= 1,
+            "double-dice" => if self.current == i && !self.acted {
+                p.extra >= 2
+            } else {
+                p.extra_next >= 2
+            },
+            "freeze" => p.freeze >= 2,
+            // Anchor already lasts until its owner's next personal turn.
+            // A duplicate in the same validity period cannot extend it.
+            "anchor" => p.anchor && p.anchor_birth == p.turns,
+            _ => false,
+        }
+    }
+    fn inventory_use_problem(&self, i: usize, item: &str) -> Option<String> {
+        if self.item_at_cap(i, item) {
+            return Some("Efek sudah mencapai batas maksimum. Item tetap tersimpan.".into());
+        }
+        if item == "land-mine" {
+            if let Some(reason) = self.mine_placement_problem(i) {
+                return Some(format!("Petak tidak valid: {reason}. Land Mine tetap tersimpan."));
+            }
+        }
+        None
+    }
     fn ladder_foot_hint(&self, position: u8) -> &'static str {
         if self.map.ladders.contains_key(&position) { " · kaki tangga: hanya kena jika gagal naik" } else { "" }
     }
@@ -1696,6 +1753,11 @@ impl Room {
         }
         if p.kind != "reward" || !["use", "keep", "discard"].contains(&choice) {
             return Err("Pilihan reward salah".into());
+        }
+        // A blind gift is still sealed on an invalid attempt. Do not mutate
+        // pending state, announce the item publicly, or consume inventory.
+        if choice == "use" && self.item_at_cap(i, &p.item) {
+            return Err("Efek sudah mencapai batas maksimum. Hadiah tetap tersedia; pilih Keep atau Discard.".into());
         }
         let before = self.version;
         self.pending = None;
@@ -1753,9 +1815,9 @@ impl Room {
     fn effect_detail(&self, i: usize, item: &str) -> String {
         let p = &self.players[i];
         match item {
-            "shield" => format!("Perlindungan ular aktif · {} personal turn", p.shield),
+            "shield" => format!("Perlindungan ular aktif · {} charge", p.shield),
             "shield-trap" => format!(
-                "Perlindungan jebakan aktif · {} personal turn",
+                "Perlindungan jebakan aktif · {} charge",
                 p.trap_shield
             ),
             "gravity" | "teleport" | "swap-place" | "dash" => {
@@ -1788,10 +1850,8 @@ impl Room {
         {
             return Err("Inventory tidak bisa digunakan saat ini".into());
         }
-        if self.players[i].inventory[slot] == "land-mine" {
-            if let Some(reason) = self.mine_placement_problem(i) {
-                return Err(format!("Petak tidak valid: {reason}. Land Mine tetap tersimpan."));
-            }
+        if let Some(problem) = self.inventory_use_problem(i, &self.players[i].inventory[slot]) {
+            return Err(problem);
         }
         let before = self.version;
         self.action_count += 1;
@@ -1830,6 +1890,9 @@ impl Room {
             self.defer_mine(i);
             return;
         }
+        if self.item_at_cap(i, item) {
+            return;
+        }
         self.players[i].used += 1;
         if item == "double-dice" {
             // Eligibility depends on the recipient's actual turn and first
@@ -1838,14 +1901,14 @@ impl Room {
             // if a bonus remains), or outside the owner's turn, defer it.
             if self.current == i && !self.acted {
                 let first = self.players[i].extra == 0;
-                self.players[i].extra = self.players[i].extra.saturating_add(1).min(8);
+                self.players[i].extra = self.players[i].extra.saturating_add(1).min(2);
                 if first {
                     self.effect_note(i, "double-dice", "notice", DOUBLE_DICE_ACTIVATION.into());
                 } else {
                     self.note(format!("{} menambah Double Dice untuk giliran ini", self.players[i].profile.nickname));
                 }
             } else {
-                self.players[i].extra_next = self.players[i].extra_next.saturating_add(1).min(8);
+                self.players[i].extra_next = self.players[i].extra_next.saturating_add(1).min(2);
                 self.note(format!(
                     "{} menyiapkan Double Dice untuk giliran berikutnya",
                     self.players[i].profile.nickname
@@ -1885,20 +1948,10 @@ impl Room {
         match item {
             "friendly-fire" => self.friendly_fire = self.friendly_fire.max(rng(5, 16)),
             "shield" => {
-                self.players[i].shield = self.players[i].shield.max(rng(1, 2));
-                self.players[i].shield_birth = if self.current == i && self.acted {
-                    Some(self.turn)
-                } else {
-                    None
-                };
+                self.players[i].shield = self.players[i].shield.saturating_add(rng(1, 2)).min(2);
             }
             "shield-trap" => {
-                self.players[i].trap_shield = self.players[i].trap_shield.max(rng(1, 2));
-                self.players[i].trap_birth = if self.current == i && self.acted {
-                    Some(self.turn)
-                } else {
-                    None
-                };
+                self.players[i].trap_shield = self.players[i].trap_shield.saturating_add(rng(1, 2)).min(2);
             }
             "swap-place" => {
                 let targets: Vec<usize> = (0..self.players.len())
@@ -2025,7 +2078,7 @@ impl Room {
         if choice == "trap" {
             let p = self.players[i].position;
             if p == 0 || p == 100 || self.freeze_traps.contains_key(&p) {
-                self.players[i].freeze = self.players[i].freeze.saturating_add(1);
+                self.players[i].freeze = self.players[i].freeze.saturating_add(1).min(2);
                 self.note("Freeze Trap: posisi tidak sah; Self Freeze".into())
             } else {
                 self.freeze_traps.insert(
@@ -2040,7 +2093,7 @@ impl Room {
                 self.note(format!("Freeze Trap dipasang di {p}{}", self.ladder_foot_hint(p)));
             }
         } else {
-            self.players[i].freeze = self.players[i].freeze.saturating_add(1);
+            self.players[i].freeze = self.players[i].freeze.saturating_add(1).min(2);
             self.note("Self Freeze: giliran pribadi berikutnya dilewati".into());
         }
     }
@@ -2232,7 +2285,7 @@ impl Room {
                 if let Some(s) = self.players[i]
                     .inventory
                     .iter()
-                    .position(|x| helpful.contains(&x.as_str()) && (x != "land-mine" || self.mine_placement_problem(i).is_none()))
+                    .position(|x| helpful.contains(&x.as_str()) && self.inventory_use_problem(i, x).is_none())
                 {
                     let _ = self.use_inventory(i, s);
                     return;
@@ -2398,7 +2451,12 @@ mod tests {
                 "{item}"
             );
             let timing = notice.motion.unwrap();
-            assert_eq!(timing.duration_ms, EFFECT_NOTICE_MS, "{item}");
+            let expected = if INSTANT_NOTICE_ITEMS.contains(&item) {
+                INSTANT_EFFECT_NOTICE_MS
+            } else {
+                EFFECT_NOTICE_MS
+            };
+            assert_eq!(timing.duration_ms, expected, "{item}");
             for move_frame in frames.iter().filter(|f| f.movement.is_some()) {
                 assert!(
                     move_frame.motion.unwrap().start_at_ms
@@ -2539,7 +2597,8 @@ mod tests {
         r.friendly_fire = 4;
         let before_turn = r.turn;
         r.end_turn();
-        assert_eq!(r.players[i].shield, 1);
+        // A turn without a completed roll does not spend a protection charge.
+        assert_eq!(r.players[i].shield, 2);
         // The other player loses an opportunity to Freeze, consuming a
         // second global turn. Friendly Fire follows the real turn counter.
         assert_eq!(r.players[j].freeze, 0);
@@ -2791,6 +2850,191 @@ mod tests {
             assert_eq!(r.players[i].break_ladder,1);
             r.apply_item(i,"cleanse",None);
             assert_eq!(r.players[i].break_ladder,0);
+        }
+    }
+    #[test]
+    fn protection_charges_spend_once_on_roll_or_independent_block() {
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        let i = r.current; let j = (i + 1) % 2;
+        let owner = r.players[j].id.clone();
+        let arm = |r: &mut Room, p| {
+            r.bombs.insert(p, Trap { owner_id: owner.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+            r.freeze_traps.insert(p, Trap { owner_id: owner.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+        };
+        r.map.snakes.insert(40, 20);
+        r.players[i].shield = 2;
+        r.players[i].trap_shield = 2;
+        r.players[i].position = 30;
+        r.move_to(i, 32, "Dash");
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), (2, 2));
+        // A snake, bomb and freeze trap overlap on the independent landing.
+        // The trap shield covers both traps but loses only one charge.
+        arm(&mut r, 40);
+        r.move_to(i, 40, "Teleport");
+        assert_eq!(r.players[i].position, 40);
+        assert_eq!(r.players[i].freeze, 0);
+        assert!(!r.bombs.contains_key(&40) && !r.freeze_traps.contains_key(&40));
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), (1, 1));
+        // Normal roll (even with no target or an overshoot) spends one.
+        r.players[i].position = 99;
+        r.roll_inner(i, Some(3)); discard_incidental_rewards(&mut r);
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), (0, 0));
+
+        // Actual dice-driven blocks do not spend twice, and bonus rolls are
+        // separate rolls even when in the same personal turn.
+        r.end_turn(); assert_eq!(r.current, i);
+        r.players[i].position = 39;
+        r.players[i].shield = 2; r.players[i].trap_shield = 2;
+        r.players[i].extra = 1;
+        arm(&mut r, 40);
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.current, i);
+        assert_eq!(r.players[i].position, 40);
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), (1, 1));
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), (0, 0));
+        // Fresh rewards applied after the roll must never lose the charge
+        // retroactively at end_turn or on another player's frozen turn.
+        r.end_turn(); assert_eq!(r.current, i);
+        r.acted = true;
+        r.apply_item(i, "shield", None);
+        r.apply_item(i, "shield-trap", None);
+        let fresh = (r.players[i].shield, r.players[i].trap_shield);
+        assert!(fresh.0 > 0 && fresh.1 > 0);
+        r.players[i].freeze = 1;
+        r.end_turn(); r.end_turn();
+        assert_ne!(r.current, i);
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), fresh);
+    }
+    #[test]
+    fn swap_spends_only_protections_that_actually_block_individually() {
+        let mut r = room(true, false); clear_timing_fixture(&mut r);
+        let i = r.current; let j = (i + 1) % 2;
+        r.map.snakes.insert(40, 20);
+        r.bombs.insert(30, Trap { owner_id: r.players[i].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+        r.players[i].position = 30; r.players[j].position = 40;
+        for player in &mut r.players {
+            player.shield = 2; player.trap_shield = 2;
+        }
+        r.apply_item(i, "swap-place", None);
+        assert_eq!((r.players[i].position, r.players[j].position), (40, 30));
+        assert_eq!((r.players[i].shield, r.players[i].trap_shield), (1, 2));
+        assert_eq!((r.players[j].shield, r.players[j].trap_shield), (2, 1));
+    }
+    #[test]
+    fn protection_refresh_from_one_guarantees_two_charges() {
+        let mut r=room(true,false);
+        let i=r.current;
+        r.players[i].shield=1;
+        r.players[i].trap_shield=1;
+        r.apply_item(i,"shield",None);
+        r.apply_item(i,"shield-trap",None);
+        assert_eq!(r.players[i].shield,2);
+        assert_eq!(r.players[i].trap_shield,2);
+    }
+    #[test]
+    fn capped_inventory_and_gift_retain_items_and_privacy() {
+        let mut r = room(true, false); clear_timing_fixture(&mut r);
+        let i = r.current; let j = (i + 1) % 2;
+        let owner = r.players[i].id.clone(); let other = r.players[j].id.clone();
+        r.players[i].reverse = 2;
+        r.players[i].inventory = vec!["reverse-dice".into(), "shield".into()];
+        let before = (r.version, r.action_count, r.players[i].used);
+        let info = r.snapshot_for(&owner);
+        assert!(info["inventoryUseProblems"][0].as_str().unwrap().contains("batas maksimum"));
+        assert!(info["inventoryUseProblems"][1].is_null());
+        assert!(r.snapshot_for(&other).get("inventoryUseProblems").is_none());
+        assert!(r.use_inventory(i, 0).unwrap_err().contains("tetap tersimpan"));
+        assert_eq!(before, (r.version, r.action_count, r.players[i].used));
+        assert_eq!(r.players[i].inventory, vec!["reverse-dice", "shield"]);
+        r.queue.push_back(Reward{player:i,item:"reverse-dice".into(),source:"Board".into(),number:1});
+        r.phase = "resolving".into(); r.process_queue();
+        let before = r.version;
+        let err = r.decide(i, "use").unwrap_err();
+        assert!(err.contains("tetap tersedia"));
+        assert!(!err.contains("Reverse") && !err.contains("reverse"));
+        assert_eq!(r.version, before);
+        assert!(r.pending.is_some());
+        assert!(r.snapshot_for(&owner)["pending"]["item"].is_null());
+        assert!(r.snapshot_for(&other)["pending"]["item"].is_null());
+        let kept = r.decide(i, "keep").unwrap();
+        assert_eq!(kept.item, "sealed"); assert_eq!(r.players[i].inventory.len(), 3);
+        // A repeated status can refresh from a partially spent charge.
+        r.players[i].reverse = 1;
+        r.use_inventory(i, 0).unwrap();
+        assert_eq!(r.players[i].reverse, 2);
+
+        // The automatic non-tactical reward route skips a saturated item once
+        // rather than looping or consuming a use; tactical blind timeout uses
+        // its original keep-or-discard decision instead.
+        r.settings.tactical_inventory = false;
+        let used = r.players[i].used;
+        r.queue.push_back(Reward{player:i,item:"reverse-dice".into(),source:"Lucky".into(),number:2});
+        r.phase = "resolving".into(); r.process_queue();
+        assert!(r.queue.is_empty() && r.pending.is_none());
+        assert_eq!(r.players[i].used, used);
+    }
+    #[test]
+    fn stacking_caps_are_enforced_and_double_budget_is_per_personal_turn() {
+        let mut r = room(true, false); clear_timing_fixture(&mut r);
+        let i = r.current;
+        r.players[i].inventory = vec!["double-dice".into(); 3];
+        r.use_inventory(i,0).unwrap();r.use_inventory(i,0).unwrap();
+        assert_eq!(r.players[i].extra, 2);
+        assert!(r.use_inventory(i,0).is_err()); assert_eq!(r.players[i].inventory.len(),1);
+        r.players[i].position = 40;
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        // After the first normal roll, only the next playable turn budget can
+        // be filled. It never adds a fourth roll to this personal turn.
+        r.use_inventory(i,0).unwrap();
+        r.players[i].inventory = vec!["double-dice".into(); 2];
+        r.use_inventory(i,0).unwrap();
+        assert_eq!(r.players[i].extra_next,2); assert_eq!(r.players[i].extra,1);
+        assert!(r.use_inventory(i,0).is_err());
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[i].rolls,3); assert_ne!(r.current,i);
+        r.end_turn(); assert_eq!(r.current,i); assert_eq!(r.players[i].extra,2);
+        assert!(r.use_inventory(i,0).is_err());
+        r.players[i].shield=2; r.players[i].trap_shield=2; r.players[i].reverse=2;
+        r.players[i].break_ladder=2; r.players[i].charm=2; r.players[i].heavy=1;
+        r.players[i].freeze=2; r.friendly_fire=16;
+        r.players[i].anchor=true; r.players[i].anchor_birth=r.players[i].turns;
+        let used = r.players[i].used;
+        for item in ["shield","shield-trap","reverse-dice","break-ladders","lucky-charm",
+            "heavy-dice","freeze","friendly-fire","anchor","double-dice"] {
+            assert!(r.item_at_cap(i,item), "{item}");
+            r.apply_item(i,item,Some("self"));
+            assert_eq!(r.players[i].used,used);
+        }
+        // A third mandatory freeze never queues a third skip, including a
+        // trap landing when not voluntarily using an item.
+        r.players[i].trap_shield = 0;
+        r.players[i].position = 44;
+        r.freeze_traps.insert(45, Trap { owner_id: r.players[i].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+        r.move_to(i,45,"Dash");
+        assert_eq!(r.players[i].freeze,2); assert!(!r.freeze_traps.contains_key(&45));
+        r.resolve_freeze(i,"self"); assert_eq!(r.players[i].freeze,2);
+    }
+    #[test]
+    fn friendly_fire_collision_cue_matches_contact_and_victim_movement() {
+        for tempo in [Tempo::Fast, Tempo::Normal, Tempo::Relaxed] {
+            let mut r = room(true,false); clear_timing_fixture(&mut r); r.settings.tempo = tempo;
+            let i = r.current; let j = (i + 1) % 2;
+            r.friendly_fire = 5; r.players[i].position = 32; r.players[j].position = 34;
+            r.move_to(i,34,"dice");
+            let timed: Vec<_> = r.recent_frames.iter().filter(|f|f.motion.is_some()).collect();
+            let [walk,cue,victim] = timed.as_slice() else {panic!("unexpected motion")};
+            let w=walk.motion.unwrap(); let c=cue.motion.unwrap(); let v=victim.motion.unwrap();
+            assert_eq!(w.settle_ms,DICE_PORTAL_CONTACT_MS);
+            assert_eq!(c.start_at_ms,w.start_at_ms+w.duration_ms+DICE_PORTAL_CONTACT_MS);
+            assert_eq!(c.duration_ms,0); assert_eq!(v.start_at_ms,c.start_at_ms);
+            let marker=cue.effect_cue.as_ref().unwrap();
+            assert_eq!(marker.player_id,r.players[j].id);assert_eq!(marker.item,"friendly-fire");
+            assert_eq!(marker.origin,"collision");assert_eq!(marker.position,34);
+            assert_eq!(victim.movement.as_ref().unwrap().player_id,r.players[j].id);
+            assert_eq!(r.players[j].position,0);assert_eq!(r.players[i].position,34);
         }
     }
     #[test]
@@ -3241,8 +3485,9 @@ mod tests {
             // Landing on protected portal: the effect itself waits for the beat.
             r.players[i].position=45;r.players[i].shield=1;r.map.snakes.insert(40,20);
             r.move_to(i,40,"Teleport");
-            let last=r.recent_frames.back().unwrap();let notice=last.motion.unwrap();
-            assert!(last.text.contains("memblokir"));
+            let last=r.recent_frames.iter().rev().find(|f|f.text.contains("memblokir")).unwrap();let notice=last.motion.unwrap();
+            assert_eq!(r.players[i].shield, 0);
+            assert_eq!(r.recent_frames.back().unwrap().effect_state.as_ref().unwrap()["players"][i]["shield"], 0);
             let teleport=r.recent_frames.iter().rev().find(|f|f.movement.as_ref().is_some_and(|m|m.source=="Teleport")).unwrap().motion.unwrap();
             assert_eq!(teleport.settle_ms,CHAIN_LANDING_PAUSE_MS);
             assert_eq!(notice.start_at_ms-teleport.start_at_ms-teleport.duration_ms,CHAIN_LANDING_PAUSE_MS);

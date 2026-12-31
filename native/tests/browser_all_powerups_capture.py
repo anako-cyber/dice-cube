@@ -37,7 +37,8 @@ def wait(page,expr,timeout=12000):
         page.wait_for_timeout(20)
     raise AssertionError(expr)
 
-def notice(item, *, actor=0, text=None, duration=1250, origin="notice", pos=None,**change):
+def notice(item, *, actor=0, text=None, duration=None, origin="notice", pos=None,**change):
+    if duration is None:duration=520 if origin=="notice" and item in ("friendly-fire","swap-place","teleport","gravity","dash","cleanse") else 1250
     result={"type":"notice","item":item,"actor":actor,"text":text or NAMES[actor]+" menggunakan "+item,
             "duration":duration,"origin":origin,**change}
     if pos is not None:result["pos"]=pos
@@ -56,7 +57,7 @@ def scene(key,item,title,desc,positions=(32,46,55,64,74,85),effects=None,
           board=None,events=(),checks=(),capture=None):
     extra=[]
     for e in events:
-        if e['type']=='notice' and e.get('origin')!='blocked' and not (e['item']=='land-mine' and e.get('origin')=='trap') and not (e['item']=='freeze' and 'kehilangan' in e.get('text','')):
+        if e['type']=='notice' and e.get('origin') not in ('blocked','collision') and not (e['item']=='land-mine' and e.get('origin')=='trap') and not (e['item']=='freeze' and 'kehilangan' in e.get('text','')):
             extra.append('accent:'+e['item'])
         if e['type']=='move' and e.get('source') in ('Gravity','Dash','Swap','Teleport','Friendly Fire'):
             extra.append('trail:'+{'Gravity':'gravity','Dash':'dash','Swap':'swap-place','Teleport':'teleport','Friendly Fire':'friendly-fire'}[e['source']])
@@ -74,9 +75,9 @@ def make_scenes():
       scene("01-friendly-fire","friendly-fire","Friendly Fire","Global aktif; Bima kembali ke podium.",
         positions=(32,34,55,64,74,85),
         events=[notice("friendly-fire",globalPower=5),move(0,32,34,duration=620),
-                notice("friendly-fire",actor=1,text="Friendly Fire aktif pada Bima"),
+                notice("friendly-fire",actor=1,text="Friendly Fire aktif pada Bima",origin="collision",duration=0),
                 move(1,34,0,"Friendly Fire",740)],
-        checks=["transfer:friendly-fire","badge:0:friendly-fire","move:1:Friendly Fire","pos:1:0"],capture="move:1:Friendly Fire"),
+        checks=["banner:friendly-fire","collision:friendly-fire","badge:0:friendly-fire","move:1:Friendly Fire","pos:1:0"],capture="move:1:Friendly Fire"),
       scene("02-shield","shield","Shield","Ular tertahan; efek pecah melekat pada Ayu.",
         positions=(52,46,55,64,74,85),
         events=[notice("shield",effects=patch(0,shield=1)),
@@ -87,12 +88,12 @@ def make_scenes():
       scene("03-shield-trap-bom","shield-trap","Shield Trap: bom","Bom habis, avatar tetap di petak 52.",
         positions=(50,46,55,64,74,85),board={"bombs":{"52":mine(1)}},
         events=[notice("shield-trap",effects=patch(0,trapShield=2)),move(0,50,52,duration=620),
-                notice("shield-trap",text="Shield Trap memblokir Land Mine",origin="blocked",board={"bombs":{}})],
-        checks=["transfer:shield-trap","badge:0:shield-trap","impact:shield-trap","pos:0:52","absent:bomb:52"],capture="impact:shield-trap"),
+                notice("shield-trap",text="Shield Trap memblokir Land Mine",origin="blocked",board={"bombs":{}}),log("Shield Trap: tersisa 1 charge",effects=patch(0,trapShield=1))],
+        checks=["transfer:shield-trap","badge:0:shield-trap","impact:shield-trap","pos:0:52","absent:bomb:52","count:0:shield-trap:1"],capture="impact:shield-trap"),
       scene("04-shield-trap-freeze","shield-trap","Shield Trap: freeze","Freeze Trap habis; Ayu tidak membeku.",
         positions=(50,46,55,64,74,85),effects=patch(0,trapShield=1),board={"freezeTraps":{"52":mine(1)}},
-        events=[move(0,50,52,duration=620),notice("shield-trap",text="Shield Trap memblokir Freeze Trap",origin="blocked",board={"freezeTraps":{}})],
-        checks=["impact:shield-trap","pos:0:52","absent:freeze:52","no-badge:0:freeze"],capture="impact:shield-trap"),
+        events=[move(0,50,52,duration=620),notice("shield-trap",text="Shield Trap memblokir Freeze Trap",origin="blocked",board={"freezeTraps":{}}),log("Shield Trap habis",effects=patch(0,trapShield=0))],
+        checks=["impact:shield-trap","pos:0:52","absent:freeze:52","no-badge:0:freeze","fade:shield-trap"],capture="impact:shield-trap"),
       scene("05-swap-place","swap-place","Swap Place","Ayu dan Bima bertukar petak serentak.",
         events=[notice("swap-place"),move(0,32,46,"Swap",750,pair=True),move(1,46,32,"Swap",750)],
         checks=["notice:Swap Place","move:0:Swap","move:1:Swap","pos:0:46","pos:1:32","swap-together"],capture="swap-together"),
@@ -128,12 +129,12 @@ def make_scenes():
       scene("11-reverse-dice","reverse-dice","Reverse Dice","Dua roll mundur, satu notif aktivasi.",
         events=[log("Ayu menyiapkan Reverse Dice untuk roll berikutnya",effects=patch(0,reverse=2)),
                 notice("reverse-dice",text="Reverse Dice aktif · Ayu"),move(0,32,28,duration=850,effects=patch(0,reverse=1)),move(0,28,25,duration=650,effects=patch(0,reverse=0))],
-        checks=["transfer:reverse-dice","badge:0:reverse-dice","move:0:dice","pos:0:25","fade:reverse-dice"],capture="move:0:dice"),
+        checks=["refresh:reverse-dice","badge:0:reverse-dice","move:0:dice","pos:0:25","fade:reverse-dice"],capture="move:0:dice"),
       scene("12-double-dice","double-dice","Double Dice","Bonus tersimpan; aktif di giliran berikutnya.",
         events=[log("Ayu menyiapkan Double Dice untuk giliran berikutnya",effects=patch(0,extraNext=1)),log("Giliran pribadi berikutnya"),
                 notice("double-dice",text="Double Dice: kesempatan roll ekstra aktif",effects=patch(0,extraNext=0,extra=1)),
                 move(0,32,34,duration=620,effects=patch(0,extra=0)),log("Roll tambahan Double Dice tersedia"),move(0,34,36,duration=620)],
-        checks=["transfer:double-dice","badge:0:double-dice","pending-extra","active-extra","fade:double-dice","pos:0:36"],capture="pending-extra"),
+        checks=["refresh:double-dice","badge:0:double-dice","pending-extra","active-extra","fade:double-dice","pos:0:36"],capture="pending-extra"),
       scene("13-land-mine","land-mine","Land Mine: pasang dan kena","Bom redup, menyala, meledak kecil di petak, korban mundur 10.",
         positions=(52,50,55,64,74,85),
         events=[notice("land-mine"),log("Land Mine di 52, durability 1 (belum armed)",board={"bombs":{"52":mine(0,False)}}),
@@ -157,11 +158,11 @@ def make_scenes():
         events=[log("Ayu menyiapkan Heavy Dice untuk roll berikutnya",effects=patch(0,heavy=1)),
                 notice("heavy-dice",text="Heavy Dice aktif · Ayu"),
                 move(0,32,34,duration=620,effects=patch(0,heavy=0))],
-        checks=["transfer:heavy-dice","badge:0:heavy-dice","move:0:dice","fade:heavy-dice"],capture="badge:0:heavy-dice"),
+        checks=["refresh:heavy-dice","badge:0:heavy-dice","move:0:dice","fade:heavy-dice"],capture="badge:0:heavy-dice"),
       scene("18-cleanse","cleanse","Cleanse","Reverse, Heavy dan Freeze dibersihkan.",
         effects=patch(0,reverse=2,heavy=1,freeze=1),
         events=[notice("cleanse",effects=patch(0,reverse=0,heavy=0,freeze=0))],
-        checks=["transfer:cleanse","attachment:cleanse","fade:reverse-dice","fade:heavy-dice","fade:freeze"],capture="attachment:cleanse"),
+        checks=["accent:cleanse","fade:reverse-dice","fade:heavy-dice","fade:freeze"],capture="accent:cleanse"),
       scene("19-mystery-box","gift","Mystery Box: hadiah","Hadiah bergerak dari petak 34 ke avatar Ayu.",
         board={"boxes":[34]},events=[move(0,32,34,duration=620),
                 notice("gift",text="Ayu memperoleh Board Mystery Box",origin="gift",board={"boxes":[]})],
@@ -208,7 +209,7 @@ INIT_JS = """()=>{
    if(e.type==='move'){if(p.position!==e.frm)throw Error('Invalid fixture position '+scene.key+': '+p.position+' vs '+e.frm);p.position=e.to;move={playerId:id,from:e.frm,to:e.to,source:e.source};text=p.profile.nickname+': '+e.frm+' → '+e.to+' ('+e.source+')';}
    let start=at;if(sameStart!==null){start=sameStart;sameStart=null}
    if(e.pair)sameStart=start;
-   const motion=(e.duration||e.type==='notice'&&e.item==='land-mine'&&e.origin==='trap')?{startAtMs:start,durationMs:e.duration,settleMs:move?(e.settle??340):0}:null;
+   const motion=(e.duration||e.type==='notice'&&(e.item==='land-mine'&&e.origin==='trap'||e.origin==='collision'))?{startAtMs:start,durationMs:e.duration,settleMs:move?(e.settle??340):0}:null;
    frames.push({seq:seq++,turn:n.turn,currentId:id,rollNumber:n.rollNumber,text,movement:move,motion,effectState:effects(),...(e.board?{boardItems:{boxes:n.boxes,bombs:n.bombs,freezeTraps:n.freezeTraps}}:{}),...(e.type==='notice'?{effectCue:{playerId:id,item:e.item,position,origin:e.origin}}:{})});
    at=Math.max(at,start+e.duration+(move?(e.settle??340):0));
   }
@@ -220,6 +221,9 @@ INIT_JS = """()=>{
   const r=boardCache.get($('game-board')),a=new Set(),board=$('game-board').getBoundingClientRect(),nodes=[...r.tokens.values()].map(t=>t.el),note=$('motion-notice');
   if(!note.classList.contains('hidden'))a.add('notice:'+note.querySelector('b')?.textContent);
   if(document.querySelector('.mine-burst'))a.add('burst:land-mine');
+  if(document.querySelector('.friendly-fire-contact'))a.add('collision:friendly-fire');
+  if(!$('ff').classList.contains('hidden'))a.add('banner:friendly-fire');
+  for(const e of document.querySelectorAll('[data-refreshed]'))a.add('refresh:'+e.dataset.refreshed);
   for(const e of document.querySelectorAll('.effect-transfer'))a.add('transfer:'+e.dataset.item);
   for(const e of document.querySelectorAll('.effect-attachment'))a.add('attachment:'+e.dataset.item);
   for(const e of document.querySelectorAll('.power-accent'))a.add('accent:'+e.dataset.item);
@@ -230,7 +234,7 @@ INIT_JS = """()=>{
    const token=r.tokens.get(id).el;const p=r.visual.get(id);
    if(!r.running)a.add('pos:'+i+':'+p);
    if(token.dataset.motionSource)a.add('move:'+i+':'+token.dataset.motionSource);
-   for(const b of token.querySelectorAll('.pawn-effect-badge:not(.visual-fading)'))a.add('badge:'+i+':'+b.dataset.effect);
+   for(const b of token.querySelectorAll('.pawn-effect-badge:not(.visual-fading)')){a.add('badge:'+i+':'+b.dataset.effect);a.add('count:'+i+':'+b.dataset.effect+':'+b.dataset.remaining)}
    if(!token.querySelector('.pawn-effect-badge[data-effect="freeze"]:not(.visual-fading)'))a.add('no-badge:'+i+':freeze');
   }
   for(const item of document.querySelectorAll('#game-board .board-item[data-armed]')){

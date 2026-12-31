@@ -87,8 +87,9 @@ with sync_playwright() as pw:
             # Activation is a single event, followed by the available extra
             # roll log with NO duplicate map notification.
             p.evaluate("""()=>{const n=structuredClone(state);n.players[0].extra=1;n.players[0].extraNext=0;inject([{text:'Double Dice: kesempatan roll ekstra aktif',d:1250,frame:{effectCue:{playerId:actor,item:'double-dice',position:13,origin:'notice'},effectState:fixtureStatus(n)}},{text:'Roll tambahan Double Dice tersedia',d:0,frame:{motion:null,effectState:fixtureStatus(n)}}],n=>{n.players[0].extra=1;n.players[0].extraNext=0})}""")
-            wait(p,"!!document.querySelector('.effect-transfer[data-item=double-dice]')")
-            wait(p,"!!document.querySelector('.motion-token .effect-attachment[data-item=double-dice]')")
+            wait(p,"!!document.querySelector('.pawn-effect-badge[data-refreshed=double-dice]')")
+            assert not p.locator('.effect-transfer[data-item=double-dice]').count()
+            wait(p,"!!document.querySelector('.motion-token .power-accent.in-badge[data-item=double-dice]')")
             wait(p,"!boardCache.get($('game-board')).running")
             assert p.locator('#motion-notice').is_hidden()
             assert p.evaluate("!!document.querySelector('.motion-token [data-effect=double-dice][data-pending=false]')")

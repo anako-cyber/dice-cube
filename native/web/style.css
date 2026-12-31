@@ -1302,3 +1302,6 @@ body.in-room .motion-notice.reward-use-private{max-width:min(74%,190px);gap:5px;
 /* Reserve a newly acquired private status's real slot until the second glyph lands. */
 .pawn-effect-badge.reward-receipt-badge-pending{visibility:hidden!important}
 .reward-receipt-flight.reward-use-badge-flight{pointer-events:none}
+
+/* V15: small impact follows the victim, never a duplicate notification flight. */
+.friendly-fire-contact{position:absolute;left:50%;top:50%;font-size:clamp(10px,2.4vw,16px);line-height:1;pointer-events:none;z-index:5;transform:translate(-50%,-50%);filter:drop-shadow(0 0 2px #fdb453)}

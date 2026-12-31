@@ -3,8 +3,8 @@ const $=id=>document.getElementById(id);
 const E=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
 const names={
  'friendly-fire':['🔥','Friendly Fire','Global 5–16 turn: mendarat dari roll pada pemain lain mengirim mereka ke 0.'],
- 'shield':['🛡️','Shield','Lindungi dari ular selama 1–2 personal turn. Bukan bom atau Friendly Fire.'],
- 'shield-trap':['⚙️','Shield Trap','Lindungi dari Land Mine dan Freeze Trap selama 1–2 personal turn.'],
+ 'shield':['🛡️','Shield','Lindungi dari ular: 1–2 charge. Berkurang setiap roll atau saat efek gerak terpisah menahan ular.'],
+ 'shield-trap':['⚙️','Shield Trap','Lindungi dari Land Mine dan Freeze Trap: 1–2 charge. Berkurang setiap roll atau saat efek gerak terpisah menahan trap.'],
  'swap-place':['🔀','Swap Place','Tukar posisi dengan target acak yang sah. Peluang arah mengikuti petak: bawah cenderung maju, atas mundur. Winner dan Anchor tidak dipilih.'],
  'teleport':['🌀','Teleport','Maju maksimal 30 atau mundur maksimal 50; tujuan maksimum 90. Peluang arah mengikuti posisi.'],
  'freeze':['🧊','Freeze','50:50 acak setelah dipakai: Self Freeze (skip giliran pribadi berikutnya) atau pasang Freeze Trap. Jika petak tidak sah, Self Freeze. Di kaki tangga, trap hanya kena jika pemain gagal naik.'],
@@ -126,7 +126,7 @@ function closeRoomDrawers(){document.body.classList.remove(...ROOM_DRAWERS);sync
 function toggleRoomDrawer(name,force=false){
  const cls='drawer-'+name,opening=force||!document.body.classList.contains(cls);
  if(!ROOM_DRAWERS.includes(cls))return;
- closeRoomDrawers();if(opening)document.body.classList.add(cls);
+ closeRoomDrawers();if(opening){document.body.classList.add(cls);if(name==='inventory'&&!gameMotionReduced())for(const [i,slot] of [...$('inventory-slots').children].entries()){slot.animate([{opacity:0,transform:'translateY(5px)'},{opacity:1,transform:'none'}],{duration:180,delay:i*35,easing:'ease-out',fill:'backwards'})}}
  syncDrawerButtons();
 }
 function syncLobbyDock(active,lobby){
@@ -202,7 +202,7 @@ function hardcoreAvatar(p,locked){const wrap=E('span','hardcore-avatar'+(locked?
 function pawnName(p,locked=false){const name=E('span','pawn-name'+(locked?' pawn-name-locked':''),p.nickname||'Player');name.title=(p.nickname||'Player')+(locked?' · Hardcore terkunci':'');name.setAttribute('aria-label',name.title);name.style.setProperty('--pawn-color',p.color);return name}
 const EFFECT_BADGES=[
  ['freeze','freeze','giliran pribadi berikutnya terlewati'],['reverse','reverse-dice','roll'],['breakLadder','break-ladders','roll'],
- ['heavy','heavy-dice','roll'],['shield','shield','giliran pemilik'],['trapShield','shield-trap','giliran pemilik'],
+ ['heavy','heavy-dice','roll'],['shield','shield','charge'],['trapShield','shield-trap','charge'],
  ['anchor','anchor','hingga awal giliran berikutnya'],['charm','lucky-charm','roll'],['extra','double-dice','roll tambahan']
 ];
 function activeEffects(player,global=0){
@@ -259,7 +259,8 @@ function updatePawnEffects(strip,player,global=0){
  if(effects.length>3)desired.add('more');
  for(const old of [...strip.children])if(!desired.has(old.dataset.effect))fadeRemove(old);
  for(const e of shown){let chip=[...strip.children].find(x=>x.dataset.effect===e.id);if(!chip){chip=effectBadge(e);chip.classList.add('pawn-effect-changed');strip.append(chip)}
-  chip.classList.remove('visual-fading','badge-fracture','badge-thaw','badge-tumble','badge-expire-friendly-fire','badge-expire-anchor','badge-expire-lucky-charm');chip.querySelector('.freeze-melt-art')?.remove();chip.removeAttribute('aria-hidden');chip.dataset.pending=String(!!e.pending);chip.dataset.remaining=String(e.count);chip.title=effectDescription(e);chip.setAttribute('aria-label',chip.title);chip.querySelector('.pawn-effect-count').textContent=String(e.count);
+  const changed=chip.dataset.remaining&&Number(chip.dataset.remaining)!==e.count;
+  chip.classList.remove('visual-fading','badge-fracture','badge-thaw','badge-tumble','badge-expire-friendly-fire','badge-expire-anchor','badge-expire-lucky-charm');chip.querySelector('.freeze-melt-art')?.remove();chip.removeAttribute('aria-hidden');chip.dataset.pending=String(!!e.pending);chip.dataset.remaining=String(e.count);chip.title=effectDescription(e);chip.setAttribute('aria-label',chip.title);chip.querySelector('.pawn-effect-count').textContent=String(e.count);if(changed&&!gameMotionReduced()&&!document.hidden)chip.querySelector('.pawn-effect-count').animate([{opacity:.65,transform:'scale(.9)'},{opacity:1,transform:'none'}],{duration:190,easing:'ease-out'});
   // Only an owner's newly acquired delayed badge reserves its visual slot.
   // Existing statuses and the ordinary observer rendering are unaffected.
   const receipt=ownerRewardFlight;
@@ -1004,10 +1005,25 @@ function foregroundCueFlight(record,fly){
  Object.assign(layer.style,{left:bounds.left-box.left+'px',top:bounds.top-box.top+'px',width:bounds.width+'px',height:bounds.height+'px'});
  shell.append(layer);layer.append(fly);return layer;
 }
+const DIRECT_POWER_FX=new Set(['gravity','dash','teleport','swap-place','cleanse']);
+function pulseExistingBadge(record,cue,target,duration,timing){
+ const badge=target?.querySelector('.pawn-effect-badge[data-effect="'+cue.item+'"]:not(.visual-fading)'),icon=badge?.querySelector('.pawn-effect-icon');
+ if(!target)return Promise.resolve();
+ if(!badge){const more=target.querySelector('.pawn-effect-more:not(.visual-fading)');if(more){more.dataset.refreshed=cue.item;return animateOnce(record,more,[{filter:'brightness(1)'},{filter:'brightness(1.4)',offset:.45},{filter:'brightness(1)'}],{duration:Math.min(350,duration),easing:'ease-out'},timing).finally(()=>delete more.dataset.refreshed)}return powerAccent(record,cue,target,duration,timing)}
+ badge.dataset.refreshed=cue.item;const pulse=animateOnce(record,badge,[{filter:'brightness(1)'},{filter:'brightness(1.45)',offset:.4},{filter:'brightness(1)'}],{duration:Math.min(360,duration),easing:'ease-out'},timing);
+ return Promise.all([pulse,powerAccent(record,cue,target,duration,timing,icon)]).finally(()=>delete badge.dataset.refreshed);
+}
 async function transferEffectCue(record,event,notice,duration){
  const cue=event.effectCue;if(!cue||cue.origin==='blocked'||cue.item==='land-mine'||gameMotionReduced()||document.hidden)return;
  if(cue.item==='freeze'&&cue.origin==='notice')return; // expiry or trap placement is not a self-attachment
  const target=cueTarget(record,cue.playerId);if(!target)return;
+ if(cue.item==='friendly-fire'){presentEffectState(record,event.effectState);if(cue.origin==='collision')return;return pulseExistingBadge(record,cue,target,Math.min(360,duration),event.motion)}
+ if(DIRECT_POWER_FX.has(cue.item)){presentEffectState(record,event.effectState);return powerAccent(record,cue,target,Math.min(390,duration),event.motion)}
+ const old=record.presentedEffects?.players?.find(p=>p.id===cue.playerId);
+ if(cue.item!=='gift'&&activeEffects(old,record.presentedEffects?.friendlyFire||0).some(e=>e.id===cue.item)){
+  if(cue.item==='freeze'&&cue.origin==='trap')presentBoardItems(record,event.boardItems);
+  presentEffectState(record,event.effectState);return pulseExistingBadge(record,cue,target,duration,event.motion);
+ }
  const icon=cue.item==='gift'?'🎁':names[cue.item]?.[0];if(!icon)return;
  const generation=record.generation,noticeIcon=notice.querySelector('.motion-notice-icon');
  // Map pickup travels from the actual box on the tile, while Lucky Roll
@@ -1167,9 +1183,10 @@ function publishMotionEvent(record,event){
  }
  if(record.liveTexts?.at(-1)!==text)paintLiveEvents(record,[...(record.liveTexts||[]),text]);
 }
+function renderFriendlyFire(global){const banner=$('ff');if(!banner)return;const active=Number(global)>0,wasActive=!banner.classList.contains('hidden');banner.classList.toggle('hidden',!active);banner.textContent='🔥 Friendly Fire aktif · '+global+' turn tersisa';if(active&&!wasActive&&!gameMotionReduced())banner.animate([{opacity:0,filter:'brightness(1.4)'},{opacity:1,filter:'none'}],{duration:220,easing:'ease-out'})}
 function presentEffectState(record,visual){
  if(!visual)return;
- record.presentedEffects=visual;
+ record.presentedEffects=visual;if(record.layer.parentElement?.id==='game-board')renderFriendlyFire(visual.friendlyFire||0);
  const byId=new Map(visual.players.map(p=>[p.id,p]));
  for(const [id,t] of record.tokens){const p=byId.get(id);updatePawnEffects(t.el.querySelector('.pawn-effects'),p,visual.friendlyFire||0)}
  syncStartTokens(record);
@@ -1205,6 +1222,14 @@ async function runMotion(record){
      presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState);
      const total=Math.min(1250,(event.motion?.durationMs??0)+(following.motion?.durationMs||820));
      showSharedNotice(record,event,total).catch(()=>{});
+    }else if((event.effectCue?.origin==='collision'||event.text?.startsWith('Friendly Fire aktif pada'))&&following?.movement?.source==='Friendly Fire'){
+     const target=cueTarget(record,following.movement.playerId);
+     if(target&&!gameMotionReduced()&&!document.hidden){
+      const fire=E('span','friendly-fire-contact','🔥');fire.setAttribute('aria-hidden','true');target.append(fire);
+      animateOnce(record,fire,[{opacity:.1,transform:'translate(-50%,-50%) scale(.55)'},{opacity:1,transform:'translate(-50%,-50%) scale(1)',offset:.18},{opacity:.85,transform:'translate(-50%,-50%) scale(.9)',offset:.44},{opacity:0,transform:'translate(-50%,-64%) scale(.65)'}],{duration:Math.min(460,following.motion?.durationMs||740),easing:'ease-out'},following.motion).finally(()=>fire.remove());
+     }
+     showSharedNotice(record,event,Math.min(850,following.motion?.durationMs||740)).catch(()=>{});
+     presentEffectState(record,event.effectState);
     }else {await showSharedNotice(record,event);presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState)}
     continue;
    }
@@ -1318,7 +1343,7 @@ function announceMembership(previous,next){
 }
 function applyState(newState){if(!newState)return;if(session&&newState.code!==session.code)return;if(state&&newState.version<state.version)return;const previous=state,changed=!state||state.version!==newState.version||state.matchId!==newState.matchId;state=newState;if(changed){renderRoom();announceMembership(previous,newState)}}
 function sessionStart(data){const adjusted=data.state.players.find(p=>p.id===data.playerId)?.profile.color!==profile.color;if(inviteCode===data.code)clearInviteLink();session={code:data.code,token:data.token,playerId:data.playerId};writeLocal('rung-session',session);state=null;lastChat=-1;applyState(data.state);setTab('play');startLive();toast('Room '+data.code+' siap'+(adjusted?' · Warna pion otomatis disesuaikan':''))}
-function resetSession(){presentedPower=null;clearPendingChat(pendingChat);pendingChat=null;pendingAction=null;busy=false;cancelRewardReceiptTransition();stopLive();closeDiceSettings();const r=boardCache.get($('game-board'));if(r?.layer){cancelMotion(r,false);r.matchId=null}session=null;state=null;hideRewardFeedback();hideMemberNotice();$('leave-dialog').close();$('result-dialog').close();resultShown=null;$('item-dialog').close();inventoryDetail=null;clearAttachment();$('media-dialog').close();$('media-large').removeAttribute('src');writeLocal('rung-session',null);$('reward-dialog').close();lastChat=-1;for(const url of mediaUrls.values())URL.revokeObjectURL(url);mediaUrls.clear();$('chat-feed').replaceChildren();setTab('play');if(inviteCode)checkInvite()}
+function resetSession(){cappedRewardKey=null;presentedPower=null;clearPendingChat(pendingChat);pendingChat=null;pendingAction=null;busy=false;cancelRewardReceiptTransition();stopLive();closeDiceSettings();const r=boardCache.get($('game-board'));if(r?.layer){cancelMotion(r,false);r.matchId=null}session=null;state=null;hideRewardFeedback();hideMemberNotice();$('leave-dialog').close();$('result-dialog').close();resultShown=null;$('item-dialog').close();inventoryDetail=null;clearAttachment();$('media-dialog').close();$('media-large').removeAttribute('src');writeLocal('rung-session',null);$('reward-dialog').close();lastChat=-1;for(const url of mediaUrls.values())URL.revokeObjectURL(url);mediaUrls.clear();$('chat-feed').replaceChildren();setTab('play');if(inviteCode)checkInvite()}
 async function createRoom(){if(entryBusy||$('create').disabled)return;entryBusy=true;$('join').disabled=true;const clear=markButtonBusy($('create'),'Membuat…');try{updateProfile();const m=selectedMap();sessionStart(await api('/api/rooms','POST',{profile:getProfile(),settings:settings(),mapId:m.id,customMap:customMaps.find(x=>x.id===m.id)||null}));}catch(e){toast(e.message,true)}finally{clear();entryBusy=false;$('join').disabled=false}}
 async function joinRoom(fromInvite=false){
  const button=$(fromInvite?'invite-join':'join');if(entryBusy||session||button.disabled)return;
@@ -1351,7 +1376,8 @@ function stopLive(){
 function liveHealthy(){
  return realtime.ready&&realtime.socket?.readyState===WebSocket.OPEN&&performance.now()-realtime.lastPacket<18000;
 }
-let pendingAction=null,pendingChat=null;
+let pendingAction=null,pendingChat=null,cappedRewardKey=null;
+function rewardIdentity(){const p=state?.pending;return p&&p.kind==='reward'?[state.code,state.matchId,state.turn,state.rollNumber,p.number||0,p.playerId].join(':'):null}
 function acknowledgeAction(p,receipt=null,next=null){
  if(!p||p.session!==session)return;
  p.confirmed=true;
@@ -1477,7 +1503,7 @@ async function act(action,trigger=null,label='Proses…'){
   if(session!==active)return false;
   if(r.left){resetSession();toast(inviteCode?'Undangan room '+inviteCode+' siap dibuka':'Kembali ke Home');return true}
   acknowledgeAction(p,r.rewardReceipt??r.state?.ackRewardReceipt,r.state);applyState(r.state);return true;
- }catch(e){if(p.confirmed&&session===active)return true;if(session===active){showActionError(e.message);if(e.status===401||e.status===404){resetSession();toast(e.message,true)}}return false}
+ }catch(e){if(p.confirmed&&session===active)return true;if(session===active){if(action.type==='decision'&&action.choice==='use'&&/batas maksimum/i.test(e.message))cappedRewardKey=rewardIdentity();showActionError(e.message);if(e.status===401||e.status===404){resetSession();toast(e.message,true)}}return false}
  finally{if(pendingAction===p){pendingAction=null;busy=false;flushLiveState()}clear();if(session&&state){refreshMotionControls();syncInventoryDetail()}poll()}
 }
 let presentedPower=null;
@@ -1511,7 +1537,7 @@ function renderRoom(){
  for(const [seat,p] of orderedMembers.entries()){const card=E('div','player-card'+(p.id===state.currentId?' current':'')+(p.winner?' winner':'')+(p.locked?' hardcore-locked':''));const seatNumber=E('span','seat-number'+(p.id===state.hostId?' seat-host':''),String(seat+1));seatNumber.title=lobby?(p.id===state.hostId?'Host room':'Urutan bergabung'):'Giliran ke-'+(seat+1);card.append(seatNumber,hardcoreAvatar(p.profile,!!p.locked));const info=E('div','info');const name=E('b',null,profileText(p)+(p.id===me.id?' (You)':'')+(p.bot?' 🤖':''));name.title=profileText(p);info.append(name);const playerStatus=E('small','player-status');if(p.id===state.hostId)playerStatus.append(E('span','host-badge','HOST'));if(p.locked)playerStatus.append(E('span','hardcore-status','🔒 Terkunci'));playerStatus.append(E('span',null,p.winner?'🏆 Spectator':lobby?(p.id===state.hostId?'':p.ready?'✓ Ready':'Waiting'):'Petak '+p.position+' · '+p.rolls+' roll'));info.append(playerStatus);const ef=E('div','effects');for(const effect of effectList(p.winner?p:visualPower.players.find(x=>x.id===p.id)||p,visualPower.friendlyFire))ef.append(effect);info.append(ef);card.append(info,winBadge(p));if(lobby&&isHost&&p.id!==me.id){const kick=E('button','ghost','×');kick.title='Kick '+p.profile.nickname;kick.addEventListener('click',()=>act({type:'kick',player_id:p.id},kick,''));card.append(kick)}$('players').append(card)}
  $('ranking').replaceChildren();if(!state.rankings.length)$('ranking').append(E('small','muted','Belum ada pemenang.'));state.rankings.forEach((id,i)=>{const p=state.players.find(x=>x.id===id);if(p){const r=E('div','rank-item');r.append(E('span',null,['🥇','🥈','🥉'][i]||'#'+(i+1)),token(p.profile),E('span',null,p.profile.nickname+(end&&!p.winner?(i===0?' · Menang WO':' · Kalah'):'') ));$('ranking').append(r)}});for(const id of [...(state.forfeitRank||[])].reverse()){const p=state.players.find(x=>x.id===id);if(p)$('ranking').append(E('div','rank-item',p.profile.nickname+' · OUT (Forfeit)'))}if(end){const details=E('div','tip');for(const p of state.players){details.append(E('b',null,p.profile.nickname),E('p',null,p.rolls+' roll · '+p.boxes+' box · '+p.used+' item · '+p.snakes+' ular · '+p.ladders+' tangga · '+p.traps+' trap · '+p.skipped+' skip'))}$('ranking').append(details)}
  $('rematch').classList.toggle('hidden',!end||me.forfeited||me.continuing||!state.continueDeadline);$('match-result-open').classList.toggle('hidden',!end);$('replay-open').disabled=!state.replayCount||isButtonBusy($('replay-open'));
- $('map-name').textContent=state.map.name;$('turn-label').textContent=lobby?'Siap di lobby':end?'Pertandingan selesai':'Turn '+state.turn+' · '+profileText(state.players.find(p=>p.id===state.currentId));$('ff').classList.toggle('hidden',!visualPower.friendlyFire);$('ff').textContent='🔥 Friendly Fire aktif · '+visualPower.friendlyFire+' turn tersisa';
+ $('map-name').textContent=state.map.name;$('turn-label').textContent=lobby?'Siap di lobby':end?'Pertandingan selesai':'Turn '+state.turn+' · '+profileText(state.players.find(p=>p.id===state.currentId));renderFriendlyFire(boardCache.get($('game-board'))?.presentedEffects?.friendlyFire??visualPower.friendlyFire??0);
  board($('game-board'),state.map,state.players,state);syncStartTokens(boardCache.get($('game-board')));renderTurnOpening();$('roll').disabled=!myTurn;$('mobile-roll').disabled=!myTurn;
  const inv=state.settings.mode==='powerups'&&state.settings.tacticalInventory&&!lobby;$('inventory-panel').classList.toggle('hidden',!inv);$('mobile-inventory').disabled=!inv;$('clear-inventory').disabled=!myTurn||!(me.inventory.length||state.deferredMineCount);$('inventory-slots').replaceChildren();
  for(let i=0;i<3;i++){
@@ -1975,7 +2001,7 @@ function connectRewardUseToNotice(event,notice){
  if(Math.abs(r.left+r.width/2-flight.tx)>8||Math.abs(r.top+r.height/2-flight.ty)>8){flight.cleanup();return}
  icon.classList.add('reward-receipt-icon-pending');flight.linked=icon;
 }
-function showRewardUseReveal(receipt,gate,next=null,source=null,fontSize=null){
+function showRewardUseReveal(receipt,gate,next=null,source=null,fontSize=null,fromIcon='🎁'){
  const info=Object.hasOwn(names,receipt.item)?names[receipt.item]:null,record=boardCache.get($('game-board')),playerId=session?.playerId;
  if(!info||!record?.layer||!playerId||document.hidden||selectedTab!=='play')return 0;
  ownerRewardFlight?.cleanup();
@@ -2002,7 +2028,8 @@ function showRewardUseReveal(receipt,gate,next=null,source=null,fontSize=null){
  if(shared&&(!source||ms<145||ms>600))return 0;
  const before=state?.players.find(p=>p.id===playerId),after=next?.players.find(p=>p.id===playerId);
  const delayedBadge=!shared&&['double-dice','reverse-dice','heavy-dice'].includes(receipt.item)&&activeEffects(after,next?.friendlyFire||0).some(e=>e.id===receipt.item);
- const maskBadge=!!(delayedBadge&&source&&!gameMotionReduced()&&!activeEffects(before,state?.friendlyFire||0).some(e=>e.id===receipt.item));
+ const hadBadge=activeEffects(before,state?.friendlyFire||0).some(e=>e.id===receipt.item);
+ const maskBadge=!!(delayedBadge&&source&&!gameMotionReduced()&&!hadBadge);
  const prev=gate.cleanup,flight={seq:shared?.seq,playerId,tx,ty,privateNotice:shared?null:balloon,linked:null,arrived:false,badgeItem:delayedBadge?receipt.item:null,maskBadge,badgeLanded:false,hiddenBadges:new Set()};
  let fly=null,badgeFly=null,animations=[],arriveTimer=null,hideTimer=null,badgeTimer=null,badgeEndTimer=null;
  const unmaskBadge=()=>{flight.badgeLanded=true;for(const badge of flight.hiddenBadges)badge.classList.remove('reward-receipt-badge-pending');flight.hiddenBadges.clear()};
@@ -2022,6 +2049,7 @@ function showRewardUseReveal(receipt,gate,next=null,source=null,fontSize=null){
   const avatar=cueTarget(record,playerId),badge=avatar?.querySelector('.pawn-effect-badge[data-effect="'+receipt.item+'"]:not(.visual-fading)'),more=avatar?.querySelector('.pawn-effect-more:not(.visual-fading)');
   const dest=badge?.querySelector('.pawn-effect-icon')||more;
   if(!dest||gameMotionReduced()||document.hidden){unmaskBadge();return}
+  if(hadBadge){unmaskBadge();pulseExistingBadge(record,{item:receipt.item,playerId},avatar,360,null);return}
   const a=target.getBoundingClientRect(),b=dest.getBoundingClientRect();
   if(!a.width||!b.width){unmaskBadge();return}
   badgeFly=E('span','reward-receipt-flight reward-use-badge-flight',info[0]);badgeFly.dataset.item=receipt.item;badgeFly.dataset.destination=badge?'badge':'more';badgeFly.setAttribute('aria-hidden','true');
@@ -2043,7 +2071,7 @@ function showRewardUseReveal(receipt,gate,next=null,source=null,fontSize=null){
   arrive();hideTimer=setTimeout(cleanup,900);return 900;
  }
  fly=E('span','reward-receipt-flight reward-use-reveal');fly.dataset.item=receipt.item;fly.dataset.outcome='used';fly.setAttribute('aria-label',info[1]);fly.setAttribute('role','status');
- const gift=E('span','reward-morph-from','🎁'),power=E('span','reward-morph-to',info[0]);gift.setAttribute('aria-hidden','true');power.setAttribute('aria-hidden','true');fly.append(gift,power);
+ const gift=E('span','reward-morph-from',fromIcon),power=E('span','reward-morph-to',info[0]);gift.setAttribute('aria-hidden','true');power.setAttribute('aria-hidden','true');fly.append(gift,power);
  const sx=source.left+source.width/2,sy=source.top+source.height/2;
  Object.assign(fly.style,{left:sx+'px',top:sy+'px',fontSize:fontSize||'34px'});document.body.append(fly);
  if(!shared)target.classList.add('reward-receipt-icon-pending');
@@ -2062,9 +2090,9 @@ function showRewardUseReveal(receipt,gate,next=null,source=null,fontSize=null){
 // The acknowledged blind Use has a readable local reveal, and neither local
 // animation nor reveal modifies authoritative shared movement/deadlines.
 function animateRewardDecision(receipt,gate,next=null){
- const reveal=receipt.outcome==='used'&&receipt.source!=='Inventory';
+ const reveal=receipt.outcome==='used';
  if(document.hidden)return 0;
- if(gameMotionReduced())return reveal?showRewardUseReveal(receipt,gate,next):0;
+ if(gameMotionReduced()){if(receipt.source==='Inventory'&&reveal)closeRoomDrawers();return reveal?showRewardUseReveal(receipt,gate,next):0;}
  const dialog=['reward-dialog','item-dialog'].map($).find(d=>d.open);
  if(!dialog)return reveal?showRewardUseReveal(receipt,gate,next):0;
  const icon=dialog.querySelector('.reward-icon'),inner=dialog.querySelector('.modal-inner');
@@ -2089,7 +2117,10 @@ function animateRewardDecision(receipt,gate,next=null){
  const t=(x,y,k=1,rot=0)=>'translate(-50%,-50%) translate('+x+'px,'+y+'px) scale('+k+') rotate('+rot+'deg)';
  const outcome=receipt.outcome,ms=outcome==='kept'?520:outcome==='discarded'?330:220;
  run(ghost,[{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.985)'}],{duration:160,easing:'ease-out',fill:'both'}).then(()=>ghost.remove());
- if(reveal)return showRewardUseReveal(receipt,gate,next,r,iconStyle.fontSize);
+ if(reveal){
+  if(receipt.source==='Inventory'){closeRoomDrawers();return showRewardUseReveal(receipt,gate,next,r,iconStyle.fontSize,icon.textContent||'🎁')}
+  return showRewardUseReveal(receipt,gate,next,r,iconStyle.fontSize);
+ }
  let frames;
  if(outcome==='kept'){
   const mobile=$('mobile-inventory'),slots=$('inventory-slots'),count=state?.players.find(p=>p.id===me)?.inventory?.length||0;
@@ -2163,15 +2194,17 @@ function syncInventoryDetail(){
  const tile=me.position,atFoot=Object.hasOwn(state.map.ladders||{},tile),mine=inventoryDetail.item==='land-mine',freeze=inventoryDetail.item==='freeze',trap=mine||freeze;
  const invalid=mine?(tile===0||tile===100?'START/FINISH':Object.hasOwn(state.map.snakes||{},tile)?'kepala ular':!state.settings.bombLanding&&Object.hasOwn(state.bombs||{},tile)?'sudah berisi bom':''):'';
  const freezeBlocked=freeze&&(tile===0||tile===100||Object.hasOwn(state.freezeTraps||{},tile));
- $('item-use').disabled=!allowed||!!invalid;$('item-use-help').textContent=!allowed?'Tunggu aksi dan gerakan selesai.':invalid?'Petak tidak valid ('+invalid+'). Land Mine tetap tersimpan.':freezeBlocked?'Freeze Trap tidak dapat dipasang di sini; jika hasilnya trap, berubah menjadi Self Freeze.':atFoot&&trap?'Kaki tangga: jebakan hanya kena jika pemain gagal naik.':'Pakai sekarang atau simpan untuk giliran berikutnya.';
+ const cap=state.inventoryUseProblems?.[inventoryDetail.slot]||'';
+ $('item-use').disabled=!allowed||!!invalid||!!cap;$('item-use-help').textContent=!allowed?'Tunggu aksi dan gerakan selesai.':invalid?'Petak tidak valid ('+invalid+'). Land Mine tetap tersimpan.':cap?cap:freezeBlocked?'Freeze Trap tidak dapat dipasang di sini; jika hasilnya trap, berubah menjadi Self Freeze.':atFoot&&trap?'Kaki tangga: jebakan hanya kena jika pemain gagal naik.':'Pakai sekarang atau simpan untuk giliran berikutnya.';
 }
 function openInventoryDetail(slot){
  const me=state?.players.find(p=>p.id===session?.playerId);
  if(!canInspectInventory(me)||busy||boardCache.get($('game-board'))?.running)return;
  const item=me.inventory[slot],info=Object.hasOwn(names,item)?names[item]:null;if(!info)return;
- $('item-dialog').querySelector('.action-error')?.remove();inventoryDetail={slot,item,matchId:state.matchId};
+ const origin=$('inventory-slots').children[slot]?.querySelector('b'),sourceRect=origin?.getBoundingClientRect();
+ $('item-dialog').querySelector('.action-error')?.remove();inventoryDetail={slot,item,matchId:state.matchId,sourceRect};
  $('item-detail-icon').textContent=info[0];$('item-detail-title').textContent=info[1];$('item-detail-desc').textContent=({'land-mine':'Pasang bom di petak saat ini. Aktif setelah ditinggalkan; korban mundur 10 petak.','freeze':'50:50: Self Freeze (lewati giliran pribadi berikutnya) atau pasang Freeze Trap.'})[item]||info[2];syncInventoryDetail();
- if(inventoryDetail&&!$('item-dialog').open){$('item-dialog').classList.remove('receipt-resolved');$('item-dialog').showModal();}
+ if(inventoryDetail&&!$('item-dialog').open){const dialog=$('item-dialog');dialog.classList.remove('receipt-resolved');dialog.showModal();if(!gameMotionReduced()){dialog.animate([{opacity:0,transform:'translateY(8px) scale(.97)'},{opacity:1,transform:'none'}],{duration:200,easing:'ease-out'});const target=$('item-detail-icon'),b=target.getBoundingClientRect();if(sourceRect?.width&&b.width){const dx=sourceRect.left+sourceRect.width/2-b.left-b.width/2,dy=sourceRect.top+sourceRect.height/2-b.top-b.height/2;target.animate([{transform:'translate('+dx+'px,'+dy+'px) scale(.65)',opacity:.5},{transform:'none',opacity:1}],{duration:260,easing:'cubic-bezier(.2,.8,.3,1)'})}}}
 }
 $('item-dialog').addEventListener('close',()=>{if(!$('item-dialog').open)hideInventoryDetail()});
 $('item-close').onclick=()=>$('item-dialog').close();
@@ -2242,7 +2275,8 @@ function renderReward(){
    $('reward-actions').append(b)
   }
  }
- for(const b of $('reward-actions').children)b.disabled=busy||(b.dataset.choice==='keep'&&inventory.length>=3);
+ const capped=blind&&cappedRewardKey!==null&&cappedRewardKey===rewardIdentity();
+ for(const b of $('reward-actions').children){b.disabled=busy||(b.dataset.choice==='keep'&&inventory.length>=3)||(b.dataset.choice==='use'&&capped);if(b.dataset.choice==='use'&&capped)b.title='Efek sudah mencapai batas maksimum. Pilih Keep atau Discard.'}
  if($('item-dialog').open)$('item-dialog').close();
  if(!dialog.open){hideRewardFeedback();dialog.classList.remove('receipt-resolved');dialog.showModal()}updateRewardTimeout();placeRewardFeedback();
 }

@@ -15,3 +15,29 @@ V14 stays production until the user reviews and approves the new preview.
 - The Double Dice pre-first-roll activation is a canonical shared notice despite its different event text; the owner receipt connects to that real notice and continues to the bright active badge at the original server timing.
 - The private second flight cannot modify effect counters, player turns, server motion schedules or observer presentation. Reduced-motion or interrupted transitions immediately preserve the actual badge and remove temporary visuals.
 - The dedicated full-gift browser suite records 20 separate representative owner-visible outcomes (all 16 power-ups plus Freeze Self/Trap, Shield Trap protection variants, Double Dice before/after roll and Break Ladders variants), with the existing motion and effect assertions. The Mystery Box acquisition-only scene stays covered by the old power-up and gift suites.
+
+## Second visual and balance pass
+
+The owner opens the saved gift in Inventory (one slot-to-detail transition)
+and uses the now-known item icon from that detail panel to the map notice.
+Only the owner sees the inventory. The existing authoritative notice starts
+on the shared clock; the mobile drawer closes rather than blocking the map.
+An initial status transfers into its real badge once. Refresh/activation with
+an existing badge uses a bounded accent and counter update, with no second
+falling emoji. Immediate movement (Dash, Gravity, Teleport, Swap) and Cleanse
+use their distinct local accent and motion; their notices last 520ms. Mine and
+Freeze Trap still land on the real cell. Friendly Fire displays the global
+banner at activation; contact burns on the victim at the start of the
+authoritative knockback, not as a travelling icon. Both Swap avatars retain
+their independent movement accents.
+
+Shield and Shield Trap now use charge semantics like Break Ladders: decrement
+once per completed roll regardless of contact, or once per independent move
+chain only if that shield actually blocks. A reward acquired after that roll
+does not retroactively spend a charge. Status caps: Shield/Shield Trap 2,
+Break Ladders/Reverse/Lucky Charm 2, Heavy 1, Double 2 bonus rolls per personal
+turn, Freeze 2 skipped turns, Anchor 1 active and global Friendly Fire 16.
+A capped known item remains in inventory. A capped sealed reward may still
+be kept or discarded; the generic rejection does not reveal its identity.
+The private inventory slot's server-supplied validation is displayed in the
+disabled Use button's explanation.
