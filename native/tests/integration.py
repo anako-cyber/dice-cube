@@ -42,6 +42,10 @@ try:
  http('/api/state/'+code,token='0'*32,expected=401)
  for p in players[1:]:act(p,{'type':'ready','ready':True})
  started=act(host,{'type':'start'})['state'];assert started['phase']=='pre_roll'
+ assert started['settings']['turnOrder']=='random' and started['openingUntilMs']==started['motionUntilMs']
+ preview_current=next(p for p in players if p['playerId']==started['currentId'])
+ act(preview_current,{'type':'roll'},expected=409)
+ time.sleep(max(0,(started['openingUntilMs']-time.time()*1000)/1000)+.12)
  http('/api/join/'+code,{'profile':profile(0,'Late join')},expected=400)
  current=next(p for p in players if p['playerId']==started['currentId'])
  wrong=next(p for p in players if p['playerId']!=started['currentId'])
@@ -125,7 +129,7 @@ try:
  assert all(t['armed'] for t in rs['bombs'].values())
  currentp=next(p for p in rs['players'] if p['id']==rs['currentId'])
  remaining=rs['deadline']-int(time.time())
- assert (4<=remaining<=6) if currentp['bot'] else (28<=remaining<=30)
+ assert (7<=remaining<=9) if currentp['bot'] else (31<=remaining<=33)
  rc=create(profile(1,'Random Classic'),2,'classic',1,map_id=rand2['id'],tempo='fast')
  cs=act(rc,{'type':'start'})['state'];assert not cs['bombs'] and not cs['freezeTraps'] and not cs['boxes']
  assert cs['settings']['tempo']=='fast'

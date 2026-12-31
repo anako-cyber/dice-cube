@@ -207,6 +207,13 @@ impl Tempo {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnOrder {
+    #[default]
+    Random,
+    Join,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
@@ -219,6 +226,8 @@ pub struct Settings {
     pub bots: u8,
     #[serde(default)]
     pub tempo: Tempo,
+    #[serde(default)]
+    pub turn_order: TurnOrder,
 }
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
@@ -422,7 +431,12 @@ pub struct Movement {
 }
 // Server epoch schedule is shared by all viewers; it contains no secret or RNG.
 const MOTION_LEAD_MS: u64 = 280;
-const EFFECT_NOTICE_MS: u64 = 900;
+const EFFECT_NOTICE_MS: u64 = 1250;
+const MOVEMENT_SETTLE_MS: u64 = 340;
+const RAIL_HOP_MS: u64 = 250;
+const RAIL_GAP_MS: u64 = 90;
+const RAIL_LEAD_MS: u64 = 70;
+const TURN_ORDER_INTRO_MS: u64 = 2600;
 const DOUBLE_DICE_ACTIVATION: &str = "Double Dice: kesempatan roll ekstra aktif";
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -517,6 +531,7 @@ pub struct Room {
     pub pending: Option<Pending>,
     pub deadline: u64,
     pub motion_until_ms: u64,
+    pub opening_until_ms: u64,
     pub version: u64,
     // Old snapshots remain valid for gameplay only if intervening updates were chat.
     pub gameplay_version: u64,
@@ -573,6 +588,7 @@ impl Room {
             pending: None,
             deadline: 0,
             motion_until_ms: 0,
+            opening_until_ms: 0,
             version: 1,
             gameplay_version: 1,
             match_id: random_token(),
@@ -874,19 +890,19 @@ impl Room {
             .motion_until_ms
             .max(now_ms().saturating_add(MOTION_LEAD_MS));
         let mut settle = if movement.is_some() {
-            170
+            MOVEMENT_SETTLE_MS
         } else {
             0
         };
         if let Some(m) = movement.filter(|m| m.from == 0 || m.to == 0) {
-            // Match the browser's 185ms hop, 42ms vacancy gap and 40ms lead.
+            // Match the browser's 250ms hop, 90ms vacancy gap and 70ms lead.
             // Start filling only after a departing pawn has reached its first
             // board square. A returning pawn gives the rail time to open a seat.
             let waiting = self.players.iter()
                 .filter(|p| p.member() && p.position == 0).count() as u64;
             if m.to == 0 || m.source == "Swap" {
                 let neighbors = if m.to == 0 { waiting.saturating_sub(1) } else { waiting };
-                duration_ms = duration_ms.max(40 + 227 * neighbors);
+                duration_ms = duration_ms.max(RAIL_LEAD_MS + (RAIL_HOP_MS + RAIL_GAP_MS) * neighbors);
             }
             if m.from == 0 && m.to != 0 {
                 let landing = if m.source == "dice" {
@@ -894,8 +910,8 @@ impl Room {
                 } else {
                     duration_ms
                 };
-                let rail_end = landing + 40 + 227 * waiting;
-                settle = settle.max(rail_end.saturating_add(40).saturating_sub(duration_ms));
+                let rail_end = landing + RAIL_LEAD_MS + (RAIL_HOP_MS + RAIL_GAP_MS) * waiting;
+                settle = settle.max(rail_end.saturating_add(RAIL_LEAD_MS).saturating_sub(duration_ms));
             }
         }
         self.motion_until_ms = start_at_ms
@@ -989,14 +1005,21 @@ impl Room {
             return Err("Minimal dua pemain dan semua non-host harus ready dan terhubung".into());
         }
         self.players.retain(|p| p.member());
-        self.players.shuffle(&mut OsRng);
+        match self.settings.turn_order {
+            TurnOrder::Random => self.players.shuffle(&mut OsRng),
+            TurnOrder::Join => {
+                let host = &self.host_id;
+                self.players.sort_by_key(|p| (p.id != *host, p.bot, p.join_order));
+            }
+        }
         self.match_id = random_token();
         self.turn = 1;
         self.current = 0;
         self.phase = "pre_roll".into();
         self.dice = None;
         self.roll_number = 0;
-        self.motion_until_ms = 0;
+        self.opening_until_ms = now_ms() + TURN_ORDER_INTRO_MS;
+        self.motion_until_ms = self.opening_until_ms;
         self.friendly_fire = 0;
         self.bombs.clear();
         self.freeze_traps.clear();
@@ -1047,8 +1070,13 @@ impl Room {
         }
         self.seed_arena_traps();
         self.respawn();
-        self.note("Pertandingan dimulai. Giliran diacak.".into());
+        self.note(match self.settings.turn_order {
+            TurnOrder::Random => "Pertandingan dimulai. Giliran diacak.",
+            TurnOrder::Join => "Pertandingan dimulai. Giliran sesuai urutan bergabung.",
+        }.into());
         self.prepare_turn();
+        // The opening presentation is shared and cannot consume the first turn's clock.
+        self.deadline = self.deadline.saturating_add(self.opening_until_ms.saturating_sub(now_ms()).div_ceil(1000));
         Ok(())
     }
     fn seed_arena_traps(&mut self) {
@@ -2005,6 +2033,7 @@ impl Room {
         self.continue_deadline = 0;
         self.deadline = 0;
         self.motion_until_ms = 0;
+        self.opening_until_ms = 0;
         self.pending = None;
         self.current = 0;
         self.queue.clear();
@@ -2143,6 +2172,7 @@ mod tests {
                 bomb_landing_limit: 20,
                 bots: 0,
                 tempo: Tempo::Relaxed,
+                turn_order: TurnOrder::Random,
             },
             maps()[0].clone(),
             Player::new(profile(0), false),
@@ -2152,6 +2182,35 @@ mod tests {
         r.join(p).unwrap();
         r.start(0).unwrap();
         r
+    }
+    #[test]
+    fn join_order_host_humans_then_bots_and_legacy_random() {
+        let mut r = room(false, false);
+        let mut settings = serde_json::to_value(&r.settings).unwrap();
+        settings.as_object_mut().unwrap().remove("turnOrder");
+        assert_eq!(serde_json::from_value::<Settings>(settings).unwrap().turn_order, TurnOrder::Random);
+        r.phase = "lobby".into();
+        r.settings.turn_order = TurnOrder::Join;
+        // Deliberately scrambled seats: the host and later human join precede bots.
+        let host = r.host_id.clone();
+        let guest = r.players.iter().find(|p| p.id != host).unwrap().id.clone();
+        r.players.retain(|p| p.id == host || p.id == guest);
+        let mut bot = Player::new(profile(2), true); bot.ready = true; r.join(bot).unwrap();
+        let mut late = Player::new(profile(3), false); late.ready = true; let late_id=late.id.clone(); r.join(late).unwrap();
+        let host_idx=r.idx(&host).unwrap();
+        let started=now_ms(); r.start(host_idx).unwrap();
+        assert_eq!(r.players[0].id,host); assert_eq!(r.players[1].id,guest); assert_eq!(r.players[2].id,late_id); assert!(r.players[3].bot);
+        assert_eq!(r.current,0); assert!(r.opening_until_ms>=started+TURN_ORDER_INTRO_MS);
+        assert_eq!(r.motion_until_ms,r.opening_until_ms);
+        assert!(r.deadline>=now()+32);
+        r.end_turn(); assert_eq!(r.players[r.current].id,guest);
+        r.end_turn(); assert_eq!(r.players[r.current].id,late_id);
+        // Random still chooses all seats, not just the first human, with a
+        // server shuffle for each fresh start. Check a set of non-flaky runs.
+        r.settings.turn_order=TurnOrder::Random;
+        let mut orders=HashSet::new();
+        for _ in 0..16 {r.phase="lobby".into();r.players.iter_mut().for_each(|p|p.ready=true); let i=r.idx(&host).unwrap();r.start(i).unwrap();orders.insert(r.players.iter().map(|p|p.id.clone()).collect::<Vec<_>>());}
+        assert!(orders.len()>1);
     }
     #[test]
     fn shared_motion_timeline_and_private_ack() {
@@ -2816,6 +2875,7 @@ mod tests {
                         bomb_landing_limit: 5,
                         bots: 0,
                         tempo: Tempo::Relaxed,
+                        turn_order: TurnOrder::Random,
                     },
                     maps()[rep % 4].clone(),
                     Player::new(profile(0), false),
@@ -2857,13 +2917,13 @@ mod tests {
             r.step(i, 1, "dice");
             let first = r.recent_frames.back().unwrap().motion.unwrap();
             // All five waiting players have room for a complete serial hop.
-            assert!(first.settle_ms >= 40 + 227*5);
+            assert!(first.settle_ms >= RAIL_LEAD_MS + (RAIL_HOP_MS + RAIL_GAP_MS)*5);
             r.step(i, 2, "dice");
             let next = r.recent_frames.back().unwrap().motion.unwrap();
             assert!(next.start_at_ms >= first.start_at_ms + first.duration_ms + first.settle_ms);
             r.step(i, 0, "Land Mine");
             let back = r.recent_frames.back().unwrap().motion.unwrap();
-            assert!(back.duration_ms >= 40 + 227*5);
+            assert!(back.duration_ms >= RAIL_LEAD_MS + (RAIL_HOP_MS + RAIL_GAP_MS)*5);
         }
     }
     #[test]
@@ -2982,6 +3042,7 @@ mod tests {
                 bomb_landing_limit: 20,
                 bots: 0,
                 tempo: Tempo::Fast,
+                turn_order: TurnOrder::Random,
             },
             maps()[0].clone(),
             Player::new(profile(0), false),

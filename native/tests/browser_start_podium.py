@@ -24,7 +24,7 @@ with sync_playwright() as pw:
         p.evaluate("""()=>{
           busy=true;stopLive();motionPreference='reduced';syncMotionPreference();
           let n=structuredClone(state);n.players.forEach((x,i)=>{x.position=0;x.locked=true;x.profile.nickname='P'+(i+1);x.winner=false;x.departed=false;x.forfeited=false});
-          n.phase='pre_roll';n.motionUntilMs=0;n.pending=null;n.version++;applyState(n);
+          n.phase='pre_roll';n.openingUntilMs=0;n.motionUntilMs=0;n.pending=null;n.version++;applyState(n);
           motionPreference='full';syncMotionPreference();
           window.railBefore=[...$('start-tokens').querySelectorAll('.start-pawn')].map(x=>x.dataset.playerId);window.middle=railBefore[2];
           window.startTrace=[];const original=Element.prototype.animate;
@@ -37,8 +37,8 @@ with sync_playwright() as pw:
           }
           const n2=structuredClone(state),record=boardCache.get($('game-board')),actor=n2.players.find(x=>x.id===middle);actor.position=1;actor.locked=false;
           const start=serverNowMs()+300,seq=Math.max(record.lastSeq,...n2.recentFrames.map(f=>f.seq))+1;
-          n2.rollNumber++;n2.dice=1;n2.version++;n2.motionUntilMs=start+1800;
-          n2.recentFrames=[...n2.recentFrames,{seq,turn:n2.turn,currentId:actor.id,rollNumber:n2.rollNumber,dice:1,text:'P3 roll 1',motion:{startAtMs:start,durationMs:450}},{seq:seq+1,turn:n2.turn,currentId:actor.id,rollNumber:n2.rollNumber,dice:1,text:'P3: 0 → 1 (dice)',movement:{playerId:actor.id,from:0,to:1,source:'dice'},motion:{startAtMs:start+450,durationMs:550,settleMs:800}}].slice(-48);
+          n2.rollNumber++;n2.dice=1;n2.version++;n2.motionUntilMs=start+450+550+1900;
+          n2.recentFrames=[...n2.recentFrames,{seq,turn:n2.turn,currentId:actor.id,rollNumber:n2.rollNumber,dice:1,text:'P3 roll 1',motion:{startAtMs:start,durationMs:450}},{seq:seq+1,turn:n2.turn,currentId:actor.id,rollNumber:n2.rollNumber,dice:1,text:'P3: 0 → 1 (dice)',movement:{playerId:actor.id,from:0,to:1,source:'dice'},motion:{startAtMs:start+450,durationMs:550,settleMs:1900}}].slice(-48);
           applyState(n2)
         }""")
         assert p.locator('#start-tokens .start-pawn').count()==6,(width,'premature START removal')
@@ -79,8 +79,8 @@ with sync_playwright() as pw:
         p.evaluate("""()=>{
           const prior=structuredClone(state);prior.bombs={1:{armed:true,remainingHits:1,ownerId:'other'}};prior.version++;applyState(prior);
           const n=structuredClone(state),record=boardCache.get($('game-board')),actor=n.players.find(x=>x.id===middle),start=serverNowMs()+200;
-          actor.position=0;delete n.bombs[1];n.version++;n.motionUntilMs=start+2050;
-          n.recentFrames=[...n.recentFrames,{seq:record.lastSeq+1,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'Land Mine meledak di petak 1',motion:{startAtMs:start,durationMs:900}},{seq:record.lastSeq+2,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'P3: 1 → 0 (Land Mine)',movement:{playerId:actor.id,from:1,to:0,source:'Land Mine'},motion:{startAtMs:start+900,durationMs:1050,settleMs:100}}].slice(-48);
+          actor.position=0;delete n.bombs[1];n.version++;n.motionUntilMs=start+1250+1900+340;
+          n.recentFrames=[...n.recentFrames,{seq:record.lastSeq+1,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'Land Mine meledak di petak 1',motion:{startAtMs:start,durationMs:1250}},{seq:record.lastSeq+2,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'P3: 1 → 0 (Land Mine)',movement:{playerId:actor.id,from:1,to:0,source:'Land Mine'},motion:{startAtMs:start+1250,durationMs:1900,settleMs:340}}].slice(-48);
           applyState(n)
         }""")
         wait(p,"startTrace.some(x=>x.kind==='blink')")
@@ -90,7 +90,7 @@ with sync_playwright() as pw:
         assert p.locator('#start-tokens .start-flight-placeholder').count()==1
         assert p.locator('#start-tokens .start-pawn').count()==6
         trace=p.evaluate("startTrace.filter(x=>['blink','burst'].includes(x.kind))")
-        assert trace[1]['at']-trace[0]['at']>=825,trace
+        assert trace[1]['at']-trace[0]['at']>=1175,trace
         wait(p,"!sharedMotionLocked()&&!boardCache.get($('game-board'))?.running")
         assert p.locator('#start-tokens .start-flight-placeholder').count()==0
         assert p.locator('#start-tokens .start-pawn').count()==6
@@ -118,14 +118,14 @@ with sync_playwright() as pw:
           motionPreference='reduced';syncMotionPreference();let n=structuredClone(state);n.players.forEach(x=>{x.position=0;x.locked=false});n.motionUntilMs=0;n.version++;applyState(n);
           window.frontRail=[...$('start-tokens').querySelectorAll('.start-pawn')].map(el=>({id:el.dataset.playerId,x:el.getBoundingClientRect().left}));window.fixed=$('start-tokens').querySelector('.start-podium-fixed');
           motionPreference='full';syncMotionPreference();window.startTrace=[];const r=boardCache.get($('game-board')),a=n.players[0],start=serverNowMs()+300;
-          n=structuredClone(state);n.players.find(x=>x.id===a.id).position=3;n.version++;n.motionUntilMs=start+1500+500;
-          n.recentFrames=[...n.recentFrames,{seq:r.lastSeq+1,turn:n.turn,currentId:a.id,rollNumber:n.rollNumber,text:'P1: 0 → 3 (dice)',movement:{playerId:a.id,from:0,to:3,source:'dice'},motion:{startAtMs:start,durationMs:1500,settleMs:500}}].slice(-48);applyState(n);
+          n=structuredClone(state);n.players.find(x=>x.id===a.id).position=3;n.version++;n.motionUntilMs=start+1500+1450;
+          n.recentFrames=[...n.recentFrames,{seq:r.lastSeq+1,turn:n.turn,currentId:a.id,rollNumber:n.rollNumber,text:'P1: 0 → 3 (dice)',movement:{playerId:a.id,from:0,to:3,source:'dice'},motion:{startAtMs:start,durationMs:1500,settleMs:1450}}].slice(-48);applyState(n);
         }""")
         wait(p,"startTrace.filter(x=>x.kind==='rail').length===5")
         queue=p.evaluate("startTrace.filter(x=>x.kind==='rail')")
         first_landing=1500*365/(205*3+160)
         assert queue[0]['delay']>=first_landing-30,(width,queue)
-        assert all(b['delay']>=a['delay']+a['duration']+30 for a,b in zip(queue,queue[1:])),queue
+        assert all(b['delay']>=a['delay']+a['duration']+80 for a,b in zip(queue,queue[1:])),queue
         # During first flight the empty slot is visible, every waiting pawn is
         # still located at its previous screen position.
         assert p.evaluate("frontRail.slice(1).every(x=>Math.abs(document.querySelector('#start-tokens .start-pawn[data-player-id=\"'+x.id+'\"]').getBoundingClientRect().left-x.x)<2)")
@@ -134,7 +134,7 @@ with sync_playwright() as pw:
             bounds=p.locator('#game-board').bounding_box();rail=p.locator('#start-tokens').bounding_box()
             crop=(0,max(0,int(bounds['y']+bounds['height']-110)),width,min(900,int(rail['y']+rail['height']+14)))
             if screencast:
-                p.wait_for_timeout(2150)
+                p.wait_for_timeout(3150)
                 screencast.send("Page.stopScreencast")
                 screencast.detach()
             images=[];durations=[]
@@ -148,7 +148,7 @@ with sync_playwright() as pw:
             else:
                 # Fallback if the Chromium backend does not expose screencast.
                 begin=time.monotonic()
-                while time.monotonic()-begin<1.97:
+                while time.monotonic()-begin<3.05:
                     t0=time.monotonic();im=Image.open(io.BytesIO(p.screenshot())).convert('RGB')
                     images.append(im.crop(crop));p.wait_for_timeout(40);durations.append(max(40,round((time.monotonic()-t0)*1000)))
             assert len(images)>4

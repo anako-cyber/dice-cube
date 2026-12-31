@@ -37,7 +37,7 @@ def wait(page,expr,timeout=12000):
         page.wait_for_timeout(20)
     raise AssertionError(expr)
 
-def notice(item, *, actor=0, text=None, duration=900, origin="notice", pos=None,**change):
+def notice(item, *, actor=0, text=None, duration=1250, origin="notice", pos=None,**change):
     result={"type":"notice","item":item,"actor":actor,"text":text or NAMES[actor]+" menggunakan "+item,
             "duration":duration,"origin":origin,**change}
     if pos is not None:result["pos"]=pos
@@ -167,7 +167,7 @@ INIT_JS = """()=>{
   n.players.forEach((p,i)=>Object.assign(p,{position:scene.positions[i],locked:false,winner:false,departed:false,forfeited:false,shield:0,trapShield:0,reverse:0,breakLadder:0,freeze:0,extra:0,extraNext:0,anchor:false,charm:0,heavy:0,profile:{...p.profile,nickname:['Ayu','Bima','Cici','Deni','Eka','Fani'][i]}},scene.effects[i]||{}));
   window.qaIds=n.players.map(p=>p.id);
   const board=(data)=>{const o={...data};for(const k of ['bombs','freezeTraps'])if(o[k])o[k]=Object.fromEntries(Object.entries(o[k]).map(([tile,t])=>[tile,{...t,ownerId:qaIds[t.owner]}]));return o};window.qaBoard=board;
-  Object.assign(n,{boxes:[],bombs:{},freezeTraps:{},friendlyFire:0,phase:'pre_roll',pending:null,motionUntilMs:0,currentId:qaIds[0],deadline:Math.floor(Date.now()/1000)+90},board(scene.board));
+  Object.assign(n,{boxes:[],bombs:{},freezeTraps:{},friendlyFire:0,phase:'pre_roll',pending:null,openingUntilMs:0,motionUntilMs:0,currentId:qaIds[0],deadline:Math.floor(Date.now()/1000)+90},board(scene.board));
   n.log=['Simulasi lokal', 'Giliran Ayu'];n.version++;applyState(n);motionPreference='full';syncMotionPreference();
  };
  window.qaInject=(scene)=>{
@@ -183,9 +183,9 @@ INIT_JS = """()=>{
    if(e.type==='move'){if(p.position!==e.frm)throw Error('Invalid fixture position '+scene.key+': '+p.position+' vs '+e.frm);p.position=e.to;move={playerId:id,from:e.frm,to:e.to,source:e.source};text=p.profile.nickname+': '+e.frm+' → '+e.to+' ('+e.source+')';}
    let start=at;if(sameStart!==null){start=sameStart;sameStart=null}
    if(e.pair)sameStart=start;
-   const motion=e.duration?{startAtMs:start,durationMs:e.duration,settleMs:move?170:0}:null;
+   const motion=e.duration?{startAtMs:start,durationMs:e.duration,settleMs:move?340:0}:null;
    frames.push({seq:seq++,turn:n.turn,currentId:id,rollNumber:n.rollNumber,text,movement:move,motion,effectState:effects(),...(e.board?{boardItems:{boxes:n.boxes,bombs:n.bombs,freezeTraps:n.freezeTraps}}:{}),...(e.type==='notice'?{effectCue:{playerId:id,item:e.item,position,origin:e.origin}}:{})});
-   at=Math.max(at,start+e.duration+(move?170:0));
+   at=Math.max(at,start+e.duration+(move?340:0));
   }
   n.motionUntilMs=at;n.recentFrames=[...n.recentFrames,...frames].slice(-48);n.log=[...n.log,...frames.map(f=>f.text)].slice(-75);n.version+=frames.length+1;applyState(n);
  };

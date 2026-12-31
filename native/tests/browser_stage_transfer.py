@@ -19,7 +19,7 @@ with sync_playwright() as pw:
           busy=true;stopLive();window.actor=state.players[0].id;window.other=state.players[1].id;
           window.setup=(pos,otherPos,extra={})=>{motionPreference='reduced';syncMotionPreference();let n=structuredClone(state);
             n.players.forEach((x,i)=>Object.assign(x,{position:i===0?pos:otherPos,locked:false,winner:false,departed:false,forfeited:false,shield:0,trapShield:0,freeze:0,extra:0,extraNext:0,reverse:0,breakLadder:0,charm:0,anchor:false,heavy:0}));
-            Object.assign(n,{bombs:{},freezeTraps:{},boxes:[],motionUntilMs:0,friendlyFire:0,...extra});n.version++;applyState(n)};
+            Object.assign(n,{bombs:{},freezeTraps:{},boxes:[],openingUntilMs:0,motionUntilMs:0,friendlyFire:0,...extra});n.version++;applyState(n)};
           window.inject=(stages,update=null)=>{motionPreference='full';syncMotionPreference();const n=structuredClone(state),r=boardCache.get($('game-board'));let at=serverNowMs()+280,seq=r.lastSeq+1;
             const frames=stages.map(f=>{const motion={startAtMs:at,durationMs:f.d,settleMs:f.gap||0};at+=f.d+(f.gap||0);return {seq:seq++,turn:n.turn,currentId:other,rollNumber:n.rollNumber,text:f.text,motion,...f.frame}});
             if(update)update(n);n.motionUntilMs=at;n.recentFrames=[...n.recentFrames,...frames].slice(-48);n.log=[...n.log,...frames.map(x=>x.text)].slice(-75);n.version+=frames.length+1;applyState(n)};
@@ -34,8 +34,8 @@ with sync_playwright() as pw:
         # A roll directly onto a snake: approach warning remains as the pawn moves;
         # explicit descent only appears when it reaches the snake.
         p.evaluate("""()=>{const head=Number(Object.keys(state.map.snakes)[0]),tail=state.map.snakes[head];window.head=head;window.tail=tail;setup(head-2,1);inject([
-          {text:'A: '+(head-2)+' → '+head+' (dice)',d:1000,gap:170,frame:{movement:motion(head-2,head,'dice')}},
-          {text:'A: '+head+' → '+tail+' (Ular)',d:720,gap:170,frame:{movement:motion(head,tail,'Ular')}}
+          {text:'A: '+(head-2)+' → '+head+' (dice)',d:1000,gap:340,frame:{movement:motion(head-2,head,'dice')}},
+          {text:'A: '+head+' → '+tail+' (Ular)',d:720,gap:340,frame:{movement:motion(head,tail,'Ular')}}
         ],n=>n.players[0].position=tail)}""")
         wait(p,"!!document.querySelector('.motion-token[data-motion-source=dice]')")
         assert 'kena ular' in p.locator('#latest-log .latest-highlight').inner_text()
@@ -47,7 +47,7 @@ with sync_playwright() as pw:
         # Arming should start during takeoff, not at first landing.
         p.evaluate("""()=>{setup(12,2,{bombs:{12:{armed:false,ownerId:actor,remainingHits:1}},freezeTraps:{12:{armed:false,ownerId:actor,remainingHits:1}}});
           const items={boxes:[],bombs:{12:{armed:true,ownerId:actor,remainingHits:1}},freezeTraps:{12:{armed:true,ownerId:actor,remainingHits:1}}};
-          inject([{text:'A: 12 → 14 (dice)',d:1000,gap:170,frame:{movement:motion(12,14,'dice'),boardItems:items}}],n=>{Object.assign(n,items);n.players[0].position=14})}""")
+          inject([{text:'A: 12 → 14 (dice)',d:1000,gap:340,frame:{movement:motion(12,14,'dice'),boardItems:items}}],n=>{Object.assign(n,items);n.players[0].position=14})}""")
         wait(p,"!!document.querySelector('.motion-token[data-motion-source=dice]')")
         wait(p,"!!document.querySelector('.cell[data-pos=\"12\"] .bomb[data-armed=true]')")
         progress=p.evaluate("""()=>{const a=document.querySelector('.motion-token.motion-moving').getAnimations().find(x=>x.effect.getTiming().duration===1000);return a.currentTime}""")
@@ -55,7 +55,7 @@ with sync_playwright() as pw:
         wait(p,"!boardCache.get($('game-board')).running")
         # Freeze transfer must target the victim even when currentId is somebody else.
         p.evaluate("""()=>{setup(13,2,{freezeTraps:{13:{armed:true,ownerId:other,remainingHits:1}}});const n=structuredClone(state);n.players[0].freeze=1;
-          inject([{text:'Freeze Trap aktif',d:900,frame:{effectCue:{playerId:actor,item:'freeze',position:13,origin:'trap'},effectState:fixtureStatus(n),boardItems:{boxes:[],bombs:{},freezeTraps:{}}}}],n=>{n.freezeTraps={};n.players[0].freeze=1})}""")
+          inject([{text:'Freeze Trap aktif',d:1250,frame:{effectCue:{playerId:actor,item:'freeze',position:13,origin:'trap'},effectState:fixtureStatus(n),boardItems:{boxes:[],bombs:{},freezeTraps:{}}}}],n=>{n.freezeTraps={};n.players[0].freeze=1})}""")
         wait(p,"!!document.querySelector('.effect-transfer[data-item=freeze]')")
         assert p.evaluate("!document.querySelector('.motion-token[data-player-id=\"'+actor+'\"] [data-effect=freeze]')")
         wait(p,"!!document.querySelector('.motion-token[data-player-id=\"'+actor+'\"] .effect-attachment[data-item=freeze]')")
@@ -68,14 +68,14 @@ with sync_playwright() as pw:
         # also flies from the board but its hidden contents never appear.
         if width==390:
             p.evaluate("""()=>{setup(23,2,{bombs:{23:{armed:true,ownerId:other,remainingHits:1}}});const items={boxes:[],bombs:{},freezeTraps:{}};
-              inject([{text:'Land Mine meledak di petak 23',d:900,frame:{effectCue:{playerId:actor,item:'land-mine',position:23,origin:'trap'},effectState:fixtureStatus(state),boardItems:items}},
-              {text:'A: 23 → 13 (Land Mine)',d:900,gap:170,frame:{movement:motion(23,13,'Land Mine')}}],n=>{Object.assign(n,items);n.players[0].position=13})}""")
+              inject([{text:'Land Mine meledak di petak 23',d:1250,frame:{effectCue:{playerId:actor,item:'land-mine',position:23,origin:'trap'},effectState:fixtureStatus(state),boardItems:items}},
+              {text:'A: 23 → 13 (Land Mine)',d:900,gap:340,frame:{movement:motion(23,13,'Land Mine')}}],n=>{Object.assign(n,items);n.players[0].position=13})}""")
             wait(p,"!!document.querySelector('.effect-transfer[data-item=land-mine]')")
             wait(p,"!!document.querySelector('.motion-token.motion-moving .effect-attachment[data-item=land-mine]')")
             assert p.evaluate("!!document.querySelector('.motion-token.motion-moving[data-player-id=\"'+actor+'\"] .effect-attachment[data-item=land-mine]')")
             wait(p,"!boardCache.get($('game-board')).running")
             wait(p,"!document.querySelector('.effect-attachment[data-item=land-mine]')")
-            p.evaluate("""()=>{setup(13,2,{boxes:[13]});inject([{text:'Player memperoleh Board Mystery Box',d:900,frame:{effectCue:{playerId:actor,item:'gift',position:13,origin:'gift'},boardItems:{boxes:[],bombs:{},freezeTraps:{}}}}],n=>n.boxes=[])}""")
+            p.evaluate("""()=>{setup(13,2,{boxes:[13]});inject([{text:'Player memperoleh Board Mystery Box',d:1250,frame:{effectCue:{playerId:actor,item:'gift',position:13,origin:'gift'},boardItems:{boxes:[],bombs:{},freezeTraps:{}}}}],n=>n.boxes=[])}""")
             wait(p,"!!document.querySelector('.effect-transfer[data-item=gift]')")
             wait(p,"!!document.querySelector('.motion-token .effect-attachment[data-item=gift]')")
             wait(p,"!boardCache.get($('game-board')).running")
@@ -86,7 +86,7 @@ with sync_playwright() as pw:
             assert p.evaluate("!!document.querySelector('.motion-token [data-effect=double-dice]')")
             # Activation is a single event, followed by the available extra
             # roll log with NO duplicate map notification.
-            p.evaluate("""()=>{const n=structuredClone(state);n.players[0].extra=1;n.players[0].extraNext=0;inject([{text:'Double Dice: kesempatan roll ekstra aktif',d:900,frame:{effectCue:{playerId:actor,item:'double-dice',position:13,origin:'notice'},effectState:fixtureStatus(n)}},{text:'Roll tambahan Double Dice tersedia',d:0,frame:{motion:null,effectState:fixtureStatus(n)}}],n=>{n.players[0].extra=1;n.players[0].extraNext=0})}""")
+            p.evaluate("""()=>{const n=structuredClone(state);n.players[0].extra=1;n.players[0].extraNext=0;inject([{text:'Double Dice: kesempatan roll ekstra aktif',d:1250,frame:{effectCue:{playerId:actor,item:'double-dice',position:13,origin:'notice'},effectState:fixtureStatus(n)}},{text:'Roll tambahan Double Dice tersedia',d:0,frame:{motion:null,effectState:fixtureStatus(n)}}],n=>{n.players[0].extra=1;n.players[0].extraNext=0})}""")
             wait(p,"!!document.querySelector('.effect-transfer[data-item=double-dice]')")
             wait(p,"!!document.querySelector('.motion-token .effect-attachment[data-item=double-dice]')")
             wait(p,"!boardCache.get($('game-board')).running")
@@ -96,8 +96,8 @@ with sync_playwright() as pw:
         notice_widths=[]
         for item,txt,title in [('shield','Shield Player memblokir ular','Shield aktif'),('break-ladders','Break Ladders Player memblokir tangga','Tangga gagal'),('shield-trap','Shield Trap memblokir Land Mine','Bom tertahan'),('shield-trap','Shield Trap memblokir Freeze Trap','Freeze tertahan')]:
             p.evaluate("""([item,txt])=>{setup(12,2);let n=structuredClone(state);const field={shield:'shield','shield-trap':'trapShield','break-ladders':'breakLadder'}[item];n.players[0][field]=1;n.version++;applyState(n);
-              inject([{text:'A: 12 → 13 (dice)',d:600,gap:170,frame:{movement:motion(12,13,'dice')}},
-              {text:txt,d:900,frame:{effectCue:{playerId:actor,item,position:13,origin:'blocked'},effectState:fixtureStatus(n)}}],n=>n.players[0].position=13)}""",[item,txt])
+              inject([{text:'A: 12 → 13 (dice)',d:600,gap:340,frame:{movement:motion(12,13,'dice')}},
+              {text:txt,d:1250,frame:{effectCue:{playerId:actor,item,position:13,origin:'blocked'},effectState:fixtureStatus(n)}}],n=>n.players[0].position=13)}""",[item,txt])
             wait(p,"!!document.querySelector('.motion-token.motion-moving')")
             assert p.locator('.protection-impact').count()==0
             assert p.locator('.motion-token .pawn-effect-badge[data-effect="'+item+'"]').count()==1

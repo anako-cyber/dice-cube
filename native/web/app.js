@@ -252,7 +252,7 @@ function pawnPlate(p){const plate=E('div','pawn-plate');plate.append(pawnName(p.
 function startPawn(p,visual=p,global=0){const chip=E('span','start-pawn'+(p.locked?' hardcore-locked':''));chip.dataset.playerId=p.id;const avatar=hardcoreAvatar(p.profile,!!p.locked),effects=E('span','pawn-effects');avatar.append(effects);updatePawnEffects(effects,visual,global);chip.append(avatar,pawnName(p.profile,!!p.locked));return chip}
 
 // Shared rail cadence mirrors the server's motion settle allowance.
-const RAIL_HOP_MS=185,RAIL_GAP_MS=42,RAIL_LEAD_MS=40;
+const RAIL_HOP_MS=250,RAIL_GAP_MS=90,RAIL_LEAD_MS=70;
 function firstBoardLandingMs(event,duration){
  if(event.source==='dice'&&event.from===0)return duration*365/(205*Math.max(1,Math.abs(event.to-event.from))+160);
  return duration;
@@ -419,10 +419,10 @@ function initProfile(){
  for(const id of ['profile-color','invite-color'])$(id).addEventListener('input',event=>{profile.color=event.target.value;updateProfile()});
  $('nickname').addEventListener('input',updateProfile);$('invite-name').addEventListener('input',()=>{$('nickname').value=$('invite-name').value;updateProfile();$('invite-error').classList.add('hidden')});$('shape').addEventListener('change',updateProfile);renderProfile();
 }
-function settings(){return {mode:roomMode,maxPlayers:+$('max-players').value,hardcore:$('hardcore').checked,tacticalInventory:roomMode==='powerups'&&$('inventory-opt').checked,bombLanding:roomMode==='powerups'&&$('bomb-opt').checked,bombLandingLimit:+$('bomb-limit').value,bots:+$('bots').value||0,tempo:$('tempo-select').value}}
+function settings(){return {mode:roomMode,maxPlayers:+$('max-players').value,hardcore:$('hardcore').checked,tacticalInventory:roomMode==='powerups'&&$('inventory-opt').checked,bombLanding:roomMode==='powerups'&&$('bomb-opt').checked,bombLandingLimit:+$('bomb-limit').value,bots:+$('bots').value||0,tempo:$('tempo-select').value,turnOrder:$('turn-order-select').value}}
 function refreshPresets(){const el=$('preset-select');el.replaceChildren();option(el,'','Load preset');presets.forEach((p,i)=>option(el,String(i),p.name))}
 function savePreset(){const p={name:selectedMap().name+' · '+roomMode+' · '+$('max-players').value+'P',mapId:selectedMap().id.startsWith('random-')?'random':selectedMap().id,difficulty:$('map-level').value,themeId:$('random-theme').value,settings:settings()};presets.unshift(p);presets=presets.slice(0,12);writeLocal('rung-presets',presets);refreshPresets();toast('Preset disimpan')}
-async function loadPreset(){const p=presets[+$('preset-select').value];if(!p||$('preset-select').value==='')return;const s=p.settings;setMode(s.mode);$('max-players').value=s.maxPlayers;refreshBots();$('bots').value=s.bots;$('tempo-select').value=s.tempo||'relaxed';$('hardcore').checked=s.hardcore;$('inventory-opt').checked=s.tacticalInventory;$('bomb-opt').checked=s.bombLanding;$('bomb-limit').value=s.bombLandingLimit;$('bomb-value').value=s.bombLandingLimit;$('bomb-limit-label').classList.toggle('hidden',!s.bombLanding);if(p.mapId==='random'){$('map-level').value=LEVELS[p.difficulty]?p.difficulty:'medium';$('random-theme').value=p.themeId||'';if(!await generateRandomMap())return}else if(roomMaps().some(m=>m.id===p.mapId))$('map-select').value=p.mapId;renderHomeBoard();toast('Preset dimuat')}
+async function loadPreset(){const p=presets[+$('preset-select').value];if(!p||$('preset-select').value==='')return;const s=p.settings;setMode(s.mode);$('max-players').value=s.maxPlayers;refreshBots();$('bots').value=s.bots;$('tempo-select').value=s.tempo||'relaxed';$('turn-order-select').value=s.turnOrder||'random';$('hardcore').checked=s.hardcore;$('inventory-opt').checked=s.tacticalInventory;$('bomb-opt').checked=s.bombLanding;$('bomb-limit').value=s.bombLandingLimit;$('bomb-value').value=s.bombLandingLimit;$('bomb-limit-label').classList.toggle('hidden',!s.bombLanding);if(p.mapId==='random'){$('map-level').value=LEVELS[p.difficulty]?p.difficulty:'medium';$('random-theme').value=p.themeId||'';if(!await generateRandomMap())return}else if(roomMaps().some(m=>m.id===p.mapId))$('map-select').value=p.mapId;renderHomeBoard();toast('Preset dimuat')}
 function cellPos(n){const row=Math.floor((n-1)/10),offset=(n-1)%10,col=row%2?9-offset:offset;return{x:col*100+50,y:(9-row)*100+50}}
 const SVG_NS='http://www.w3.org/2000/svg';
 function svgEl(tag,attrs){const el=document.createElementNS(SVG_NS,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));return el}
@@ -767,7 +767,7 @@ function refreshMotionControls(){
  const inventoryHint=$('inventory-hint');inventoryHint.textContent=allowed?'Ketuk hadiah untuk melihat detail.':'Hadiah hanya bisa dibuka saat giliranmu.';
  const currentName=profileText(state.players.find(p=>p.id===state.currentId));
  let turnText=state.phase==='lobby'?'Siap di lobby':state.phase==='game_over'?'Pertandingan selesai':'Turn '+state.turn+' · '+currentName;
- let help=busyMotion||lockedMotion?'Menampilkan gerakan…':allowed?(me?.locked?'🔒 Hardcore: perlu roll 1':'Giliranmu · Tap dadu / Spasi'):state.phase==='decision'?'Menunggu keputusan item':state.phase==='game_over'?'Game Over':lobby?'Game belum dimulai':me?.winner?'Kamu sudah finis!':'Menunggu '+currentName;
+ let help=openingActive()?'Menampilkan urutan giliran…':busyMotion||lockedMotion?'Menampilkan gerakan…':allowed?(me?.locked?'🔒 Hardcore: perlu roll 1':'Giliranmu · Tap dadu / Spasi'):state.phase==='decision'?'Menunggu keputusan item':state.phase==='game_over'?'Game Over':lobby?'Game belum dimulai':me?.winner?'Kamu sudah finis!':'Menunggu '+currentName;
  if(busyMotion&&record.displayTurn)turnText='Turn '+record.displayTurn.turn+' · '+profileText(state.players.find(p=>p.id===record.displayTurn.id));
  const waitingReward=!busyMotion&&!lockedMotion&&state.phase==='decision'&&state.pending?.kind==='reward';
  if(waitingReward)help='Menunggu '+profileText(state.players.find(p=>p.id===state.pending.playerId))+' pilih hadiah';
@@ -828,7 +828,7 @@ function paintMapNotice(record,event){
  return notice;
 }
 function showStaticNotice(record,event){
- const notice=paintMapNotice(record,event);staticNoticeTimer=setTimeout(()=>notice.classList.add('hidden'),1300);
+ const notice=paintMapNotice(record,event);staticNoticeTimer=setTimeout(()=>notice.classList.add('hidden'),1450);
 }
 function cueTarget(record,id){
  const t=record.tokens.get(id)?.el;
@@ -909,7 +909,7 @@ async function showProtectionImpact(record,event,duration){
  try{await Promise.all(animations)}finally{cleanup()}
 }
 async function showSharedNotice(record,event){
- const duration=event.motion?.durationMs||900,generation=record.generation;
+ const duration=event.motion?.durationMs||1250,generation=record.generation;
  if(event.motion&&motionElapsed(event.motion)>=duration)return;
  const notice=paintMapNotice(record,event);
  const list=[animateOnce(record,notice,[{opacity:0,transform:'translateY(4px) scale(.96)'},{opacity:1,transform:'translateY(0) scale(1)',offset:.13},{opacity:1,transform:'translateY(0) scale(1)',offset:.87},{opacity:0,transform:'translateY(-3px) scale(1)'}],{duration,easing:'linear'},event.motion)];
@@ -981,7 +981,7 @@ async function runMotion(record){
     const next=record.queue[0];
     if(event.movement.source==='Swap'&&next?.type==='move'&&next.movement.source==='Swap'&&event.movement.from===next.movement.to&&event.movement.to===next.movement.from&&event.movement.playerId!==next.movement.playerId){record.queue.shift();publishMotionEvent(record,next);await Promise.all([moveToken(record,event.movement,speed,generation,event.motion),moveToken(record,next.movement,speed,generation,next.motion)]);presentBoardItems(record,next.boardItems||event.boardItems);presentEffectState(record,next.effectState||event.effectState)}
     else {await moveToken(record,event.movement,speed,generation,event.motion);presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState);if(event.movement.source==='Land Mine'&&record.mineAttachment){fadeRemove(record.mineAttachment);record.mineAttachment=null}}
-    const settle=event.motion?Math.max(0,event.motion.startAtMs+event.motion.durationMs+(event.motion.settleMs??170)-serverNowMs()):170;
+    const settle=event.motion?Math.max(0,event.motion.startAtMs+event.motion.durationMs+(event.motion.settleMs??340)-serverNowMs()):340;
     if(settle>0&&generation===record.generation)await new Promise(resolve=>setTimeout(resolve,settle));
    }else {presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState)}
   }
@@ -1257,16 +1257,30 @@ function powerPresentation(){
  if(defer){presentedPower.deferred=true;return presentedPower.game}
  presentedPower={code:state.code,matchId:state.matchId,game:state,deferred:false};return state;
 }
+const TURN_OPENING_MS=2600;
+let openingMatch=null;
+function openingActive(){return !!(state&&session&&state.turn===1&&state.rollNumber===0&&state.phase==='pre_roll'&&state.openingUntilMs&&state.motionUntilMs>=state.openingUntilMs&&serverNowMs()<state.openingUntilMs)}
+function renderTurnOpening(){
+ const panel=$('turn-opening');if(!openingActive()){panel.classList.add('hidden');return}
+ if(openingMatch===state.matchId&&!panel.classList.contains('hidden'))return;
+ openingMatch=state.matchId;const order=state.players.filter(roomMember),list=$('turn-opening-list');
+ $('turn-opening-mode').textContent=state.settings.turnOrder==='join'?'SESUAI URUTAN JOIN':'HASIL ACAKAN SERVER';
+ $('turn-opening-first').textContent='Giliran pertama · '+profileText(order[0]);list.replaceChildren();
+ for(const [i,p] of order.entries()){const card=E('div','opening-player'+(i===0?' opening-first':''));card.dataset.playerId=p.id;card.append(E('span','opening-number',String(i+1)),hardcoreAvatar(p.profile,!!p.locked),E('b',null,profileText(p)));list.append(card)}
+ panel.classList.remove('hidden');const elapsed=Math.max(0,TURN_OPENING_MS-(state.openingUntilMs-serverNowMs()));
+ if(!gameMotionReduced()&&!document.hidden){for(const [i,card] of [...list.children].entries()){const delay=100+i*140-elapsed;if(delay+320>0)card.animate([{opacity:0,transform:'translateY(12px) scale(.9)'},{opacity:1,transform:'translateY(-2px) scale(1.025)',offset:.78},{opacity:1,transform:'none'}],{duration:320,delay,fill:'backwards',easing:'ease-out'})}}
+}
 function renderRoom(){
  if(!state||!session)return;const visualPower=powerPresentation();syncRoomClass();const me=state.players.find(x=>x.id===session.playerId);if(!me){resetSession();return}const lobby=state.phase==='lobby',end=state.phase==='game_over',isHost=state.hostId===me.id,myTurn=state.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited;const members=state.players.filter(roomMember),out=state.players.filter(p=>!roomMember(p));
- $('room-title').textContent='Room '+state.code;$('room-mode').textContent=state.settings.mode==='classic'?'CLASSIC':'POWER UPS';$('board-mode').textContent=$('room-mode').textContent;$('room-sub').textContent=state.map.name+' · '+levelLabel(state.map.difficulty)+' · '+members.length+'/'+state.settings.maxPlayers+' players · '+(TEMPO_LABEL[state.settings.tempo]||'Santai')+(state.settings.hardcore?' · HARDCORE':'');
+ $('room-title').textContent='Room '+state.code;$('room-mode').textContent=state.settings.mode==='classic'?'CLASSIC':'POWER UPS';$('board-mode').textContent=$('room-mode').textContent;$('room-sub').textContent=state.map.name+' · '+levelLabel(state.map.difficulty)+' · '+members.length+'/'+state.settings.maxPlayers+' players · '+(state.settings.turnOrder==='join'?'Urutan join':'Acak')+' · '+(TEMPO_LABEL[state.settings.tempo]||'Santai')+(state.settings.hardcore?' · HARDCORE':'');
  $('lobby-banner').classList.toggle('hidden',!lobby);$('edit-profile').classList.toggle('hidden',!lobby);setButtonLabel($('ready'),me.ready?'✓ Ready':'Ready');$('ready').classList.toggle('hidden',isHost);$('start').classList.toggle('hidden',!isHost);$('start').disabled=state.players.length<2||state.players.some(p=>p.id!==state.hostId&&!p.ready);$('lobby-message').textContent=(state.players.length<2?'Butuh minimal dua pemain.':state.players.every(p=>p.ready||p.id===state.hostId)?'Semua siap. Host dapat mulai.':(members.filter(p=>p.ready||p.id===state.hostId).length+'/'+members.length+' siap · Menunggu pemain lain.'))+(state.continuedSession?' · Lanjutan ronde sebelumnya':'')+(me.inventory.length?' · 🎁 '+me.inventory.length+' hadiah dibawa':'');
  $('player-count').textContent=members.length+'/'+state.settings.maxPlayers;setButtonLabel($('mobile-players'),'♟ Pemain '+members.length+'/'+state.settings.maxPlayers);$('players').replaceChildren();$('out-players').classList.toggle('hidden',!out.length);$('out-players').textContent=out.length?'OUT · '+out.map(p=>p.profile.nickname).join(', '):'';
- for(const [seat,p] of [...members].sort((a,b)=>Number(b.id===state.hostId)-Number(a.id===state.hostId)||(a.joinOrder||0)-(b.joinOrder||0)).entries()){const card=E('div','player-card'+(p.id===state.currentId?' current':'')+(p.winner?' winner':'')+(p.locked?' hardcore-locked':''));const seatNumber=E('span','seat-number'+(p.id===state.hostId?' seat-host':''),String(seat+1));seatNumber.title=p.id===state.hostId?'Host room':'Urutan bergabung';card.append(seatNumber,hardcoreAvatar(p.profile,!!p.locked));const info=E('div','info');const name=E('b',null,profileText(p)+(p.id===me.id?' (You)':'')+(p.bot?' 🤖':''));name.title=profileText(p);info.append(name);const playerStatus=E('small','player-status');if(p.id===state.hostId)playerStatus.append(E('span','host-badge','HOST'));if(p.locked)playerStatus.append(E('span','hardcore-status','🔒 Terkunci'));playerStatus.append(E('span',null,p.winner?'🏆 Spectator':lobby?(p.id===state.hostId?'':p.ready?'✓ Ready':'Waiting'):'Petak '+p.position+' · '+p.rolls+' roll'));info.append(playerStatus);const ef=E('div','effects');for(const effect of effectList(p.winner?p:visualPower.players.find(x=>x.id===p.id)||p,visualPower.friendlyFire))ef.append(effect);info.append(ef);card.append(info,winBadge(p));if(lobby&&isHost&&p.id!==me.id){const kick=E('button','ghost','×');kick.title='Kick '+p.profile.nickname;kick.addEventListener('click',()=>act({type:'kick',player_id:p.id},kick,''));card.append(kick)}$('players').append(card)}
+ $('players-heading').title=lobby?'Host dan urutan bergabung':'Urutan giliran pertandingan';const orderedMembers=lobby?[...members].sort((a,b)=>Number(b.id===state.hostId)-Number(a.id===state.hostId)||Number(a.bot)-Number(b.bot)||(a.joinOrder||0)-(b.joinOrder||0)):members;
+ for(const [seat,p] of orderedMembers.entries()){const card=E('div','player-card'+(p.id===state.currentId?' current':'')+(p.winner?' winner':'')+(p.locked?' hardcore-locked':''));const seatNumber=E('span','seat-number'+(p.id===state.hostId?' seat-host':''),String(seat+1));seatNumber.title=lobby?(p.id===state.hostId?'Host room':'Urutan bergabung'):'Giliran ke-'+(seat+1);card.append(seatNumber,hardcoreAvatar(p.profile,!!p.locked));const info=E('div','info');const name=E('b',null,profileText(p)+(p.id===me.id?' (You)':'')+(p.bot?' 🤖':''));name.title=profileText(p);info.append(name);const playerStatus=E('small','player-status');if(p.id===state.hostId)playerStatus.append(E('span','host-badge','HOST'));if(p.locked)playerStatus.append(E('span','hardcore-status','🔒 Terkunci'));playerStatus.append(E('span',null,p.winner?'🏆 Spectator':lobby?(p.id===state.hostId?'':p.ready?'✓ Ready':'Waiting'):'Petak '+p.position+' · '+p.rolls+' roll'));info.append(playerStatus);const ef=E('div','effects');for(const effect of effectList(p.winner?p:visualPower.players.find(x=>x.id===p.id)||p,visualPower.friendlyFire))ef.append(effect);info.append(ef);card.append(info,winBadge(p));if(lobby&&isHost&&p.id!==me.id){const kick=E('button','ghost','×');kick.title='Kick '+p.profile.nickname;kick.addEventListener('click',()=>act({type:'kick',player_id:p.id},kick,''));card.append(kick)}$('players').append(card)}
  $('ranking').replaceChildren();if(!state.rankings.length)$('ranking').append(E('small','muted','Belum ada pemenang.'));state.rankings.forEach((id,i)=>{const p=state.players.find(x=>x.id===id);if(p){const r=E('div','rank-item');r.append(E('span',null,['🥇','🥈','🥉'][i]||'#'+(i+1)),token(p.profile),E('span',null,p.profile.nickname+(end&&!p.winner?(i===0?' · Menang WO':' · Kalah'):'') ));$('ranking').append(r)}});for(const id of [...(state.forfeitRank||[])].reverse()){const p=state.players.find(x=>x.id===id);if(p)$('ranking').append(E('div','rank-item',p.profile.nickname+' · OUT (Forfeit)'))}if(end){const details=E('div','tip');for(const p of state.players){details.append(E('b',null,p.profile.nickname),E('p',null,p.rolls+' roll · '+p.boxes+' box · '+p.used+' item · '+p.snakes+' ular · '+p.ladders+' tangga · '+p.traps+' trap · '+p.skipped+' skip'))}$('ranking').append(details)}
  $('rematch').classList.toggle('hidden',!end||me.forfeited||me.continuing||!state.continueDeadline);$('match-result-open').classList.toggle('hidden',!end);$('replay-open').disabled=!state.replayCount||isButtonBusy($('replay-open'));
  $('map-name').textContent=state.map.name;$('turn-label').textContent=lobby?'Siap di lobby':end?'Pertandingan selesai':'Turn '+state.turn+' · '+profileText(state.players.find(p=>p.id===state.currentId));$('ff').classList.toggle('hidden',!visualPower.friendlyFire);$('ff').textContent='🔥 Friendly Fire aktif · '+visualPower.friendlyFire+' turn tersisa';
- board($('game-board'),state.map,state.players,state);syncStartTokens(boardCache.get($('game-board')));$('roll').disabled=!myTurn;$('mobile-roll').disabled=!myTurn;
+ board($('game-board'),state.map,state.players,state);syncStartTokens(boardCache.get($('game-board')));renderTurnOpening();$('roll').disabled=!myTurn;$('mobile-roll').disabled=!myTurn;
  const inv=state.settings.mode==='powerups'&&state.settings.tacticalInventory&&!lobby;$('inventory-panel').classList.toggle('hidden',!inv);$('mobile-inventory').disabled=!inv;$('clear-inventory').disabled=!myTurn||!me.inventory.length;$('inventory-slots').replaceChildren();
  for(let i=0;i<3;i++){
   const item=me.inventory[i],slot=E('button','inventory-slot'+(item?' filled':''));
@@ -1662,11 +1676,13 @@ function followDieMesh(scene){
 
 function updateContinueTimer(){const deadline=state?.continueDeadline;$('result-timer').textContent=deadline?'Pilih dalam '+secondsRemaining(deadline)+' detik · tidak memilih = Exit':'';}
 function updateTimer(){
+ if(!openingActive()&&!$('turn-opening').classList.contains('hidden'))$('turn-opening').classList.add('hidden');
  if(presentedPower?.deferred&&state&&(gameMotionReduced()||(!sharedMotionLocked()&&!boardCache.get($('game-board'))?.running)))renderRoom();
  if(session&&state&&lastMotionGate!==sharedMotionLocked())refreshMotionControls();
  updateContinueTimer();updateRewardTimeout();
  const timer=$('timer'),deadline=state?.deadline;
  if(!deadline){timer.textContent='–';timer.classList.remove('timer-urgent');timer.removeAttribute('title');return}
+ if(openingActive()){timer.textContent='Siap…';timer.classList.remove('timer-urgent');return}
  const shown=secondsRemaining(deadline);
  timer.textContent=shown+'s';timer.classList.toggle('timer-urgent',shown<=5);
  timer.title=serverClock?'Hitung mundur sinkron dengan server':'Menunggu sinkronisasi server';
