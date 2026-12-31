@@ -289,6 +289,9 @@ pub struct Player {
     pub wins: u32,
     pub join_order: u64,
     pub inventory: Vec<String>,
+    // Invalid automatic/overflow mine rewards wait for a valid personal turn.
+    #[serde(skip)]
+    deferred_mines: u32,
     pub shield: u8,
     pub trap_shield: u8,
     pub reverse: u8,
@@ -355,6 +358,7 @@ impl Player {
             wins: 0,
             join_order: 0,
             inventory: vec![],
+            deferred_mines: 0,
             shield: 0,
             trap_shield: 0,
             reverse: 0,
@@ -764,6 +768,7 @@ impl Room {
             v["ackActionId"] = serde_json::json!(p.action_ids.back());
             v["ackChatId"] = serde_json::json!(p.chat_action_ids.back());
             v["ackRewardReceipt"] = serde_json::json!(p.action_receipt);
+            v["deferredMineCount"] = serde_json::json!(p.deferred_mines);
         }
         if let Some(players) = v["players"].as_array_mut() {
             for p in players {
@@ -1079,6 +1084,7 @@ impl Room {
             p.continuing = false;
             if !self.continued_session {
                 p.inventory.clear();
+                p.deferred_mines = 0;
                 p.wins = 0;
             }
             p.shield = 0;
@@ -1251,6 +1257,15 @@ impl Room {
             ));
             self.end_turn();
             return;
+        }
+        // A rejected automatic or overflow Land Mine is never erased. Place
+        // at most one on the next legal playable personal turn; do not reroll
+        // rewards, exceed the three normal inventory slots or keep overwriting.
+        let i = self.current;
+        if self.players[i].deferred_mines > 0 && self.mine_placement_problem(i).is_none() {
+            self.players[i].deferred_mines -= 1;
+            self.note(format!("{} memasang Land Mine yang ditahan", self.players[i].profile.nickname));
+            self.apply_item(i, "land-mine", None);
         }
         // Keep queued Double Dice through a frozen turn; it activates on the
         // next playable personal turn, never on the turn it was acquired.
@@ -1636,6 +1651,20 @@ impl Room {
         self.queue.iter().filter(|r| r.player == i).count()
             + usize::from(self.pending.as_ref().is_some_and(|p| &p.player_id == id))
     }
+    fn mine_placement_problem(&self, i: usize) -> Option<&'static str> {
+        let p = self.players[i].position;
+        if p == 0 || p == 100 { Some("START/FINISH tidak boleh dipasangi bom") }
+        else if self.map.snakes.contains_key(&p) { Some("kepala ular tidak boleh dipasangi bom") }
+        else if !self.settings.bomb_landing && self.bombs.contains_key(&p) { Some("petak sudah berisi bom") }
+        else { None }
+    }
+    fn ladder_foot_hint(&self, position: u8) -> &'static str {
+        if self.map.ladders.contains_key(&position) { " · kaki tangga: hanya kena jika gagal naik" } else { "" }
+    }
+    fn defer_mine(&mut self, i: usize) {
+        self.players[i].deferred_mines = self.players[i].deferred_mines.saturating_add(1);
+        self.note(format!("{}: Petak tidak valid · hadiah ditahan",self.players[i].profile.nickname));
+    }
     pub fn decide(&mut self, i: usize, choice: &str) -> Result<RewardReceipt, String> {
         let p = self.pending.clone().ok_or("Tidak ada keputusan pending")?;
         if p.player_id != self.players[i].id {
@@ -1647,7 +1676,19 @@ impl Room {
         let before = self.version;
         self.pending = None;
         self.phase = "resolving".into();
+        let invalid_mine = if p.item == "land-mine" && choice == "use" { self.mine_placement_problem(i) } else { None };
         let (outcome, item, detail) = match choice {
+            "use" if invalid_mine.is_some() => {
+                let reason=invalid_mine.unwrap();
+                if self.players[i].inventory.len() < 3 {
+                    self.players[i].inventory.push(p.item.clone());
+                    self.note(format!("{} menyimpan item karena petak tidak valid", self.players[i].profile.nickname));
+                    ("kept", "sealed".to_string(), format!("Petak tidak valid: {reason}. Land Mine disimpan, tidak dikonsumsi."))
+                } else {
+                    self.defer_mine(i);
+                    ("kept", "sealed".to_string(), format!("Petak tidak valid: {reason}. Inventory penuh; Land Mine ditahan hingga giliran dengan petak sah."))
+                }
+            }
             "keep" if self.players[i].inventory.len() < 3 => {
                 self.players[i].inventory.push(p.item.clone());
                 self.note(format!(
@@ -1703,7 +1744,7 @@ impl Room {
                     "Efek Freeze diselesaikan server".into()
                 }
             }
-            "land-mine" => format!("Land Mine · petak {}", p.position),
+            "land-mine" => format!("Land Mine · petak {}{}", p.position, self.ladder_foot_hint(p.position)),
             "double-dice" => "Double Dice · aktif pada giliran pribadi berikutnya".into(),
             "reverse-dice" | "break-ladders" | "heavy-dice" | "lucky-charm" | "friendly-fire"
             | "anchor" | "cleanse" => "Efek item diterapkan.".into(),
@@ -1717,6 +1758,11 @@ impl Room {
             || self.action_count >= 16
         {
             return Err("Inventory tidak bisa digunakan saat ini".into());
+        }
+        if self.players[i].inventory[slot] == "land-mine" {
+            if let Some(reason) = self.mine_placement_problem(i) {
+                return Err(format!("Petak tidak valid: {reason}. Land Mine tetap tersimpan."));
+            }
         }
         let before = self.version;
         self.action_count += 1;
@@ -1743,11 +1789,16 @@ impl Room {
             return Err("Inventory belum bisa dibersihkan".into());
         }
         self.players[i].inventory.clear();
+        self.players[i].deferred_mines = 0;
         self.note("Inventory dibersihkan".into());
         Ok(())
     }
     fn apply_item(&mut self, i: usize, item: &str, freeze_choice: Option<&str>) {
         if !self.settings.power() || !self.players[i].active() {
+            return;
+        }
+        if item == "land-mine" && self.mine_placement_problem(i).is_some() {
+            self.defer_mine(i);
             return;
         }
         self.players[i].used += 1;
@@ -1889,29 +1940,9 @@ impl Room {
                 }
             }
             "land-mine" => {
-                if p == 0
-                    || p == 100
-                    || self.map.snakes.contains_key(&p)
-                    || (!self.settings.bomb_landing && self.bombs.contains_key(&p))
-                {
-                    self.note("Land Mine: pemasangan tidak sah".into())
-                } else {
-                    let hits = if self.settings.bomb_landing {
-                        rng(1, self.settings.bomb_landing_limit)
-                    } else {
-                        1
-                    };
-                    self.bombs.insert(
-                        p,
-                        Trap {
-                            owner_id: self.players[i].id.clone(),
-                            armed: false,
-                            remaining_hits: hits,
-                            initial_hits: hits,
-                        },
-                    );
-                    self.note(format!("Land Mine di {p}, durability {hits} (belum armed)"));
-                }
+                let hits = if self.settings.bomb_landing { rng(1, self.settings.bomb_landing_limit) } else { 1 };
+                self.bombs.insert(p, Trap { owner_id: self.players[i].id.clone(), armed: false, remaining_hits: hits, initial_hits: hits });
+                self.note(format!("Land Mine di {p}, durability {hits} (belum armed){}", self.ladder_foot_hint(p)));
             }
             "dash" => {
                 if !self.players[i].locked && p < 94 {
@@ -1965,7 +1996,7 @@ impl Room {
                         initial_hits: 1,
                     },
                 );
-                self.note(format!("Freeze Trap dipasang di {p}"));
+                self.note(format!("Freeze Trap dipasang di {p}{}", self.ladder_foot_hint(p)));
             }
         } else {
             self.players[i].freeze = self.players[i].freeze.saturating_add(1);
@@ -2160,7 +2191,7 @@ impl Room {
                 if let Some(s) = self.players[i]
                     .inventory
                     .iter()
-                    .position(|x| helpful.contains(&x.as_str()))
+                    .position(|x| helpful.contains(&x.as_str()) && (x != "land-mine" || self.mine_placement_problem(i).is_none()))
                 {
                     let _ = self.use_inventory(i, s);
                     return;
@@ -2886,6 +2917,33 @@ mod tests {
             r.apply_item(i, "gravity", None);
             assert_eq!(r.players[i].position, 0);
         }
+    }
+    #[test]
+    fn invalid_land_mine_keeps_inventory_and_blind_reward() {
+        let mut r=room(true,false);r.settings.tactical_inventory=true;r.map.snakes.clear();r.map.ladders.clear();r.boxes.clear();r.bombs.clear();
+        let i=r.current;let j=(i+1)%r.players.len();let owner=r.players[i].id.clone();let other=r.players[j].id.clone();
+        r.map.snakes.insert(54,34);r.players[i].shield=2;r.players[i].position=53;r.move_to(i,54,"dice");assert_eq!(r.players[i].position,54);
+        r.players[i].inventory.push("land-mine".into());let before=r.version;let used=r.players[i].used;let actions=r.action_count;
+        let err=r.use_inventory(i,0).unwrap_err();assert!(err.contains("Petak tidak valid"));assert_eq!(r.players[i].inventory,vec!["land-mine"]);assert_eq!(r.players[i].used,used);assert_eq!(r.action_count,actions);assert_eq!(r.version,before);assert!(r.bombs.is_empty());
+        r.queue.push_back(Reward{player:i,item:"land-mine".into(),source:"Board".into(),number:1});r.phase="resolving".into();r.resume_roll=false;r.process_queue();
+        let receipt=r.decide(i,"use").unwrap();assert_eq!(receipt.outcome,"kept");assert!(receipt.detail.contains("Petak tidak valid"));assert_eq!(r.players[i].inventory.len(),2);assert_eq!(r.players[i].used,used);assert!(r.bombs.is_empty());
+        r.players[i].inventory.push("shield".into());r.queue.push_back(Reward{player:i,item:"land-mine".into(),source:"Lucky".into(),number:2});r.phase="resolving".into();r.process_queue();
+        let receipt=r.decide(i,"use").unwrap();assert_eq!(receipt.outcome,"kept");assert_eq!(r.players[i].inventory.len(),3);assert_eq!(r.players[i].deferred_mines,1);assert_eq!(r.snapshot_for(&owner)["deferredMineCount"],1);assert_eq!(r.snapshot_for(&other)["deferredMineCount"],0);
+        r.prepare_turn();assert_eq!(r.players[i].deferred_mines,1);assert!(r.bombs.is_empty());
+        r.players[i].position=55;r.prepare_turn();assert_eq!(r.players[i].deferred_mines,0);assert_eq!(r.players[i].used,used+1);assert!(!r.bombs[&55].armed);
+        r.settings.tactical_inventory=false;r.players[i].position=54;r.apply_item(i,"land-mine",None);assert_eq!(r.players[i].deferred_mines,1);assert_eq!(r.players[i].used,used+1);
+        r.players[i].position=56;r.prepare_turn();assert_eq!(r.players[i].deferred_mines,0);assert!(!r.bombs[&56].armed);
+    }
+    #[test]
+    fn ladder_foot_traps_wait_for_blocked_ladder_and_destination_traps_resolve() {
+        let mut r=room(true,false);r.map.snakes.clear();r.map.ladders.clear();r.boxes.clear();r.bombs.clear();r.freeze_traps.clear();
+        let i=r.current;let j=(i+1)%r.players.len();r.map.ladders.insert(20,50);r.map.snakes.insert(90,60);
+        r.players[i].position=20;r.apply_item(i,"land-mine",None);r.resolve_freeze(i,"trap");assert!(r.log.iter().any(|s|s.contains("kaki tangga: hanya kena jika gagal naik")));r.move_to(i,21,"dice");assert!(r.bombs[&20].armed&&r.freeze_traps[&20].armed);
+        r.players[j].position=19;r.move_to(j,20,"dice");assert_eq!(r.players[j].position,50);assert!(r.bombs.contains_key(&20)&&r.freeze_traps.contains_key(&20));
+        r.players[j].position=19;r.players[j].break_ladder=1;r.move_to(j,20,"dice");assert_eq!(r.players[j].position,10);assert!(!r.bombs.contains_key(&20));assert!(r.freeze_traps.contains_key(&20));
+        r.players[j].position=19;r.move_to(j,20,"dice");assert_eq!(r.players[j].position,20);assert_eq!(r.players[j].freeze,1);assert!(!r.freeze_traps.contains_key(&20));
+        r.players[i].position=50;r.apply_item(i,"land-mine",None);r.move_to(i,51,"dice");r.players[j].break_ladder=0;r.players[j].position=19;r.move_to(j,20,"dice");assert_eq!(r.players[j].position,40);
+        r.players[i].position=60;r.apply_item(i,"land-mine",None);r.move_to(i,61,"dice");r.players[j].position=89;r.move_to(j,90,"dice");assert_eq!(r.players[j].position,50);
     }
     #[test]
     fn private_inventory() {

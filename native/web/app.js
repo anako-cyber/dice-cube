@@ -7,12 +7,12 @@ const names={
  'shield-trap':['⚙️','Shield Trap','Lindungi dari Land Mine dan Freeze Trap selama 1–2 personal turn.'],
  'swap-place':['🔀','Swap Place','Tukar posisi dengan target acak yang sah. Peluang arah mengikuti petak: bawah cenderung maju, atas mundur. Winner dan Anchor tidak dipilih.'],
  'teleport':['🌀','Teleport','Maju maksimal 30 atau mundur maksimal 50; tujuan maksimum 90. Peluang arah mengikuti posisi.'],
- 'freeze':['🧊','Freeze','50:50 acak setelah dipakai: Self Freeze (skip giliran pribadi berikutnya) atau pasang Freeze Trap. Jika petak tidak sah, Self Freeze.'],
+ 'freeze':['🧊','Freeze','50:50 acak setelah dipakai: Self Freeze (skip giliran pribadi berikutnya) atau pasang Freeze Trap. Jika petak tidak sah, Self Freeze. Di kaki tangga, trap hanya kena jika pemain gagal naik.'],
  'break-ladders':['🪜','Break Ladders','Tidak dapat naik tangga selama dua roll berikutnya.'],
  'gravity':['↕️','Gravity','Arah dan jarak (1–35 petak) diacak saat dipakai: bawah cenderung maju, 41–59 seimbang, atas cenderung mundur.'],
  'reverse-dice':['↩️','Reverse Dice','Dadu bergerak mundur selama 2 roll.'],
  'double-dice':['🎲','Double Dice','Satu roll tambahan pada giliran pribadi berikutnya; jika Freeze, simpan sampai giliran yang bisa dimainkan.'],
- 'land-mine':['💣','Land Mine','Pasang bom di petak saat ini; aktif setelah ditinggalkan, korban mundur 10.'],
+ 'land-mine':['💣','Land Mine','Pasang bom di petak saat ini; aktif setelah ditinggalkan, korban mundur 10. Kepala ular, START/FINISH tidak sah. Di kaki tangga, bom hanya kena jika pemain gagal naik.'],
  'dash':['⚡','Dash','Maju 3–8 petak, maksimum langsung 94. Tidak membuka Hardcore Lock.'],
  'anchor':['⚓','Anchor','Cegah menjadi target Swap sampai awal giliran sendiri berikutnya.'],
  'lucky-charm':['🍀','Lucky Charm','Tambahan 10 poin persentase Lucky Mystery Box untuk 2 roll berikutnya.'],
@@ -770,19 +770,20 @@ function refreshMotionControls(){
  $('start').disabled=!lobby||!isHost||busy||isButtonBusy($('start'))||state.players.length<2||state.players.some(p=>p.id!==state.hostId&&!p.ready);
  const lockedMotion=sharedMotionLocked();lastMotionGate=lockedMotion;
  const allowed=!!me&&state.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited&&!busyMotion&&!lockedMotion&&!busy;
- $('roll').disabled=!allowed||isButtonBusy($('roll'));$('mobile-roll').disabled=!allowed||isButtonBusy($('mobile-roll'));$('dice').disabled=!allowed;$('dice').title=allowed?'Klik dadu untuk roll (atau Spasi)':'Menunggu giliran';$('dice').setAttribute('aria-label',rollAnticipation||$('dice').classList.contains('dice-tumbling')?'Dadu sedang bergulir':allowed?'Roll dadu · hasil terakhir '+(state.dice??'belum ada'):'Hasil dadu '+(state.dice??'belum ada'));$('clear-inventory').disabled=!allowed||!me?.inventory.length||isButtonBusy($('clear-inventory'));
+ $('roll').disabled=!allowed||isButtonBusy($('roll'));$('mobile-roll').disabled=!allowed||isButtonBusy($('mobile-roll'));$('dice').disabled=!allowed;$('dice').title=allowed?'Klik dadu untuk roll (atau Spasi)':'Menunggu giliran';$('dice').setAttribute('aria-label',rollAnticipation||$('dice').classList.contains('dice-tumbling')?'Dadu sedang bergulir':allowed?'Roll dadu · hasil terakhir '+(state.dice??'belum ada'):'Hasil dadu '+(state.dice??'belum ada'));$('clear-inventory').disabled=!allowed||!(me?.inventory.length||state.deferredMineCount)||isButtonBusy($('clear-inventory'));
  Array.from($('inventory-slots').children).forEach((el,i)=>{
   const filled=!!me?.inventory[i],openable=allowed&&filled&&Object.hasOwn(names,me.inventory[i]);
   el.disabled=!openable;el.classList.toggle('sealed',filled&&!openable);
   if(filled){el.title=openable?'Buka detail hadiah '+(i+1):'Hadiah tersegel hingga giliranmu';el.setAttribute('aria-label',openable?'Detail hadiah '+(i+1):'Hadiah '+(i+1)+' terkunci hingga giliranmu')}
  });
- const inventoryHint=$('inventory-hint');inventoryHint.textContent=allowed?'Ketuk hadiah untuk melihat detail.':'Hadiah hanya bisa dibuka saat giliranmu.';
+ const inventoryHint=$('inventory-hint');inventoryHint.textContent=(allowed?'Ketuk hadiah untuk melihat detail.':'Hadiah hanya bisa dibuka saat giliranmu.')+(state.deferredMineCount?' · '+state.deferredMineCount+' bom ditahan sampai petak sah.':'');
  const currentName=profileText(state.players.find(p=>p.id===state.currentId));
  let turnText=state.phase==='lobby'?'Siap di lobby':state.phase==='game_over'?'Pertandingan selesai':'Turn '+state.turn+' · '+currentName;
  let help=openingActive()?'Menampilkan urutan giliran…':busyMotion||lockedMotion?'Menampilkan gerakan…':allowed?(me?.locked?'🔒 Hardcore: perlu roll 1':'Giliranmu · Tap dadu / Spasi'):state.phase==='decision'?'Menunggu keputusan item':state.phase==='game_over'?'Game Over':lobby?'Game belum dimulai':me?.winner?'Kamu sudah finis!':'Menunggu '+currentName;
  if(busyMotion&&record.displayTurn)turnText='Turn '+record.displayTurn.turn+' · '+profileText(state.players.find(p=>p.id===record.displayTurn.id));
  const waitingReward=!busyMotion&&!lockedMotion&&state.phase==='decision'&&state.pending?.kind==='reward';
  if(waitingReward)help='Menunggu '+profileText(state.players.find(p=>p.id===state.pending.playerId))+' pilih hadiah';
+ if(state.deferredMineCount&&!busyMotion&&!lockedMotion)help+=' · '+state.deferredMineCount+' bom ditahan';
  if(busy)help='Memproses aksi…';
  if(rollAnticipation)help=performance.now()-rollAnticipation.started>=850?'Menunggu server…':'Roll dikirim…';
  const mobileStatus=matchMedia('(max-width:899px)').matches&&(waitingReward||!!rollAnticipation);
@@ -1294,7 +1295,7 @@ function renderRoom(){
  $('rematch').classList.toggle('hidden',!end||me.forfeited||me.continuing||!state.continueDeadline);$('match-result-open').classList.toggle('hidden',!end);$('replay-open').disabled=!state.replayCount||isButtonBusy($('replay-open'));
  $('map-name').textContent=state.map.name;$('turn-label').textContent=lobby?'Siap di lobby':end?'Pertandingan selesai':'Turn '+state.turn+' · '+profileText(state.players.find(p=>p.id===state.currentId));$('ff').classList.toggle('hidden',!visualPower.friendlyFire);$('ff').textContent='🔥 Friendly Fire aktif · '+visualPower.friendlyFire+' turn tersisa';
  board($('game-board'),state.map,state.players,state);syncStartTokens(boardCache.get($('game-board')));renderTurnOpening();$('roll').disabled=!myTurn;$('mobile-roll').disabled=!myTurn;
- const inv=state.settings.mode==='powerups'&&state.settings.tacticalInventory&&!lobby;$('inventory-panel').classList.toggle('hidden',!inv);$('mobile-inventory').disabled=!inv;$('clear-inventory').disabled=!myTurn||!me.inventory.length;$('inventory-slots').replaceChildren();
+ const inv=state.settings.mode==='powerups'&&state.settings.tacticalInventory&&!lobby;$('inventory-panel').classList.toggle('hidden',!inv);$('mobile-inventory').disabled=!inv;$('clear-inventory').disabled=!myTurn||!(me.inventory.length||state.deferredMineCount);$('inventory-slots').replaceChildren();
  for(let i=0;i<3;i++){
   const item=me.inventory[i],slot=E('button','inventory-slot'+(item?' filled':''));
   if(item){
@@ -1770,7 +1771,7 @@ function canInspectInventory(me){
  return !!me&&!!session&&state?.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited&&!me.departed&&!state.pending&&!sharedMotionLocked();
 }
 function hideInventoryDetail(){
- const dialog=$('item-dialog');inventoryDetail=null;if(dialog.open)dialog.close();
+ const dialog=$('item-dialog');inventoryDetail=null;dialog.querySelector('.action-error')?.remove();if(dialog.open)dialog.close();
  $('item-detail-icon').textContent='🎁';$('item-detail-title').textContent='Hadiah tersegel';$('item-detail-desc').textContent='';$('item-use-help').textContent='Hadiah hanya bisa dibuka saat giliranmu.';$('item-use').disabled=true;
 }
 function syncInventoryDetail(){
@@ -1778,14 +1779,16 @@ function syncInventoryDetail(){
  const me=state?.players.find(p=>p.id===session?.playerId);
  if(!canInspectInventory(me)||me.inventory[inventoryDetail.slot]!==inventoryDetail.item||state.matchId!==inventoryDetail.matchId){hideInventoryDetail();return}
  const allowed=!boardCache.get($('game-board'))?.running&&!busy;
- $('item-use').disabled=!allowed;$('item-use-help').textContent=allowed?'Pakai sekarang atau simpan untuk giliran berikutnya.':'Tunggu aksi dan gerakan selesai.';
+ const tile=me.position,atFoot=Object.hasOwn(state.map.ladders||{},tile),mine=inventoryDetail.item==='land-mine',trap=mine||inventoryDetail.item==='freeze';
+ const invalid=mine&&(tile===0||tile===100||Object.hasOwn(state.map.snakes||{},tile)||(!state.settings.bombLanding&&Object.hasOwn(state.bombs||{},tile)));
+ $('item-use').disabled=!allowed;$('item-use-help').textContent=!allowed?'Tunggu aksi dan gerakan selesai.':invalid?'Petak tidak valid untuk Land Mine. Item tetap tersimpan jika ditolak.':atFoot&&trap?'Kaki tangga: jebakan hanya kena jika pemain gagal naik.':'Pakai sekarang atau simpan untuk giliran berikutnya.';
 }
 function openInventoryDetail(slot){
  const me=state?.players.find(p=>p.id===session?.playerId);
  if(!canInspectInventory(me)||busy||boardCache.get($('game-board'))?.running)return;
  const item=me.inventory[slot],info=Object.hasOwn(names,item)?names[item]:null;if(!info)return;
- inventoryDetail={slot,item,matchId:state.matchId};
- $('item-detail-icon').textContent=info[0];$('item-detail-title').textContent=info[1];$('item-detail-desc').textContent=info[2];syncInventoryDetail();
+ $('item-dialog').querySelector('.action-error')?.remove();inventoryDetail={slot,item,matchId:state.matchId};
+ $('item-detail-icon').textContent=info[0];$('item-detail-title').textContent=info[1];$('item-detail-desc').textContent=['land-mine','freeze'].includes(item)?info[2].replace(/ Di kaki tangga.*$/,''):info[2];syncInventoryDetail();
  if(inventoryDetail&&!$('item-dialog').open){$('item-dialog').classList.remove('receipt-resolved');$('item-dialog').showModal();}
 }
 $('item-dialog').addEventListener('close',()=>{if(!$('item-dialog').open)hideInventoryDetail()});
