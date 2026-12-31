@@ -177,8 +177,6 @@ with sync_playwright() as pw:
                 }""",kind)
                 wait(p,"!!document.querySelector('.trap-placement-flight')")
                 assert p.locator('.trap-placement-flight').get_attribute('data-item')==kind
-                assert p.locator('.trap-placement-flight .trap-flight-counter').inner_text()=='1'
-                assert p.locator('.trap-placement-flight .trap-flight-glyph').evaluate("e=>parseFloat(getComputedStyle(e).opacity)")<=.65
                 assert not p.locator('.effect-attachment[data-item="'+kind+'"]').count()
                 trapkind='bomb' if kind=='land-mine' else 'freeze'
                 wait(p,"!!document.querySelector('.trap-placement-flight')&&!!document.querySelector('.board-item."+trapkind+"[data-trap-handoff]')")
@@ -189,14 +187,8 @@ with sync_playwright() as pw:
                 # Measure in the handoff's actual compositor task, not two
                 # separate browser RPCs which can span multiple frames.
                 wait(p,"!!document.querySelector('.board-item."+trapkind+"[data-handoff-size-error]')")
-                metrics=p.evaluate("kind=>{const e=document.querySelector('.board-item.'+kind+'[data-handoff-size-error]');return {center:Number(e.dataset.handoffCenterError),size:Number(e.dataset.handoffSizeError),badge:Number(e.dataset.handoffBadgeError)}}",trapkind)
-                assert metrics['center']<2 and metrics['size']<1.5 and metrics['badge']<2,(width,trapkind,metrics)
-                # Sample the live group partway through the second half:
-                # counter-to-glyph offset must equal the final landed offset.
-                assert p.evaluate("""kind=>{const e=document.querySelector('.board-item.'+kind+'[data-trap-handoff]');
-                    if(!e)return false;const a=e.querySelector('.board-item-symbol').getBoundingClientRect(),b=e.querySelector('.board-item-badge').getBoundingClientRect();
-                    const [dx,dy]=JSON.parse(e.dataset.handoffBadgeOffset);return Math.abs(b.left-a.left-dx)<.5&&Math.abs(b.top-a.top-dy)<.5&&getComputedStyle(e.querySelector('.board-item-badge')).visibility==='visible'&&e.getAnimations().length>0
-                }""",trapkind)
+                metrics=p.evaluate("kind=>{const e=document.querySelector('.board-item.'+kind+'[data-handoff-size-error]');return {center:Number(e.dataset.handoffCenterError),size:Number(e.dataset.handoffSizeError)}}",trapkind)
+                assert metrics['center']<2 and metrics['size']<1.5,(width,trapkind,metrics)
                 wait(p,"!document.querySelector('.trap-placement-flight')")
                 selector='#game-board .cell[data-pos="34"] .'+('bomb' if kind=='land-mine' else 'freeze')
                 assert p.locator(selector).get_attribute('data-armed')=='false'

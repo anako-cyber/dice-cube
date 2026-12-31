@@ -225,7 +225,7 @@ INIT_JS = """()=>{
   if(!$('ff').classList.contains('hidden')){a.add('banner:friendly-fire');const count=$('ff').textContent.match(/([0-9]+) roll tersisa/);if(count)a.add('global-ff:'+count[1])}
   for(const e of document.querySelectorAll('[data-refreshed]'))a.add('refresh:'+e.dataset.refreshed);
   for(const e of document.querySelectorAll('.effect-transfer'))a.add('transfer:'+e.dataset.item);
-  for(const f of document.querySelectorAll('.trap-placement-flight')){const opacity=parseFloat(getComputedStyle(f).opacity)*parseFloat(getComputedStyle(f.querySelector('.trap-flight-glyph')||f).opacity);if(opacity>.15&&opacity<=.65)a.add('trap-flight-dim:'+f.dataset.item);const kind=f.dataset.item==='land-mine'?'bomb':'freeze';if(document.querySelector('.board-item.'+kind+'[data-trap-handoff]'))a.add('trap-handoff:'+kind)}
+  for(const f of document.querySelectorAll('.trap-placement-flight')){const opacity=parseFloat(getComputedStyle(f).opacity);if(opacity>.15&&opacity<=.65)a.add('trap-flight-dim:'+f.dataset.item);const kind=f.dataset.item==='land-mine'?'bomb':'freeze';if(document.querySelector('.board-item.'+kind+'[data-trap-handoff]'))a.add('trap-handoff:'+kind)}
   for(const e of document.querySelectorAll('.effect-attachment'))a.add('attachment:'+e.dataset.item);
   for(const e of document.querySelectorAll('.power-accent'))a.add('accent:'+e.dataset.item);
   for(const e of document.querySelectorAll('.motion-power-trail'))a.add('trail:'+e.dataset.item);

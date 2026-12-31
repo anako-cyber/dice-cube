@@ -1004,7 +1004,7 @@ function glyphCharacterFrames(item){
   default:return null; // Teleport and Dash retain their approved portal/bolt choreography.
  }
 }
-function powerAccent(record,cue,target,duration,timing,iconHost=null){
+function powerAccent(record,cue,target,duration,timing,iconHost=null,preserveGlyph=false){
  const spec=POWER_ACCENTS[cue?.item];if(!spec||!target||gameMotionReduced()||document.hidden)return Promise.resolve();
  const [color,path,kind]=spec,svg=svgEl('svg',{class:'power-accent'+(iconHost?' in-badge effect-attachment':''),viewBox:'0 0 24 24','aria-hidden':'true'});
  svg.dataset.item=cue.item;svg.dataset.kind=kind;
@@ -1013,7 +1013,7 @@ function powerAccent(record,cue,target,duration,timing,iconHost=null){
  if(glyphFrames){svg.dataset.glyphMotion=cue.item;glyph.style.transformBox='fill-box';glyph.style.transformOrigin='center'}
  const animateGlyph=()=>glyphFrames?animateOnce(record,glyph,glyphFrames,{duration:Math.min(390,duration),easing:'ease-out',fill:'none'},timing):Promise.resolve();
  if(iconHost){
-  iconHost.classList.add('badge-icon-animating');iconHost.append(svg);
+  if(!preserveGlyph)iconHost.classList.add('badge-icon-animating');iconHost.append(svg);
   // Preserve the original badge box, count and glyph slot. A shape-specific
   // mini animation stays within that slot instead of growing above the pawn.
   const bounded=[{opacity:1,transform:'translate(-50%,-50%) scale(.94)'},{opacity:1,transform:'translate(-50%,-50%) scale(1)',offset:.22},{opacity:1,transform:'translate(-50%,-50%) scale(1)',offset:.74},{opacity:0,transform:'translate(-50%,-50%) scale(.92)'}];
@@ -1024,7 +1024,7 @@ function powerAccent(record,cue,target,duration,timing,iconHost=null){
 }
 // Measure a durable status's future slot in an inert, invisible copy of the
 // actual strip. No live badge/counter is introduced before the impact.
-function futureEffectIconRect(target,cue,visual){
+function futureEffectIconRect(target,cue,visual,withCounter=false){
  const old=target.querySelector('.pawn-effects'),p=visual?.players?.find(x=>x.id===cue.playerId);
  if(!old||!p||!activeEffects(p,visual.friendlyFire||0).some(e=>e.id===cue.item))return null;
  const measure=old.cloneNode(false);delete measure.dataset.key;measure.classList.add('effect-measure-strip');measure.setAttribute('aria-hidden','true');measure.style.visibility='hidden';measure.style.pointerEvents='none';
@@ -1032,7 +1032,8 @@ function futureEffectIconRect(target,cue,visual){
  const icon=measure.querySelector('.pawn-effect-badge[data-effect="'+cue.item+'"] .pawn-effect-icon');
  if(!icon)return null;
  for(const node of measure.querySelectorAll('[data-effect]')){node.removeAttribute('data-effect');node.classList.remove('pawn-effect-changed');node.style.animation='none'}
- target.append(measure);const b=icon.getBoundingClientRect();measure.remove();return b.width&&b.height?b:null;
+ target.append(measure);const b=icon.getBoundingClientRect(),counter=icon.parentElement.querySelector('.pawn-effect-count')?.getBoundingClientRect();measure.remove();
+ return b.width&&b.height?(withCounter?{icon:b,counter}:b):null;
 }
 // The board isolates its own stacking context; a flying notice glyph must
 // be a sibling above the notice, rather than a child of the board FX layer.
@@ -1096,13 +1097,15 @@ async function transferEffectCue(record,event,notice,duration){
  else await new Promise(resolve=>setTimeout(resolve,lead));
  if(generation!==record.generation||!target.isConnected||!source.isConnected)return;
  source.parentElement.classList.remove('gift-pickup-ready');
- if(consumed)boardSymbol.parentElement.classList.add('cue-collected');
+ const liftedTrap=cue.item==='freeze'&&cue.origin==='trap'&&source===boardSymbol&&consumed?boardSymbol.parentElement:null;
+ if(consumed&&!liftedTrap)boardSymbol.parentElement.classList.add('cue-collected');
  // Reserve the real attachment before flying, but keep it visually hidden.
  // Measuring its actual rectangle eliminates the old end-of-flight size and
  // position jump, even when six avatars are clustered or at the START rail.
  const attached=E('span','effect-attachment-anchor',icon);attached.dataset.item=cue.item;attached.setAttribute('aria-hidden','true');target.append(attached);
  const fly=E('span','effect-transfer',icon);fly.dataset.item=cue.item;fly.dataset.origin=source===noticeIcon?'notice':'tile';fly.setAttribute('aria-hidden','true');const flightLayer=foregroundCueFlight(record,fly);
- const iconRect=futureEffectIconRect(target,cue,event.effectState);
+ const future=liftedTrap?futureEffectIconRect(target,cue,event.effectState,true):null;
+ const iconRect=liftedTrap?future?.icon:futureEffectIconRect(target,cue,event.effectState);
  const bounds=record.fx.getBoundingClientRect(),a=source.getBoundingClientRect(),b=iconRect||attached.getBoundingClientRect(),f=fly.getBoundingClientRect();
  const ax=a.left+a.width/2-bounds.left,ay=a.top+a.height/2-bounds.top,bx=b.left+b.width/2-bounds.left,by=b.top+b.height/2-bounds.top;
  const k0=Math.max(.35,a.height/Math.max(1,f.height)),k1=Math.max(.35,b.height/Math.max(1,f.height));
@@ -1110,21 +1113,54 @@ async function transferEffectCue(record,event,notice,duration){
  const flight=Math.min(435,Math.max(145,duration*.46)),rise=Math.min(10,Math.abs(by-ay)*.12+4);
  // Preserve the notification bubble layout, reserving exactly the icon slot.
  if(source===noticeIcon)source.classList.add('cue-icon-launched');
- const fadeSource=animateOnce(record,source,[{opacity:1},{opacity:0,offset:.12},{opacity:0}],{duration:flight,easing:'linear'},flightTiming);
+ // A consumed Freeze Trap is a single source object: its map number
+ // must leave with the ice, not wait on the tile until the notice ends.
+ const sourceCount=liftedTrap?.querySelector('.board-item-badge');
+ let numberFlight=Promise.resolve(),counterFly=null;
+ if(sourceCount){
+  const c=sourceCount.getBoundingClientRect(),style=getComputedStyle(sourceCount);
+  counterFly=E('span','freeze-trap-counter-flight',sourceCount.textContent);counterFly.setAttribute('aria-hidden','true');flightLayer.append(counterFly);
+  Object.assign(counterFly.style,{width:c.width+'px',height:c.height+'px',fontSize:style.fontSize,backgroundColor:style.backgroundColor,borderColor:style.borderColor,borderWidth:style.borderWidth,color:style.color});
+  const end=future?.counter,fromX=c.left+c.width/2-bounds.left,fromY=c.top+c.height/2-bounds.top;
+  const toX=end?end.left+end.width/2-bounds.left:bx+(fromX-ax)*k1/k0,toY=end?end.top+end.height/2-bounds.top:by+(fromY-ay)*k1/k0;
+  const endScale=end?Math.max(.35,end.height/Math.max(1,c.height)):k1/k0;
+  const at=(u,k,lift=0)=>tr(fromX+(toX-fromX)*u,fromY+(toY-fromY)*u-lift,k);
+  // Exact same keyframe offsets, travel time and arc as the ice. The
+  // circular number becomes the smaller text inside the final badge.
+  numberFlight=animateOnce(record,counterFly,[
+   {transform:at(0,1),opacity:0},{transform:at(0,1),opacity:1,offset:.12},
+   {transform:at(.30,1+(endScale-1)*.30,rise),opacity:1,offset:.38},
+   {transform:at(.82,1+(endScale-1)*.8,rise*.25),opacity:1,offset:.76},
+   {transform:at(1,endScale),opacity:1,backgroundColor:'transparent',borderColor:'transparent'}
+  ],{duration:flight,easing:'linear',fill:'both'},flightTiming);
+ }
+ const fadeSource=animateOnce(record,liftedTrap||source,[{opacity:1},{opacity:0,offset:.12},{opacity:0}],{duration:flight,easing:'linear',fill:'both'},flightTiming);
+ if(liftedTrap)liftedTrap.dataset.freezePickup='true';
  try{
-  await Promise.all([fadeSource,animateOnce(record,fly,[
+  await Promise.all([fadeSource,numberFlight,animateOnce(record,fly,[
    {transform:tr(ax,ay,k0),opacity:0},{transform:tr(ax,ay,k0),opacity:1,offset:.12},
    {transform:tr(ax+(bx-ax)*.28,ay+(by-ay)*.30-rise,k0+(k1-k0)*.3),opacity:1,offset:.38},
    {transform:tr(ax+(bx-ax)*.80,ay+(by-ay)*.82-rise*.25,k0+(k1-k0)*.8),opacity:1,offset:.76},
    {transform:tr(bx,by,k1),opacity:1}
   ],{duration:flight,easing:'linear',fill:'both'},flightTiming)]);
   if(generation!==record.generation){attached.remove();return}
+  if(liftedTrap){
+   // Remove the original map object before the avatar's status becomes
+   // visible. Do not allow its number to reappear after the animation.
+   liftedTrap.style.visibility='hidden';presentBoardItems(record,event.boardItems);
+  }
   presentEffectState(record,event.effectState);
   const remain=Math.max(120,(event.motion?.startAtMs??serverNowMs())+duration-serverNowMs());
   const lateTiming=event.motion?{...event.motion,startAtMs:event.motion.startAtMs+lead+flight}:null;
   const durable=target.querySelector('.pawn-effect-badge[data-effect="'+cue.item+'"] .pawn-effect-icon');
   if(iconRect&&durable){
-   attached.remove();powerAccent(record,cue,target,Math.min(390,remain),lateTiming,durable);
+   attached.remove();
+   if(liftedTrap){
+    durable.closest('.pawn-effect-badge')?.classList.remove('pawn-effect-changed');
+    // Keep the landed ice and new number visible through the small frost
+    // accent instead of replacing the icon after the handoff.
+    powerAccent(record,cue,target,Math.min(260,remain),lateTiming,durable,true);
+   }else powerAccent(record,cue,target,Math.min(390,remain),lateTiming,durable);
   }else{
    attached.classList.replace('effect-attachment-anchor','effect-attachment');
    powerAccent(record,cue,target,Math.min(390,remain),lateTiming);
@@ -1145,7 +1181,7 @@ async function transferEffectCue(record,event,notice,duration){
     }else setTimeout(()=>fadeRemove(attached),Math.max(80,Math.min(remain,180)-110));
    }else setTimeout(()=>fadeRemove(attached),Math.max(80,Math.min(remain,durable?180:remain)-110));
   }
- }finally{flightLayer.remove()}
+ }finally{if(liftedTrap){delete liftedTrap.dataset.freezePickup;if(generation!==record.generation)liftedTrap.style.removeProperty('visibility')}flightLayer.remove()}
 }
 // Placement uses the real authoritative trap from the same turn's next
 // board snapshot, not a guessed location. The icon travels to a measured
@@ -1169,19 +1205,10 @@ async function placeTrapCue(record,event,notice,duration){
  presentBoardItems(record,placement);
  const landed=cell.querySelector('.board-item.'+kind),real=landed?.querySelector('.board-item-symbol'),badge=landed?.querySelector('.board-item-badge');
  if(!real)return;
- landed.style.visibility='hidden';
+ landed.style.visibility='hidden';if(badge)badge.style.visibility='hidden';
  const b=real.getBoundingClientRect(),a=source.getBoundingClientRect(),bounds=record.fx.getBoundingClientRect(),travelOpacity=Number.parseFloat(getComputedStyle(real).opacity)||.55;
- const fly=E('span','trap-placement-flight'),flyingGlyph=E('span','trap-flight-glyph',kind==='bomb'?'💣':'🧊');flyingGlyph.style.opacity=String(travelOpacity);fly.append(flyingGlyph);fly.dataset.item=cue.item;fly.dataset.unarmed='true';fly.setAttribute('aria-hidden','true');const flightLayer=foregroundCueFlight(record,fly);
- const f=fly.getBoundingClientRect();
- // Carry a copy of the real counter at the exact same relative location
- // and scale as the map glyph. It is part of the single flying object.
- if(badge){
-  const nr=badge.getBoundingClientRect(),ratioX=f.width/Math.max(1,b.width),ratioY=f.height/Math.max(1,b.height);
-  const flyingBadge=badge.cloneNode(true);flyingBadge.classList.add('trap-flight-counter');
-  Object.assign(flyingBadge.style,{position:'absolute',left:(nr.left-b.left)*ratioX+'px',top:(nr.top-b.top)*ratioY+'px',width:nr.width*ratioX+'px',height:nr.height*ratioY+'px',fontSize:parseFloat(getComputedStyle(badge).fontSize)*ratioY+'px',borderWidth:parseFloat(getComputedStyle(badge).borderWidth)*ratioY+'px',padding:'0',minWidth:'0',margin:'0',right:'auto',bottom:'auto',boxSizing:'border-box'});
-  fly.append(flyingBadge);
- }
- const ax=a.left+a.width/2-bounds.left,ay=a.top+a.height/2-bounds.top,bx=b.left+b.width/2-bounds.left,by=b.top+b.height/2-bounds.top;
+ const fly=E('span','trap-placement-flight',kind==='bomb'?'💣':'🧊');fly.dataset.item=cue.item;fly.dataset.unarmed='true';fly.setAttribute('aria-hidden','true');const flightLayer=foregroundCueFlight(record,fly);
+ const f=fly.getBoundingClientRect(),ax=a.left+a.width/2-bounds.left,ay=a.top+a.height/2-bounds.top,bx=b.left+b.width/2-bounds.left,by=b.top+b.height/2-bounds.top;
  const tr=(x,y,kx,ky)=>'translate3d('+x+'px,'+y+'px,0) translate(-50%,-50%) scale('+kx+','+ky+')',k0x=a.width/Math.max(1,f.width),k0y=a.height/Math.max(1,f.height),k1x=b.width/Math.max(1,f.width),k1y=b.height/Math.max(1,f.height),flight=Math.min(430,duration*.52);
  const arriveAt=Math.round(flight*.44),arriveFraction=arriveAt/flight,wx=ax+(bx-ax)*.46,wy=ay+(by-ay)*.46-3,started=performance.now();
  source.classList.add('cue-icon-launched');
@@ -1189,15 +1216,6 @@ async function placeTrapCue(record,event,notice,duration){
   const handoffTiming=timing?{...timing,startAtMs:timing.startAtMs+arriveAt}:null;
   if(handoffTiming){if(!await waitForSharedMotion(handoffTiming,record,generation))return}
   else await new Promise(resolve=>setTimeout(resolve,arriveAt));
-  if(generation!==record.generation)return;
-  // The shared deadline may arrive one compositor frame before the
-  // browser has reached the full-size waypoint. Wait for that painted
-  // frame instead of handing a still-growing glyph to the live node.
-  const flightAnim=fly.getAnimations()[0];
-  while(flightAnim&&Number(flightAnim.currentTime??0)<arriveAt&&generation===record.generation&&!document.hidden){
-   await new Promise(resolve=>requestAnimationFrame(resolve));
-   if(flightAnim.playState==='finished'||flightAnim.playState==='idle')break;
-  }
   if(generation!==record.generation)return;
   // Sample the *actual composited* foreground position. A slow frame can
   // move the clone beyond the ideal halfway waypoint, so use its real
@@ -1207,16 +1225,10 @@ async function placeTrapCue(record,event,notice,duration){
   landed.style.removeProperty('visibility');landed.dataset.trapHandoff='true';
   try{
    if(remaining>0&&fly.getAnimations().length){
-    const motion=animateOnce(record,landed,[{transform:'translate3d('+dx+'px,'+dy+'px,0)'},{transform:'translate3d(0,0,0)'}],{duration:remaining,easing:'linear',fill:'both'},null);
+    const motion=animateOnce(record,real,[{transform:'translate3d('+dx+'px,'+dy+'px,0)',opacity:travelOpacity},{transform:'translate3d(0,0,0)',opacity:travelOpacity}],{duration:remaining,easing:'linear',fill:'both'},null);
     const startRect=real.getBoundingClientRect();
     landed.dataset.handoffCenterError=String(Math.hypot(from.left+from.width/2-startRect.left-startRect.width/2,from.top+from.height/2-startRect.top-startRect.height/2));
     landed.dataset.handoffSizeError=String(Math.max(Math.abs(from.width-startRect.width),Math.abs(from.height-startRect.height)));
-    if(badge){
-     const num=badge.getBoundingClientRect();
-     landed.dataset.handoffBadgeOffset=JSON.stringify([num.left-startRect.left,num.top-startRect.top]);
-     const clone=fly.querySelector('.trap-flight-counter')?.getBoundingClientRect();
-     if(clone)landed.dataset.handoffBadgeError=String(Math.hypot(clone.left+clone.width/2-num.left-num.width/2,clone.top+clone.height/2-num.top-num.height/2));
-    }
     fly.style.visibility='hidden';
     // The tiny trap motif rides the real descending glyph and finishes at
     // its landing, rather than a second pulse growing behind the pawn.
@@ -1226,7 +1238,7 @@ async function placeTrapCue(record,event,notice,duration){
  };
  try{
   await Promise.all([animateOnce(record,source,[{opacity:1},{opacity:0,offset:.12},{opacity:0}],{duration:flight},timing),
-   animateOnce(record,fly,[{transform:tr(ax,ay,k0x,k0y),opacity:0},{transform:tr(ax,ay,k0x,k0y),opacity:1,offset:.12},{transform:tr(wx,wy,k1x,k1y),opacity:1,offset:arriveFraction},{transform:tr(bx,by,k1x,k1y),opacity:1}],{duration:flight,easing:'linear',fill:'both'},timing),
+   animateOnce(record,fly,[{transform:tr(ax,ay,k0x,k0y),opacity:0},{transform:tr(ax,ay,k0x,k0y),opacity:travelOpacity,offset:.12},{transform:tr(wx,wy,k1x,k1y),opacity:travelOpacity,offset:arriveFraction},{transform:tr(bx,by,k1x,k1y),opacity:travelOpacity}],{duration:flight,easing:'linear',fill:'both'},timing),
    handoff()]);
   if(generation!==record.generation)return;
   // No second post-landing accent: the real trap is already at final size.
@@ -1414,7 +1426,7 @@ function renderBoardItems(cells,game,animate=false){
   for(const [kind,node] of old)if(!incoming.has(kind)){if(animate)fadeRemove(node);else node.remove()}
   for(const [kind,icon,label,trap] of entries){const fresh=boardItem(kind,icon,label,trap);let node=old.get(kind);
    if(!node){fresh.dataset.kind=kind;cell.append(fresh);if(animate&&kind==='gift'&&!gameMotionReduced()&&!document.hidden){fresh.classList.add('gift-spawning');setTimeout(()=>fresh.classList.remove('gift-spawning'),410)}continue}
-   node.classList.remove('visual-fading','cue-collected');node.removeAttribute('aria-hidden');node.dataset.kind=kind;node.title=fresh.title;
+   node.classList.remove('visual-fading','cue-collected');node.style.removeProperty('visibility');node.removeAttribute('aria-hidden');node.dataset.kind=kind;node.title=fresh.title;
    if(trap){node.dataset.owner=fresh.dataset.owner;node.dataset.armed=fresh.dataset.armed;node.classList.toggle('unarmed',!trap.armed);node.setAttribute('aria-label',fresh.getAttribute('aria-label'));const badge=node.querySelector('.board-item-badge'),newBadge=fresh.querySelector('.board-item-badge');if(badge&&newBadge){badge.replaceChildren(...newBadge.childNodes);badge.setAttribute('aria-label',newBadge.getAttribute('aria-label'))}else if(newBadge)node.append(newBadge);}
   }
   cell.dataset.itemKey=key;cell.dataset.count=String(entries.length);
