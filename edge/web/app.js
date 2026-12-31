@@ -11,7 +11,7 @@ const names={
  'break-ladders':['🪜','Break Ladders','Langsung memblokir tangga. Jatah 2: berkurang setiap roll atau bila gerak item terpisah memblokir tangga; sekali per rangkaian.'],
  'gravity':['↕️','Gravity','Arah dan jarak (1–35 petak) diacak saat dipakai: bawah cenderung maju, 41–59 seimbang, atas cenderung mundur.'],
  'reverse-dice':['↩️','Reverse Dice','Dadu bergerak mundur selama 2 roll.'],
- 'double-dice':['🎲','Double Dice','Satu roll tambahan. Sebelum roll pertama pada giliran sendiri: aktif sekarang. Setelah roll atau di luar giliran: tunggu giliran pribadi berikutnya yang bisa dimainkan.'],
+ 'double-dice':['🎲','Double Dice','Satu roll tambahan setelah roll utama dan seluruh event selesai. Sebelum roll pertama pada giliran sendiri: siapkan bonus untuk giliran ini. Setelah roll atau di luar giliran: tunggu giliran pribadi berikutnya yang bisa dimainkan.'],
  'land-mine':['💣','Land Mine','Pasang bom di petak saat ini; aktif setelah ditinggalkan, korban mundur 10. Kepala ular, START/FINISH tidak sah. Di kaki tangga, bom hanya kena jika pemain gagal naik.'],
  'dash':['⚡','Dash','Maju 3–8 petak, maksimum langsung 94. Tidak membuka Hardcore Lock.'],
  'anchor':['⚓','Anchor','Cegah menjadi target Swap sampai awal giliran sendiri berikutnya.'],
@@ -228,9 +228,11 @@ function activeEffects(player,global=0){
  const effects=[];
  if(global>0)effects.push({id:'friendly-fire',count:global,unit:'roll global'});
  for(const [field,id,unit] of EFFECT_BADGES){
-  const current=Number(player[field])||0,next=field==='extra'?(Number(player.extraNext)||0):0,count=current+next;if(!count)continue;
-  const pending=field==='extra'&&next>0&&!current;
-  const label=field==='extra'&&next>0?(current?'roll tambahan ('+current+' sekarang, '+next+' giliran berikutnya)':'roll tambahan giliran berikutnya'):unit;
+  const bonus=field==='extra',ready=bonus&&(player.extraReady===true),current=(Number(player[field])||0)+(ready?1:0),next=bonus?(Number(player.extraNext)||0):0,count=current+next;if(!count)continue;
+  // A reserved bonus is muted. The extraReady flag turns it on after the main roll.
+  // Older replays without the flag retain their historical badge presentation.
+  const pending=bonus&&(player.extraReady===undefined?next>0&&!current:!ready);
+  const label=bonus?(ready?'roll tambahan aktif'+(next?' (+'+next+' giliran berikutnya)':''):current?'roll tambahan setelah roll utama'+(next?' (+'+next+' giliran berikutnya)':''):'roll tambahan giliran berikutnya'):unit;
   effects.push({id,count,unit:label,pending});
  }
  return effects;
@@ -2201,7 +2203,7 @@ function showRewardUseReveal(receipt,gate,next=null,source=null,fontSize=null,fr
  if(!info||!record?.layer||!playerId||document.hidden||selectedTab!=='play')return 0;
  ownerRewardFlight?.cleanup();
  const fresh=(next?.recentFrames||[]).filter(f=>f.seq>record.lastSeq);
- const frame=fresh.find(f=>{const e=noticeEvent(record,f);const use=e?.itemUse||(f.effectCue?.item===receipt.item&&f.effectCue?.origin==='notice');return use&&e?.playerId===playerId&&e.notice[1]===info[1]&&f.motion});
+ const frame=receipt.item==='double-dice'?null:fresh.find(f=>{const e=noticeEvent(record,f);const use=e?.itemUse||(f.effectCue?.item===receipt.item&&f.effectCue?.origin==='notice');return use&&e?.playerId===playerId&&e.notice[1]===info[1]&&f.motion});
  const shared=frame?noticeEvent(record,frame):null;
  // Reduced motion keeps the same single canonical notice for immediate items.
  if(shared&&gameMotionReduced())return 0;

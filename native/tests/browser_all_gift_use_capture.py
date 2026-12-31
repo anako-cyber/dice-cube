@@ -26,11 +26,11 @@ def scenarios():
             # Delay the actual activation until after the private landing.
             s['detail']='Double Dice · aktif pada giliran pribadi berikutnya'
         elif prefix=='20':
-            s['detail']='Double Dice · roll tambahan aktif pada giliran ini'
+            s['detail']='Double Dice · giliran ini, bonus siap setelah roll utama'
         elif prefix=='07':
             s['detail']='Self Freeze · giliran pribadi berikutnya dilewati'
         else:s['detail']='Efek item diterapkan.'
-        s['queued']=prefix in {'11','12','17'}
+        s['queued']=prefix in {'11','12','17','20'}
         if s['queued']:
             s['initial_events']=s['events'][:1]
             s['later_events']=s['events'][1:]

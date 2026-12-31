@@ -302,6 +302,9 @@ pub struct Player {
     pub extra: u8,
     #[serde(default)]
     pub extra_next: u8,
+    // The awarded bonus is now playable (or in flight), not merely reserved.
+    #[serde(default)]
+    pub extra_ready: bool,
     pub anchor: bool,
     pub charm: u8,
     pub heavy: u8,
@@ -365,6 +368,7 @@ impl Player {
             freeze: 0,
             extra: 0,
             extra_next: 0,
+            extra_ready: false,
             anchor: false,
             charm: 0,
             heavy: 0,
@@ -1056,7 +1060,7 @@ impl Room {
             "players": self.players.iter().map(|p| serde_json::json!({
                 "id":p.id, "locked":p.locked, "shield":p.shield, "trapShield":p.trap_shield,
                 "reverse":p.reverse, "breakLadder":p.break_ladder, "freeze":p.freeze,
-                "extra":p.extra, "extraNext":p.extra_next, "anchor":p.anchor,
+                "extra":p.extra, "extraNext":p.extra_next, "extraReady":p.extra_ready, "anchor":p.anchor,
                 "charm":p.charm, "heavy":p.heavy, "winner":p.winner,
                 "forfeited":p.forfeited, "departed":p.departed
             })).collect::<Vec<_>>()
@@ -1178,6 +1182,7 @@ impl Room {
             p.freeze = 0;
             p.extra = 0;
             p.extra_next = 0;
+            p.extra_ready = false;
             p.anchor = false;
             p.charm = 0;
             p.heavy = 0;
@@ -1353,15 +1358,17 @@ impl Room {
         // next playable personal turn, never on the turn it was acquired.
         let p = &mut self.players[self.current];
         p.extra = std::mem::take(&mut p.extra_next).min(2);
+        p.extra_ready = false;
+        // Reserved during the main roll; announce only when a bonus is playable.
         if p.extra > 0 {
-            let i = self.current;
-            self.effect_note(i, "double-dice", "notice", DOUBLE_DICE_ACTIVATION.into());
+            self.note("Double Dice: roll tambahan tersimpan".into());
         }
     }
     fn end_turn(&mut self) {
         let i = self.current;
         let p = &mut self.players[i];
         p.extra = 0;
+        p.extra_ready = false;
         self.turn += 1;
         self.respawn();
         if self.finish_if_last() {
@@ -1412,6 +1419,7 @@ impl Room {
         self.players[i].locked = false;
         self.players[i].extra = 0;
         self.players[i].extra_next = 0;
+        self.players[i].extra_ready = false;
         if self.rankings.is_empty() {
             self.players[i].wins += 1;
         }
@@ -1782,13 +1790,20 @@ impl Room {
         }
         if self.resume_roll {
             self.resume_roll = false;
-            if self.players[self.current].extra > 0 {
-                self.players[self.current].extra -= 1;
+            let i = self.current;
+            let was_bonus = self.players[i].extra_ready;
+            if self.players[i].extra > 0 {
+                self.players[i].extra -= 1;
+                self.players[i].extra_ready = true;
                 self.set_pre_roll();
-                // This is an available roll in the already activated bonus,
-                // not a fresh activation or another map notification.
+                // Resolve the main dice, every movement and pending reward
+                // before lighting the existing badge and emitting one cue.
+                if !was_bonus {
+                    self.effect_note(i, "double-dice", "notice", DOUBLE_DICE_ACTIVATION.into());
+                }
                 self.note("Roll tambahan Double Dice tersedia".into());
             } else {
+                self.players[i].extra_ready = false;
                 self.end_turn();
             }
         } else {
@@ -1933,7 +1948,7 @@ impl Room {
             }
             "land-mine" => format!("Land Mine · petak {}{}", p.position, self.ladder_foot_hint(p.position)),
             "double-dice" => if self.current == i && !self.acted {
-                "Double Dice · roll tambahan aktif pada giliran ini".into()
+                "Double Dice · giliran ini, bonus siap setelah roll utama".into()
             } else {
                 "Double Dice · aktif pada giliran pribadi berikutnya".into()
             },
@@ -2004,7 +2019,7 @@ impl Room {
                 let first = self.players[i].extra == 0;
                 self.players[i].extra = self.players[i].extra.saturating_add(1).min(2);
                 if first {
-                    self.effect_note(i, "double-dice", "notice", DOUBLE_DICE_ACTIVATION.into());
+                    self.note(format!("{} menyiapkan Double Dice untuk giliran ini", self.players[i].profile.nickname));
                 } else {
                     self.note(format!("{} menambah Double Dice untuk giliran ini", self.players[i].profile.nickname));
                 }
@@ -3094,7 +3109,7 @@ mod tests {
         assert_eq!(r.players[i].extra_next, 0);
     }
     #[test]
-    fn double_dice_notifies_once_on_playable_turn_not_per_roll() {
+    fn double_dice_notifies_once_after_main_roll_not_per_bonus() {
         let mut r = room(true, false);
         let i = r.current;
         let id = r.players[i].id.clone();
@@ -3121,11 +3136,8 @@ mod tests {
         assert_eq!(r.current, i);
         assert_eq!(r.players[i].extra, 2);
         assert_eq!(r.players[i].extra_next, 0);
-        let activation = r.recent_frames.iter().find(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).unwrap();
-        assert_eq!(activation.motion.unwrap().duration_ms, EFFECT_NOTICE_MS);
-        assert_eq!(activation.effect_cue.as_ref().unwrap().item, "double-dice");
-        assert_eq!(activation.effect_cue.as_ref().unwrap().player_id, id);
-        assert_eq!(activation.effect_state.as_ref().unwrap()["players"][i]["extra"], 2);
+        assert!(!r.players[i].extra_ready);
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).count(), 0);
 
         // Deterministically finish each of the three roll resolutions, without
         // relying on random Mystery Box rolls or potential chain movement.
@@ -3135,10 +3147,18 @@ mod tests {
             assert_eq!(r.current, i);
             assert!(r.can_roll(i));
             assert_eq!(r.players[i].extra, expected);
+            assert!(r.players[i].extra_ready);
         }
+        let activation = r.recent_frames.iter().find(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).unwrap();
+        assert_eq!(activation.motion.unwrap().duration_ms, EFFECT_NOTICE_MS);
+        assert_eq!(activation.effect_cue.as_ref().unwrap().item, "double-dice");
+        assert_eq!(activation.effect_cue.as_ref().unwrap().player_id, id);
+        assert_eq!(activation.effect_state.as_ref().unwrap()["players"][i]["extra"], 1);
+        assert_eq!(activation.effect_state.as_ref().unwrap()["players"][i]["extraReady"], true);
         r.resume_roll = true;
         r.process_queue();
         assert_ne!(r.current, i);
+        assert!(!r.players[i].extra_ready);
         let events: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > before).collect();
         assert_eq!(events.iter().filter(|f| f.text == DOUBLE_DICE_ACTIVATION).count(), 1);
         let available: Vec<_> = events.iter().filter(|f| f.text == "Roll tambahan Double Dice tersedia").collect();
@@ -3165,16 +3185,19 @@ mod tests {
         let before = r.version;
         r.players[i].inventory = vec!["double-dice".into(), "double-dice".into()];
         let receipt = r.use_inventory(i, 0).unwrap();
-        assert!(receipt.detail.contains("giliran ini"));
+        assert!(receipt.detail.contains("roll utama"));
         assert!(r.can_roll(i));
         assert_eq!((r.players[i].extra, r.players[i].extra_next), (1, 0));
         r.use_inventory(i, 0).unwrap();
         assert_eq!((r.players[i].extra, r.players[i].extra_next), (2, 0));
-        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).count(), 1);
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).count(), 0);
+        assert!(!r.players[i].extra_ready);
         r.players[i].position = 35;
         r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
         assert_eq!(r.current, i);
         assert_eq!(r.players[i].extra, 1);
+        assert!(r.players[i].extra_ready);
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).count(), 1);
         // A separate inventory activation before a bonus is post-first-roll.
         r.players[i].inventory.push("double-dice".into());
         let receipt = r.use_inventory(i, 0).unwrap();
@@ -3197,7 +3220,7 @@ mod tests {
         // Pin the RNG reward in this private engine-only fixture.
         r.pending.as_mut().unwrap().item = "double-dice".into();
         let receipt = r.decide(i, "use").unwrap();
-        assert!(receipt.detail.contains("giliran ini"));
+        assert!(receipt.detail.contains("roll utama"));
         assert_eq!((r.players[i].extra, r.players[i].extra_next), (1, 0));
         assert_eq!(r.roll_number, 0); assert!(r.can_roll(i));
         r.apply_item(i, "freeze", Some("self"));
@@ -3205,6 +3228,35 @@ mod tests {
         let j = (i + 1) % 2;
         r.apply_item(j, "double-dice", None);
         assert_eq!((r.players[j].extra, r.players[j].extra_next), (0, 1));
+    }
+    #[test]
+    fn double_dice_waits_for_main_chain_and_reward_before_activation() {
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        let i = r.current;
+        r.players[i].position = 20;
+        r.map.snakes.insert(22, 12);
+        r.map.ladders.insert(12, 30);
+        r.boxes = vec![30];
+        r.apply_item(i, "double-dice", None);
+        let before = r.version;
+        r.roll_inner(i, Some(2));
+        assert_eq!(r.players[i].position, 30);
+        assert!(r.pending.is_some());
+        assert!(!r.players[i].extra_ready);
+        assert!(r.recent_frames.iter().filter(|f| f.seq > before).all(|f| f.text != DOUBLE_DICE_ACTIVATION && f.effect_state.as_ref().unwrap()["players"][i]["extraReady"] == false));
+        let arrival = r.recent_frames.iter().filter(|f| f.seq > before).filter_map(|f| f.motion).map(|m| m.start_at_ms + m.duration_ms + m.settle_ms).max().unwrap();
+        discard_incidental_rewards(&mut r);
+        let activation = r.recent_frames.iter().find(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).unwrap();
+        assert!(activation.motion.unwrap().start_at_ms >= arrival);
+        assert_eq!(activation.effect_state.as_ref().unwrap()["players"][i]["extraReady"], true);
+        assert_eq!(r.players[i].extra, 0);
+        assert!(r.players[i].extra_ready && r.can_roll(i));
+        r.roll_inner(i, Some(1));
+        discard_incidental_rewards(&mut r);
+        assert_ne!(r.current, i);
+        assert!(!r.players[i].extra_ready);
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).count(), 1);
     }
     #[test]
     fn break_ladders_consumes_roll_or_independent_block_once_per_resolution() {

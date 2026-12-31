@@ -17,9 +17,13 @@ with sync_playwright() as pw:
   p=b.new_page(viewport={'width':w,'height':900},has_touch=w<900)
   errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
   p.goto(base);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu');p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'")
-  p.evaluate("""()=>{busy=true;stopLive();polling=true;motionPreference='reduced';syncMotionPreference();const n=structuredClone(state);Object.assign(n,{phase:'pre_roll',openingUntilMs:0,motionUntilMs:0,pending:null,boxes:[],bombs:{},freezeTraps:{},friendlyFire:0});n.players.forEach((x,i)=>{x.position=i===0?35:46;x.locked=false;x.winner=false;Object.assign(x,{shield:0,trapShield:0,reverse:0,breakLadder:0,freeze:0,extra:0,extraNext:0,anchor:false,charm:0,heavy:0})});n.version++;applyState(n);window.rec=boardCache.get($('game-board'));window.actor=n.players[0].id}""")
+  p.evaluate("""()=>{busy=true;stopLive();polling=true;motionPreference='reduced';syncMotionPreference();const n=structuredClone(state);Object.assign(n,{phase:'pre_roll',openingUntilMs:0,motionUntilMs:0,pending:null,boxes:[],bombs:{},freezeTraps:{},friendlyFire:0});n.players.forEach((x,i)=>{x.position=i===0?35:46;x.locked=false;x.winner=false;Object.assign(x,{shield:0,trapShield:0,reverse:0,breakLadder:0,freeze:0,extra:0,extraNext:0,extraReady:false,anchor:false,charm:0,heavy:0})});n.version++;applyState(n);window.rec=boardCache.get($('game-board'));window.actor=n.players[0].id}""")
   for item,field in [('double-dice','extra'),('reverse-dice','reverse'),('heavy-dice','heavy'),('shield','shield'),('shield-trap','trapShield'),('freeze','freeze'),('break-ladders','breakLadder'),('anchor','anchor'),('lucky-charm','charm'),('friendly-fire','friendlyFire')]:
    p.evaluate("""()=>{motionPreference='reduced';syncMotionPreference();presentEffectState(rec,{friendlyFire:0,players:state.players});motionPreference='full';syncMotionPreference()}""")
+   if item=='double-dice':
+    # The existing reservation is muted through the main roll. Its bounded
+    # activation accent now pulses in-place rather than transferring again.
+    p.evaluate("""()=>{const effects={friendlyFire:0,players:structuredClone(state.players)};Object.assign(effects.players.find(x=>x.id===actor),{extra:1,extraReady:false});presentEffectState(rec,effects)}""")
    captures=[];cdp=None
    if w==390 and item=='double-dice':
     cdp=p.context.new_cdp_session(p)
@@ -28,11 +32,14 @@ with sync_playwright() as pw:
      try:cdp.send('Page.screencastFrameAck',{'sessionId':e['sessionId']})
      except Exception:pass
     cdp.on('Page.screencastFrame',on);cdp.send('Page.startScreencast',{'format':'jpeg','quality':90,'maxWidth':390,'maxHeight':900,'everyNthFrame':1});p.wait_for_timeout(100)
-   p.evaluate("""([item,field])=>{const effects={friendlyFire:0,players:structuredClone(state.players)},owner=effects.players.find(x=>x.id===actor);if(field==='friendlyFire')effects.friendlyFire=5;else owner[field]=field==='anchor'?true:1;
+   p.evaluate("""([item,field])=>{const effects={friendlyFire:0,players:structuredClone(state.players)},owner=effects.players.find(x=>x.id===actor);if(field==='friendlyFire')effects.friendlyFire=5;else if(item==='double-dice')Object.assign(owner,{extra:0,extraReady:true});else owner[field]=field==='anchor'?true:1;
     const event={playerId:actor,notice:[names[item][0],names[item][1],'Ayu menggunakan '+item],text:'Ayu menggunakan '+item,effectCue:{playerId:actor,item,position:35,origin:item==='freeze'?'self':'notice'},effectState:effects,motion:{startAtMs:serverNowMs(),durationMs:1250}};showSharedNotice(rec,event)}""",[item,field])
    if item=='friendly-fire':
     wait(p,"!$('ff').classList.contains('hidden')")
     assert not p.locator('.effect-transfer[data-item=friendly-fire]').count()
+   elif item=='double-dice':
+    wait(p,"!!document.querySelector('.pawn-effect-badge[data-refreshed=double-dice]')")
+    assert not p.locator('.effect-transfer[data-item=double-dice]').count()
    else:
     wait(p,"!!document.querySelector('.effect-transfer[data-item="+item+"]')")
     assert p.locator('.motion-token [data-effect="'+item+'"]').count()==0

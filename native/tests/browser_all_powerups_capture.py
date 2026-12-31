@@ -29,7 +29,7 @@ NAMES = ["Ayu", "Bima", "Cici", "Deni", "Eka", "Fani"]
 # Actual public engine names and state field names. Each scene is isolated and
 # selected deliberately so direction/landing is not left to RNG.
 FIELDS = dict(shield=0,trapShield=0,reverse=0,breakLadder=0,freeze=0,
-              extra=0,extraNext=0,anchor=False,charm=0,heavy=0)
+              extra=0,extraNext=0,extraReady=False,anchor=False,charm=0,heavy=0)
 
 def wait(page,expr,timeout=12000):
     end=time.monotonic()+timeout/1000
@@ -132,9 +132,9 @@ def make_scenes():
                 notice("reverse-dice",text="Reverse Dice aktif · Ayu"),move(0,32,28,duration=850,effects=patch(0,reverse=1)),move(0,28,25,duration=650,effects=patch(0,reverse=0))],
         checks=["refresh:reverse-dice","badge:0:reverse-dice","move:0:dice","pos:0:25","fade:reverse-dice"],capture="move:0:dice"),
       scene("12-double-dice","double-dice","Double Dice","Bonus tersimpan; aktif di giliran berikutnya.",
-        events=[log("Ayu menyiapkan Double Dice untuk giliran berikutnya",effects=patch(0,extraNext=1)),log("Giliran pribadi berikutnya"),
-                notice("double-dice",text="Double Dice: kesempatan roll ekstra aktif",effects=patch(0,extraNext=0,extra=1)),
-                move(0,32,34,duration=620,effects=patch(0,extra=0)),log("Roll tambahan Double Dice tersedia"),move(0,34,36,duration=620)],
+        events=[log("Ayu menyiapkan Double Dice untuk giliran berikutnya",effects=patch(0,extraNext=1)),log("Giliran pribadi berikutnya",effects=patch(0,extraNext=0,extra=1)),
+                move(0,32,34,duration=620),notice("double-dice",text="Double Dice: kesempatan roll ekstra aktif",effects=patch(0,extra=0,extraReady=True)),
+                log("Roll tambahan Double Dice tersedia"),move(0,34,36,duration=620),log("Bonus selesai",effects=patch(0,extraReady=False))],
         checks=["refresh:double-dice","badge:0:double-dice","pending-extra","active-extra","fade:double-dice","pos:0:36"],capture="pending-extra"),
       scene("13-land-mine","land-mine","Land Mine: pasang dan kena","Bom redup, menyala, meledak kecil di petak, korban mundur 10.",
         positions=(52,50,55,64,74,85),
@@ -168,13 +168,13 @@ def make_scenes():
         board={"boxes":[34]},events=[move(0,32,34,duration=620),
                 notice("gift",text="Ayu memperoleh Board Mystery Box",origin="gift",board={"boxes":[]})],
         checks=["transfer:gift","attachment:gift","absent:gift:34","pos:0:34"],capture="attachment:gift"),
-      scene("20-double-dice-pre-roll","double-dice","Double Dice: sebelum roll","Kotak dari Dash; bonus aktif sekarang, dua roll.",
+      scene("20-double-dice-pre-roll","double-dice","Double Dice: sebelum roll","Kotak dari Dash; bonus menyala setelah roll utama.",
         positions=(31,46,55,64,74,85),board={"boxes":[34]},
         events=[move(0,31,34,"Dash",620),notice("gift",text="Ayu memperoleh Board Mystery Box",origin="gift",board={"boxes":[]}),
-                notice("double-dice",text="Double Dice: kesempatan roll ekstra aktif",effects=patch(0,extra=1,extraNext=0)),
-                move(0,34,36,duration=620),log("Roll tambahan Double Dice tersedia",effects=patch(0,extra=0)),
-                move(0,36,37,duration=620)],
-        checks=["transfer:gift","transfer:double-dice","badge:0:double-dice","active-extra","fade:double-dice","pos:0:37"],capture="active-extra"),
+                log("Ayu menyiapkan Double Dice untuk giliran ini",effects=patch(0,extra=1,extraNext=0)),
+                move(0,34,36,duration=620),notice("double-dice",text="Double Dice: kesempatan roll ekstra aktif",effects=patch(0,extra=0,extraReady=True)),log("Roll tambahan Double Dice tersedia"),
+                move(0,36,37,duration=620),log("Bonus selesai",effects=patch(0,extraReady=False))],
+        checks=["transfer:gift","refresh:double-dice","badge:0:double-dice","pending-extra","active-extra","fade:double-dice","pos:0:37"],capture="active-extra"),
       scene("21-break-ladders-roll","break-ladders","Break Ladders: roll","Roll yang terblokir hanya mengurangi 1, roll biasa sisanya.",
         positions=(36,46,55,64,74,85),
         events=[notice("break-ladders",effects=patch(0,breakLadder=2)),
@@ -188,10 +188,10 @@ def make_scenes():
 INIT_JS = """()=>{
  busy=true;stopLive();motionPreference='reduced';syncMotionPreference();
  const originalMapNotice=paintMapNotice;
- window.qaNoticeTrace=[];paintMapNotice=(record,event)=>{qaNoticeTrace.push(event.notice[1]);return originalMapNotice(record,event)};
+ window.qaNoticeTrace=[];window.qaDoubleActivationTrace=[];paintMapNotice=(record,event)=>{qaNoticeTrace.push(event.notice[1]);if(event.notice[1]==='Double Dice')qaDoubleActivationTrace.push({position:record.visual.get(event.playerId),pending:record.tokens.get(event.playerId)?.el.querySelector('[data-effect=double-dice]')?.dataset.pending});return originalMapNotice(record,event)};
  window.qaSetup=(scene)=>{
-  hideMapNotice();window.qaNoticeTrace=[];motionPreference='reduced';syncMotionPreference();let n=structuredClone(state);
-  n.players.forEach((p,i)=>Object.assign(p,{position:scene.positions[i],locked:false,winner:false,departed:false,forfeited:false,shield:0,trapShield:0,reverse:0,breakLadder:0,freeze:0,extra:0,extraNext:0,anchor:false,charm:0,heavy:0,profile:{...p.profile,nickname:['Ayu','Bima','Cici','Deni','Eka','Fani'][i]}},scene.effects[i]||{}));
+  hideMapNotice();window.qaNoticeTrace=[];window.qaDoubleActivationTrace=[];motionPreference='reduced';syncMotionPreference();let n=structuredClone(state);
+  n.players.forEach((p,i)=>Object.assign(p,{position:scene.positions[i],locked:false,winner:false,departed:false,forfeited:false,shield:0,trapShield:0,reverse:0,breakLadder:0,freeze:0,extra:0,extraNext:0,extraReady:false,anchor:false,charm:0,heavy:0,profile:{...p.profile,nickname:['Ayu','Bima','Cici','Deni','Eka','Fani'][i]}},scene.effects[i]||{}));
   window.qaIds=n.players.map(p=>p.id);
   const board=(data)=>{const o={...data};for(const k of ['bombs','freezeTraps'])if(o[k])o[k]=Object.fromEntries(Object.entries(o[k]).map(([tile,t])=>[tile,{...t,ownerId:qaIds[t.owner]}]));return o};window.qaBoard=board;
   Object.assign(n,{boxes:[],bombs:{},freezeTraps:{},friendlyFire:0,phase:'pre_roll',pending:null,openingUntilMs:0,motionUntilMs:0,currentId:qaIds[0],deadline:Math.floor(Date.now()/1000)+90},board(scene.board));
@@ -200,7 +200,7 @@ INIT_JS = """()=>{
  window.qaInject=(scene)=>{
   const n=structuredClone(state),record=boardCache.get($('game-board'));let at=serverNowMs()+350,seq=record.lastSeq+1;const frames=[];
   let sameStart=null;
-  const effects=()=>({friendlyFire:n.friendlyFire,players:n.players.map(p=>Object.fromEntries(['id','shield','trapShield','reverse','breakLadder','freeze','extra','extraNext','anchor','charm','heavy','winner','forfeited','departed'].map(k=>[k,p[k]])))});
+  const effects=()=>({friendlyFire:n.friendlyFire,players:n.players.map(p=>Object.fromEntries(['id','shield','trapShield','reverse','breakLadder','freeze','extra','extraNext','extraReady','anchor','charm','heavy','winner','forfeited','departed'].map(k=>[k,p[k]])))});
   for(const e of scene.events){
    const actor=e.actor||0,id=qaIds[actor],p=n.players[actor],position=e.pos??p.position;
    if(e.effects)for(const [i,c] of Object.entries(e.effects))Object.assign(n.players[i],c);
@@ -254,8 +254,8 @@ INIT_JS = """()=>{
   const dashBolt=document.querySelector('.motion-token[data-motion-source=Dash] .effect-attachment[data-item=dash]:not(.visual-fading)');if(dashBolt){a.add('dash-attached-while-moving');if(getComputedStyle(dashBolt).animationName==='dash-bolt-charge'&&getComputedStyle(dashBolt,'::after').animationName==='dash-bolt-sparks')a.add('dash-bolt-energized')}
   const ex=r.presentedEffects?.players.find(p=>p.id===qaIds[0])||state.players[0];
   const ownerToken=r.tokens.get(qaIds[0]).el;
-  if(ex.extraNext>0&&!ex.extra&&ownerToken.querySelector('.pawn-effect-badge[data-effect=double-dice][data-pending=true]'))a.add('pending-extra');
-  if(ex.extra>0&&!ex.extraNext&&ownerToken.querySelector('.pawn-effect-badge[data-effect=double-dice][data-pending=false]'))a.add('active-extra');
+  if((ex.extraNext>0||ex.extra>0)&&!ex.extraReady&&ownerToken.querySelector('.pawn-effect-badge[data-effect=double-dice][data-pending=true]'))a.add('pending-extra');
+  if(ex.extraReady&&ownerToken.querySelector('.pawn-effect-badge[data-effect=double-dice][data-pending=false]'))a.add('active-extra');
   const bl=ownerToken.querySelector('.pawn-effect-badge[data-effect=break-ladders]:not(.visual-fading)');
   if(bl&&ex.breakLadder>0&&String(ex.breakLadder)===bl.dataset.remaining&&bl.dataset.pending==='false')a.add('active-break-'+ex.breakLadder);
   const target=document.querySelector('.protection-impact,.effect-attachment')?.closest('.motion-token')||nodes.find(t=>t.dataset.motionSource)||nodes[0];
@@ -342,6 +342,9 @@ def main():
         trace=page.evaluate("qaNoticeTrace")
         assert trace.count(expected)==1,(sc["key"],trace)
         all_marks.add("exactly-one-map-notice:"+expected)
+        if sc["item"]=="double-dice":
+          landed=34 if sc["key"].startswith("12") else 36
+          assert page.evaluate("qaDoubleActivationTrace")==[dict(position=landed,pending="true")], (sc["key"],page.evaluate("qaDoubleActivationTrace"))
       assert selected is not None,sc["key"]
       (OUT/(sc["key"]+".png")).write_bytes(selected)
       selected_composite.save(OUT/(sc["key"]+"-detail.png"))
