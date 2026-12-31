@@ -1,4 +1,4 @@
-"""Local UI fixture: a stationary overshoot arms both map traps after the die settles."""
+"""Local UI fixtures: first stationary roll arms a trap; second triggers its visual."""
 from home_setup_navigation import setup_players
 import os, sys, pathlib, time
 from playwright.sync_api import sync_playwright
@@ -23,48 +23,68 @@ with sync_playwright() as pw:
         p.locator('#create').click();wait(p,"state?.phase==='lobby'")
         p.locator('#start').click();wait(p,"state?.phase==='pre_roll'")
         p.evaluate("""()=>{
-          busy=true;stopLive();motionPreference='reduced';syncMotionPreference();
-          const n=structuredClone(state);
-          const actor=n.players.find(x=>x.id===session.playerId);
-          actor.position=99;actor.locked=false;actor.freeze=0;actor.trapShield=0;
-          n.players.find(x=>x.id!==actor.id).position=95;
-          n.boxes=[];n.bombs={99:{ownerId:actor.id,armed:false,remainingHits:1,initialHits:1}};
-          n.freezeTraps={99:{ownerId:actor.id,armed:false,remainingHits:1,initialHits:1}};
-          n.motionUntilMs=0;n.openingUntilMs=0;n.version++;applyState(n);
-          motionPreference='full';syncMotionPreference();
-          window.actor=actor.id;
-          window.overshoot=(d,first)=>{const next=structuredClone(state),r=boardCache.get($('game-board')),at=serverNowMs()+400,seq=r.lastSeq+1;
-            const count=next.rollNumber+1;
-            const unarmed={boxes:[],bombs:structuredClone(next.bombs),freezeTraps:structuredClone(next.freezeTraps)};
-            const armed=structuredClone(unarmed);armed.bombs[99].armed=true;armed.freezeTraps[99].armed=true;
-            const roll={seq,turn:next.turn,currentId:actor.id,rollNumber:count,dice:d,text:actor.profile.nickname+' roll '+d,motion:{startAtMs:at,durationMs:900,settleMs:0}};
-            // The server contract: boardItems changes on the overshoot resolution
-            // frame, not on the preceding dice frame. No Movement is emitted.
-            const resolve={seq:seq+1,turn:next.turn,currentId:actor.id,rollNumber:count,dice:d,text:'Overshoot: posisi tidak berubah',...(first?{boardItems:armed}:{})};
-            Object.assign(next,armed,{rollNumber:count,dice:d,motionUntilMs:at+900,version:next.version+2});
-            next.recentFrames=[...next.recentFrames,roll,resolve].slice(-48);
-            next.log=[...next.log,roll.text,resolve.text].slice(-75);
+          busy=true;stopLive();
+          window.setupTrap=({tile,kind})=>{
+            motionPreference='reduced';syncMotionPreference();
+            const n=structuredClone(state),actor=n.players.find(x=>x.id===session.playerId);
+            actor.position=tile;actor.locked=false;actor.freeze=0;actor.trapShield=0;
+            n.players.find(x=>x.id!==actor.id).position=94;
+            const trap={ownerId:actor.id,armed:false,remainingHits:1,initialHits:1};
+            n.boxes=[];n.bombs=kind==='bomb'?{[tile]:trap}:{};
+            n.freezeTraps=kind==='freeze'?{[tile]:trap}:{};
+            n.motionUntilMs=0;n.openingUntilMs=0;n.version++;applyState(n);
+            motionPreference='full';syncMotionPreference();window.actor=actor.id;
+          };
+          window.overshoot=({tile,kind,first})=>{const next=structuredClone(state),r=boardCache.get($('game-board')),at=serverNowMs()+400,seq=r.lastSeq+1;
+            const d=6,count=next.rollNumber+1,a=next.players.find(x=>x.id===actor);
+            const armed={boxes:[],bombs:structuredClone(next.bombs),freezeTraps:structuredClone(next.freezeTraps)};
+            const field=kind==='bomb'?'bombs':'freezeTraps';armed[field][tile].armed=true;
+            const roll={seq,turn:next.turn,currentId:actor,rollNumber:count,dice:d,text:a.profile.nickname+' roll '+d,motion:{startAtMs:at,durationMs:900,settleMs:0}};
+            const resolve={seq:seq+1,turn:next.turn,currentId:actor,rollNumber:count,dice:d,text:'Overshoot: posisi tidak berubah',...(first?{boardItems:armed}:{})};
+            const frames=[roll,resolve];
+            let finalItems=armed,end=at+900;
+            if(!first){
+              finalItems=structuredClone(armed);delete finalItems[field][tile];
+              const fx={seq:seq+2,turn:next.turn,currentId:actor,rollNumber:count,dice:d,
+                effectCue:{item:kind==='bomb'?'land-mine':'freeze',playerId:actor,position:tile,origin:'trap'},
+                text:kind==='bomb'?'Land Mine meledak di petak '+tile:'Freeze Trap aktif',
+                boardItems:finalItems,motion:{startAtMs:end,durationMs:kind==='bomb'?0:750,settleMs:0}};
+              if(kind==='freeze'){a.freeze=1;fx.effectState={players:structuredClone(next.players),friendlyFire:next.friendlyFire};end+=750}
+              frames.push(fx);
+              if(kind==='bomb'){frames.push({seq:seq+3,turn:next.turn,currentId:actor,rollNumber:count,dice:d,text:a.profile.nickname+': '+tile+' → '+(tile-10)+' (Land Mine)',movement:{playerId:actor,from:tile,to:tile-10,source:'Land Mine'},motion:{startAtMs:end,durationMs:820,settleMs:340}});a.position=tile-10;end+=1160}
+            }
+            Object.assign(next,finalItems,{rollNumber:count,dice:d,motionUntilMs:end,version:next.version+frames.length});
+            next.recentFrames=[...next.recentFrames,...frames].slice(-48);
+            next.log=[...next.log,...frames.map(x=>x.text)].slice(-75);
             applyState(next);
           };
         }""")
-        bomb=p.locator('#game-board .cell[data-pos="99"] .bomb')
-        ice=p.locator('#game-board .cell[data-pos="99"] .freeze')
-        assert all(x.get_attribute('data-armed')=='false' for x in (bomb,ice))
-        p.screenshot(path=str(out/f'{w}-before.png'))
-        p.evaluate('overshoot(2,true)')
-        assert all(x.get_attribute('data-armed')=='false' for x in (bomb,ice))
-        wait(p,"boardCache.get($('game-board')).running")
-        assert all(x.get_attribute('data-armed')=='false' for x in (bomb,ice))
-        wait(p,"!boardCache.get($('game-board')).running")
-        assert all(x.get_attribute('data-armed')=='true' and x.locator('.trap-hit-count').inner_text()=='1' for x in (bomb,ice))
-        assert p.evaluate("boardCache.get($('game-board')).visual.get(actor)===99")
-        p.screenshot(path=str(out/f'{w}-after.png'))
-        # Additional overshoots remain stationary and never consume the active trap.
-        p.evaluate('overshoot(6,false)')
-        wait(p,"!boardCache.get($('game-board')).running")
-        assert all(x.get_attribute('data-armed')=='true' and x.locator('.trap-hit-count').inner_text()=='1' for x in (bomb,ice))
-        assert p.evaluate("boardCache.get($('game-board')).visual.get(actor)===99")
+        for tile,kind in ((99,'bomb'),(97,'freeze')):
+            p.evaluate('setupTrap',{'tile':tile,'kind':kind})
+            trap=p.locator(f'#game-board .cell[data-pos="{tile}"] .{kind}')
+            assert trap.get_attribute('data-armed')=='false'
+            p.screenshot(path=str(out/f'{w}-{kind}-before.png'))
+            p.evaluate('overshoot',{'tile':tile,'kind':kind,'first':True})
+            assert trap.get_attribute('data-armed')=='false'
+            wait(p,"boardCache.get($('game-board')).running")
+            assert trap.get_attribute('data-armed')=='false'
+            wait(p,"!boardCache.get($('game-board')).running")
+            assert trap.get_attribute('data-armed')=='true' and trap.locator('.trap-hit-count').inner_text()=='1'
+            assert p.evaluate('tile=>boardCache.get($("game-board")).visual.get(actor)===tile',tile)
+            p.screenshot(path=str(out/f'{w}-{kind}-armed.png'))
+            # Second roll stops in place, then the trap consumes and acts.
+            p.evaluate('overshoot',{'tile':tile,'kind':kind,'first':False})
+            if kind=='bomb':
+                wait(p,"!!document.querySelector('.mine-burst')")
+                p.locator('.motion-token[data-motion-source="Land Mine"]').wait_for(state='visible')
+            else:
+                p.locator('.pawn-effect-badge[data-effect="freeze"]').wait_for(state='visible')
+            wait(p,"!boardCache.get($('game-board')).running")
+            trap.wait_for(state='detached')
+            expected=tile-10 if kind=='bomb' else tile
+            assert p.evaluate('pos=>boardCache.get($("game-board")).visual.get(actor)===pos',expected)
+            p.screenshot(path=str(out/f'{w}-{kind}-triggered.png'))
+            print('PASS',w,kind,tile,'first stationary roll arms, second triggers',flush=True)
         assert not errors,errors
-        print('PASS',w,'overshoot resolves both traps, no pawn move, counters preserved',flush=True)
         p.close()
     b.close()

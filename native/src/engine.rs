@@ -1378,7 +1378,7 @@ impl Room {
         self.landing(i, source == "dice")
     }
     fn landing(&mut self, i: usize, direct_dice: bool) {
-        let (blocked_ladder, blocked_snake, blocked_trap) = self.resolve_landing(i, direct_dice);
+        let (blocked_ladder, blocked_snake, blocked_trap) = self.resolve_landing(i, direct_dice, None);
         // A dice-driven chain spends its charge in roll_inner, even if no
         // ladder was reached. An independent power-up spends one charge only
         // after at least one actual block, never more than once in the chain.
@@ -1400,7 +1400,7 @@ impl Room {
     }
     // A protection covers its entire landing chain. Spend only once after
     // the resolution (one normal roll, or one independent actual block).
-    fn resolve_landing(&mut self, i: usize, direct_dice: bool) -> (bool, bool, bool) {
+    fn resolve_landing(&mut self, i: usize, direct_dice: bool, stationary_traps: Option<(bool, bool)>) -> (bool, bool, bool) {
         let mut blocked_ladder = false;
         let mut blocked_snake = false;
         let mut blocked_trap = false;
@@ -1427,47 +1427,53 @@ impl Room {
                 self.note("Chain dihentikan: siklus terdeteksi".into());
                 return (blocked_ladder, blocked_snake, blocked_trap);
             }
-            if depth == 0 && direct_dice && self.friendly_fire > 0 {
-                let others: Vec<usize> = (0..self.players.len())
-                    .filter(|&j| {
-                        j != i && self.players[j].active() && self.players[j].position == p
-                    })
-                    .collect();
-                for j in others {
-                    self.effect_note(j, "friendly-fire", "collision", format!(
-                        "Friendly Fire aktif pada {}",
-                        self.players[j].profile.nickname
-                    ));
-                    self.step(j, 0, "Friendly Fire");
+            // A stationary roll can hit traps already armed before that roll,
+            // but is not a fresh landing for portals, collisions, or gifts.
+            // If a mine moves the pawn, later chain steps are normal landings.
+            let stationary = if depth == 0 { stationary_traps } else { None };
+            if stationary.is_none() {
+                if depth == 0 && direct_dice && self.friendly_fire > 0 {
+                    let others: Vec<usize> = (0..self.players.len())
+                        .filter(|&j| {
+                            j != i && self.players[j].active() && self.players[j].position == p
+                        })
+                        .collect();
+                    for j in others {
+                        self.effect_note(j, "friendly-fire", "collision", format!(
+                            "Friendly Fire aktif pada {}",
+                            self.players[j].profile.nickname
+                        ));
+                        self.step(j, 0, "Friendly Fire");
+                    }
+                }
+                if let Some(&to) = self.map.snakes.get(&p) {
+                    if self.players[i].shield == 0 {
+                        self.players[i].snakes += 1;
+                        self.step(i, to, "Ular");
+                        continue;
+                    } else {
+                        blocked_snake = true;
+                        self.effect_note(i, "shield", "blocked", format!(
+                            "Shield {} memblokir ular",
+                            self.players[i].profile.nickname
+                        ));
+                    }
+                }
+                if let Some(&to) = self.map.ladders.get(&p) {
+                    if self.players[i].break_ladder == 0 {
+                        self.players[i].ladders += 1;
+                        self.step(i, to, "Tangga");
+                        continue;
+                    } else {
+                        blocked_ladder = true;
+                        self.effect_note(i, "break-ladders", "blocked", format!(
+                            "Break Ladders {} memblokir tangga",
+                            self.players[i].profile.nickname
+                        ));
+                    }
                 }
             }
-            if let Some(&to) = self.map.snakes.get(&p) {
-                if self.players[i].shield == 0 {
-                    self.players[i].snakes += 1;
-                    self.step(i, to, "Ular");
-                    continue;
-                } else {
-                    blocked_snake = true;
-                    self.effect_note(i, "shield", "blocked", format!(
-                        "Shield {} memblokir ular",
-                        self.players[i].profile.nickname
-                    ));
-                }
-            }
-            if let Some(&to) = self.map.ladders.get(&p) {
-                if self.players[i].break_ladder == 0 {
-                    self.players[i].ladders += 1;
-                    self.step(i, to, "Tangga");
-                    continue;
-                } else {
-                    blocked_ladder = true;
-                    self.effect_note(i, "break-ladders", "blocked", format!(
-                        "Break Ladders {} memblokir tangga",
-                        self.players[i].profile.nickname
-                    ));
-                }
-            }
-            if self.bombs.get(&p).is_some_and(|t| t.armed) {
+            if stationary.is_none_or(|(bomb, _)| bomb) && self.bombs.get(&p).is_some_and(|t| t.armed) {
                 let t = self.bombs.get_mut(&p).unwrap();
                 t.remaining_hits -= 1;
                 if t.remaining_hits == 0 {
@@ -1483,7 +1489,7 @@ impl Room {
                     self.effect_note(i, "shield-trap", "blocked", "Shield Trap memblokir Land Mine".into());
                 }
             }
-            if self.freeze_traps.get(&p).is_some_and(|t| t.armed) {
+            if stationary.is_none_or(|(_, freeze)| freeze) && self.freeze_traps.get(&p).is_some_and(|t| t.armed) {
                 self.freeze_traps.remove(&p);
                 self.players[i].traps += 1;
                 if self.players[i].trap_shield == 0 {
@@ -1494,7 +1500,7 @@ impl Room {
                     self.effect_note(i, "shield-trap", "blocked", "Shield Trap memblokir Freeze Trap".into());
                 }
             }
-            if self.settings.power() {
+            if stationary.is_none() && self.settings.power() {
                 if let Some(ix) = self.boxes.iter().position(|&x| x == p) {
                     self.boxes.remove(ix);
                     self.reward(i, "Board");
@@ -1554,6 +1560,19 @@ impl Room {
             && self.players[i].active()
             && self.pending.is_none()
     }
+    fn stationary_roll(&mut self, i: usize, reason: &str) {
+        let p = self.players[i].position;
+        // Snapshot the hazards eligible to hit before activating the owner's
+        // dormant traps. The first stationary roll only arms a new trap;
+        // every later stationary roll can hit any already armed trap here.
+        let armed = (self.bombs.get(&p).is_some_and(|t| t.armed),
+            self.freeze_traps.get(&p).is_some_and(|t| t.armed));
+        self.arm_traps_at(i, p);
+        self.note(reason.into());
+        if armed.0 || armed.1 {
+            self.resolve_landing(i, true, Some(armed));
+        }
+    }
     fn roll_inner(&mut self, i: usize, forced: Option<u8>) {
         let locked = self.players[i].locked;
         let charm = self.players[i].charm;
@@ -1590,12 +1609,6 @@ impl Room {
         self.dice = Some(d);
         self.note(format!("{} roll {d}", self.players[i].profile.nickname));
         let p = self.players[i].position;
-        // An accepted owner's roll activates the trap even on an overshoot.
-        // Record the muted trap on the dice frame and the armed state on the
-        // subsequent movement/overshoot frame. Staying put never re-lands.
-        // Any later reward is resolved after this, so a newly placed trap
-        // still waits for the next roll or an actual departure.
-        self.arm_traps_at(i, p);
         if locked {
             if d == 1 {
                 self.players[i].locked = false;
@@ -1605,14 +1618,19 @@ impl Room {
                 ));
                 self.move_to(i, 1, "dice")
             } else {
-                self.note("Hardcore: perlu angka 1".into())
+                self.stationary_roll(i, "Hardcore: perlu angka 1")
             }
         } else if reverse > 0 {
-            self.move_to(i, p.saturating_sub(d), "dice")
+            let to = p.saturating_sub(d);
+            if to == p {
+                self.stationary_roll(i, "Reverse Dice: posisi tidak berubah");
+            } else {
+                self.move_to(i, to, "dice");
+            }
         } else if p + d <= 100 {
             self.move_to(i, p + d, "dice")
         } else {
-            self.note("Overshoot: posisi tidak berubah".into());
+            self.stationary_roll(i, "Overshoot: posisi tidak berubah");
         }
         if self.settings.power() && self.players[i].active() {
             let chance = (self.players[i].lucky_chance + if charm > 0 { 0.10 } else { 0.0 })
@@ -2661,7 +2679,7 @@ mod tests {
         assert_eq!(r.friendly_fire, 4);
     }
     #[test]
-    fn owner_overshoot_arms_traps_without_relanding() {
+    fn owner_overshoot_arms_then_triggers_traps() {
         let mut r = room(true, false);
         r.settings.tactical_inventory = true;
         r.map.snakes.clear();
@@ -2678,53 +2696,182 @@ mod tests {
         r.apply_item(i, "land-mine", None);
         r.resolve_freeze(i, "trap");
         assert!(!r.bombs[&99].armed && !r.freeze_traps[&99].armed);
-        // A different player's landing before the owner's first roll must not
-        // arm or consume either trap. No side effects from the dormant tile.
         r.move_to(j, 99, "dice");
         assert_eq!(r.players[j].position, 99);
         assert_eq!(r.players[j].freeze, 0);
         assert!(!r.bombs[&99].armed && !r.freeze_traps[&99].armed);
         r.step(j, 98, "dice");
-        // Two consecutive accepted overshoots, including a bonus roll.
-        r.players[i].extra = 1;
-        for d in [2, 6] {
-            assert!(r.can_roll(i));
-            let before = r.roll_number;
-            let seq = r.version;
-            r.roll_inner(i, Some(d));
-            // Ignore incidental Lucky rewards; the trap rule precedes reward decisions.
+        let discard = |r: &mut Room| {
             while let Some(pending) = &r.pending {
                 let recipient = r.idx(&pending.player_id).unwrap();
                 r.decide(recipient, "discard").unwrap();
             }
-            assert_eq!(r.roll_number, before + 1);
-            assert_eq!(r.players[i].position, 99);
-            assert_eq!(r.players[i].freeze, 0);
-            assert_eq!(r.players[i].traps, 0);
-            assert!(r.bombs[&99].armed && r.freeze_traps[&99].armed);
-            assert_eq!(r.bombs[&99].remaining_hits, 1);
-            let public = r.snapshot_for(&viewer);
-            assert_eq!(public["bombs"]["99"]["armed"], true);
-            assert_eq!(public["freezeTraps"]["99"]["armed"], true);
-            assert!(r.recent_frames.iter().filter(|f| f.seq > seq).all(|f| f.movement.is_none()));
-            if d == 2 {
-                let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > seq).collect();
-                let roll = frames.iter().find(|f| f.text.ends_with("roll 2")).unwrap();
-                let overshoot = frames.iter().find(|f| f.text.starts_with("Overshoot")).unwrap();
-                assert!(roll.board_items.as_ref().is_none_or(|items| !items.bombs[&99].armed && !items.freeze_traps[&99].armed));
-                let items = overshoot.board_items.as_ref().unwrap();
-                assert!(items.bombs[&99].armed && items.freeze_traps[&99].armed);
-                assert!(overshoot.positions.iter().any(|(id, pos)| id == &owner && *pos == 99));
-            }
-        }
-        // A real new landing now triggers the mine, then a later landing the ice.
-        r.move_to(j, 99, "dice");
-        assert_eq!(r.players[j].position, 89);
+        };
+        r.players[i].extra = 1;
+        let before = r.roll_number;
+        let seq = r.version;
+        assert!(r.can_roll(i));
+        r.roll_inner(i, Some(2));
+        discard(&mut r);
+        assert_eq!(r.roll_number, before + 1);
+        assert_eq!(r.players[i].position, 99);
+        assert_eq!(r.players[i].freeze, 0);
+        assert_eq!(r.players[i].traps, 0);
+        assert!(r.bombs[&99].armed && r.freeze_traps[&99].armed);
+        assert_eq!(r.bombs[&99].remaining_hits, 1);
+        let public = r.snapshot_for(&viewer);
+        assert_eq!(public["bombs"]["99"]["armed"], true);
+        assert_eq!(public["freezeTraps"]["99"]["armed"], true);
+        let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > seq).collect();
+        assert!(frames.iter().all(|f| f.movement.is_none()));
+        let roll = frames.iter().find(|f| f.text.ends_with("roll 2")).unwrap();
+        let overshoot = frames.iter().find(|f| f.text.starts_with("Overshoot")).unwrap();
+        assert!(roll.board_items.as_ref().is_none_or(|items| !items.bombs[&99].armed && !items.freeze_traps[&99].armed));
+        let items = overshoot.board_items.as_ref().unwrap();
+        assert!(items.bombs[&99].armed && items.freeze_traps[&99].armed);
+        assert!(overshoot.positions.iter().any(|(id, pos)| id == &owner && *pos == 99));
+        // Another overshoot (including a bonus roll) triggers the already
+        // armed mine, in the same event order as a regular landing.
+        assert!(r.can_roll(i));
+        let seq = r.version;
+        r.roll_inner(i, Some(6));
+        discard(&mut r);
+        assert_eq!(r.roll_number, before + 2);
+        assert_eq!(r.players[i].position, 89);
+        assert_eq!(r.players[i].traps, 1);
         assert!(!r.bombs.contains_key(&99));
         assert!(r.freeze_traps[&99].armed);
+        let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > seq).collect();
+        let hit = frames.iter().find(|f| f.text.starts_with("Land Mine meledak")).unwrap();
+        let movement = frames.iter().find(|f| f.movement.as_ref().is_some_and(|m| m.source == "Land Mine")).unwrap();
+        assert!(hit.seq < movement.seq);
+        assert_eq!(hit.motion.unwrap().start_at_ms, movement.motion.unwrap().start_at_ms);
         r.move_to(j, 99, "dice");
         assert_eq!(r.players[j].freeze, 1);
         assert!(!r.freeze_traps.contains_key(&99));
+    }
+    #[test]
+    fn stationary_freeze_arms_then_hits_on_all_overshoot_tiles() {
+        for p in 95..=99 {
+            let mut r = room(true, false);
+            r.settings.tactical_inventory = true;
+            r.map.snakes.clear();
+            r.map.ladders.clear();
+            r.boxes.clear();
+            r.bombs.clear();
+            r.freeze_traps.clear();
+            let i = r.current;
+            let j = (i + 1) % 2;
+            r.players[i].position = p;
+            r.players[j].position = p;
+            r.resolve_freeze(i, "trap");
+            r.players[i].extra = 1;
+            r.friendly_fire = 5;
+            // A stationary trap activation/hit is not a new collision or
+            // gift pickup (unlike actual movement to another tile).
+            r.boxes.push(p);
+            for d in [6, 6] {
+                assert!(r.can_roll(i));
+                r.roll_inner(i, Some(d));
+                while let Some(pending) = &r.pending {
+                    let recipient = r.idx(&pending.player_id).unwrap();
+                    r.decide(recipient, "discard").unwrap();
+                }
+            }
+            assert_eq!(r.players[i].position, p);
+            assert_eq!(r.players[j].position, p);
+            assert_eq!(r.players[i].freeze, 1);
+            assert_eq!(r.players[i].traps, 1);
+            assert!(!r.freeze_traps.contains_key(&p));
+            assert_eq!(r.players[j].traps, 0);
+            assert_eq!(r.friendly_fire, 3);
+            assert!(r.boxes.contains(&p));
+        }
+    }
+    #[test]
+    fn stationary_arming_is_public_and_moving_away_is_safe() {
+        for freeze in [false, true] {
+            let mut r = room(true, false);
+            r.settings.tactical_inventory = true;
+            r.map.snakes.clear();
+            r.map.ladders.clear();
+            r.boxes.clear();
+            r.bombs.clear();
+            r.freeze_traps.clear();
+            let i = r.current;
+            let j = (i + 1) % 2;
+            r.players[i].position = 96;
+            r.players[j].position = 95;
+            if freeze { r.resolve_freeze(i, "trap"); } else { r.apply_item(i, "land-mine", None); }
+            r.players[i].extra = 1;
+            r.roll_inner(i, Some(6));
+            while let Some(pending) = &r.pending {
+                let recipient = r.idx(&pending.player_id).unwrap();
+                r.decide(recipient, "discard").unwrap();
+            }
+            let armed = if freeze { r.freeze_traps[&96].armed } else { r.bombs[&96].armed };
+            assert!(armed);
+            // The owner moves off the armed trap on the next valid roll.
+            r.roll_inner(i, Some(1));
+            while let Some(pending) = &r.pending {
+                let recipient = r.idx(&pending.player_id).unwrap();
+                r.decide(recipient, "discard").unwrap();
+            }
+            assert_eq!(r.players[i].position, 97);
+            assert_eq!(r.players[i].traps, 0);
+            r.roll_inner(j, Some(1));
+            if freeze {
+                assert_eq!(r.players[j].position, 96);
+                assert_eq!(r.players[j].freeze, 1);
+                assert!(!r.freeze_traps.contains_key(&96));
+            } else {
+                assert_eq!(r.players[j].position, 86);
+                assert!(!r.bombs.contains_key(&96));
+            }
+        }
+    }
+    #[test]
+    fn stationary_roll_only_hits_previously_armed_traps_including_other_owners() {
+        let mut r = room(true, false);
+        r.settings.tactical_inventory = true;
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        let i = r.current;
+        let j = (i + 1) % 2;
+        r.players[i].position = 97;
+        r.players[j].position = 97;
+        r.players[i].trap_shield = 2;
+        r.bombs.insert(97, Trap {owner_id: r.players[j].id.clone(), armed: true, remaining_hits: 2, initial_hits: 2});
+        r.resolve_freeze(i, "trap");
+        // The mine is already armed by another player; only that trap fires.
+        // The newly placed ice arms, but isn't used on the same roll.
+        r.players[i].extra = 1;
+        r.roll_inner(i, Some(5));
+        while let Some(pending) = &r.pending {
+            let recipient = r.idx(&pending.player_id).unwrap();
+            r.decide(recipient, "discard").unwrap();
+        }
+        assert_eq!(r.players[i].position, 97);
+        assert_eq!(r.players[i].traps, 1);
+        assert_eq!(r.players[i].trap_shield, 1);
+        assert_eq!(r.bombs[&97].remaining_hits, 1);
+        assert!(r.freeze_traps[&97].armed);
+        assert_eq!(r.players[i].freeze, 0);
+        // Both already armed traps can be blocked, but one roll spends one
+        // shield charge, and the mine's last hit removes it.
+        r.roll_inner(i, Some(5));
+        while let Some(pending) = &r.pending {
+            let recipient = r.idx(&pending.player_id).unwrap();
+            r.decide(recipient, "discard").unwrap();
+        }
+        assert_eq!(r.players[i].position, 97);
+        assert_eq!(r.players[i].traps, 3);
+        assert_eq!(r.players[i].trap_shield, 0);
+        assert_eq!(r.players[i].freeze, 0);
+        assert!(!r.bombs.contains_key(&97) && !r.freeze_traps.contains_key(&97));
     }
     #[test]
     fn shield_and_mine() {
