@@ -1361,18 +1361,30 @@ impl Room {
         self.landing(i, source == "dice")
     }
     fn landing(&mut self, i: usize, direct_dice: bool) {
+        let blocked = self.resolve_landing(i, direct_dice);
+        // A dice-driven chain spends its charge in roll_inner, even if no
+        // ladder was reached. An independent power-up spends one charge only
+        // after at least one actual block, never more than once in the chain.
+        if blocked && !direct_dice {
+            self.players[i].break_ladder = self.players[i].break_ladder.saturating_sub(1);
+            self.note(format!("Break Ladders {}: tersisa {} roll",
+                self.players[i].profile.nickname, self.players[i].break_ladder));
+        }
+    }
+    fn resolve_landing(&mut self, i: usize, direct_dice: bool) -> bool {
+        let mut blocked_ladder = false;
         let mut seen = HashSet::new();
         for depth in 0..32 {
             if !self.players[i].active() {
-                return;
+                return blocked_ladder;
             }
             let p = self.players[i].position;
             if p == 100 {
                 self.win(i);
-                return;
+                return blocked_ladder;
             }
             if p == 0 {
-                return;
+                return blocked_ladder;
             }
             // Track changing trap durability; portal cycles are disallowed at map validation.
             let signature = (
@@ -1382,7 +1394,7 @@ impl Room {
             );
             if !seen.insert(signature) {
                 self.note("Chain dihentikan: siklus terdeteksi".into());
-                return;
+                return blocked_ladder;
             }
             if depth == 0 && direct_dice && self.friendly_fire > 0 {
                 let others: Vec<usize> = (0..self.players.len())
@@ -1416,6 +1428,7 @@ impl Room {
                     self.step(i, to, "Tangga");
                     continue;
                 } else {
+                    blocked_ladder = true;
                     self.effect_note(i, "break-ladders", "blocked", format!(
                         "Break Ladders {} memblokir tangga",
                         self.players[i].profile.nickname
@@ -1453,9 +1466,10 @@ impl Room {
                     self.reward(i, "Board");
                 }
             }
-            return;
+            return blocked_ladder;
         }
         self.note("Chain dihentikan: batas 32".into());
+        blocked_ladder
     }
     fn reward(&mut self, i: usize, source: &str) {
         if !self.players[i].active() || !self.settings.power() {
@@ -1760,7 +1774,7 @@ impl Room {
             } else {
                 "Double Dice · aktif pada giliran pribadi berikutnya".into()
             },
-            "break-ladders" => "Break Ladders · langsung aktif; berkurang setiap selesai roll, selama dua roll".into(),
+            "break-ladders" => "Break Ladders · langsung aktif; berkurang setiap roll atau jika gerak item memblokir tangga".into(),
             "reverse-dice" | "heavy-dice" | "lucky-charm" | "friendly-fire"
             | "anchor" | "cleanse" => "Efek item diterapkan.".into(),
             _ => "Item dipakai.".into(),
@@ -2718,12 +2732,13 @@ mod tests {
         assert_eq!((r.players[j].extra, r.players[j].extra_next), (0, 1));
     }
     #[test]
-    fn break_ladders_always_blocks_and_consumes_only_completed_rolls() {
+    fn break_ladders_consumes_roll_or_independent_block_once_per_resolution() {
         let mut r = room(true, false);
         clear_timing_fixture(&mut r);
         let i = r.current;
         let j = (i + 1) % 2;
         r.map.ladders.insert(20, 50);
+        r.map.ladders.insert(10, 25);
         r.map.snakes.insert(30, 20);
         r.bombs.insert(20, Trap { owner_id: r.players[j].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
         r.players[i].position = 15;
@@ -2734,44 +2749,66 @@ mod tests {
         let activation = r.recent_frames.iter().find(|f|f.seq>before && f.text.ends_with("menggunakan break-ladders")).unwrap();
         assert_eq!(activation.effect_cue.as_ref().unwrap().origin, "notice");
         assert!(activation.motion.is_some());
-        // Separate item movement also blocks the ladder and can trigger a
-        // trap at its foot, but never spends a roll charge.
-        r.move_to(i, 20, "Dash");
-        assert_eq!(r.players[i].position, 10);
-        assert_eq!(r.players[i].break_ladder, 2);
+        // No ladder: a standalone movement consumes nothing.
+        r.move_to(i,18,"Dash"); assert_eq!(r.players[i].break_ladder,2);
+        // Dash hits ladder 20, mine sends it to ladder 10. Two blocks,
+        // one independent move chain = exactly one consumed charge.
+        r.move_to(i,20,"Dash");
+        assert_eq!(r.players[i].position,10);
+        assert_eq!(r.players[i].break_ladder,1);
         assert!(!r.bombs.contains_key(&20));
-        // All independent movement sources follow the same rule.
-        for source in ["Gravity","Teleport","Swap"] {
-            r.players[i].position = 19;
-            r.move_to(i, 20, source);
-            assert_eq!(r.players[i].position, 20);
-            assert_eq!(r.players[i].break_ladder, 2);
-        }
-        // A normal roll with no ladder consumes one charge.
+        let events:Vec<_>=r.recent_frames.iter().filter(|f|f.seq>before).collect();
+        assert_eq!(events.iter().filter(|f| f.text.contains("memblokir tangga")).count(),2);
+        assert_eq!(events.iter().filter(|f| f.text.starts_with("Break Ladders") && f.text.contains("tersisa")).count(),1);
+        assert_eq!(events.last().unwrap().effect_state.as_ref().unwrap()["players"][i]["breakLadder"],1);
+        // A normal roll without a ladder also consumes one.
         r.players[i].position=20; r.players[i].extra=1;
         r.roll_inner(i, Some(3)); discard_incidental_rewards(&mut r);
         assert_eq!(r.players[i].position,23);
-        assert_eq!(r.players[i].break_ladder,1);
+        assert_eq!(r.players[i].break_ladder,0);
         assert_eq!(r.current,i);
-        // Bonus roll's snake -> ladder chain gets blocked and spends last charge.
+        // Reapply before bonus; snake -> ladder -> mine -> second ladder
+        // blocks all, but the dice-driven resolution spends only one.
+        r.apply_item(i,"break-ladders",None);
+        r.bombs.insert(20, Trap { owner_id:r.players[j].id.clone(), armed:true,remaining_hits:1,initial_hits:1 });
         r.players[i].position=29;
         r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
-        assert_eq!(r.players[i].position,20);
-        assert_eq!(r.players[i].break_ladder,0);
-        assert_eq!(r.recent_frames.iter().filter(|f|f.seq>before&&f.text.ends_with("menggunakan break-ladders")).count(),1);
-        // A frozen turn never rolls; an ordinary overshoot still does.
+        assert_eq!(r.players[i].position,10);
+        assert_eq!(r.players[i].break_ladder,1);
         assert_eq!(r.current,j);
-        r.apply_item(i,"break-ladders",None);
-        r.resolve_freeze(i,"self");
-        r.end_turn();
-        assert_eq!(r.current,j); assert_eq!(r.players[i].break_ladder,2);
+        // A skipped personal turn does not consume the charge.
+        r.resolve_freeze(i,"self"); r.end_turn();
+        assert_eq!(r.current,j); assert_eq!(r.players[i].break_ladder,1);
         r.end_turn(); assert_eq!(r.current,i);
         r.players[i].position=99;
         r.roll_inner(i,Some(6)); discard_incidental_rewards(&mut r);
-        assert_eq!(r.players[i].position,99);
-        assert_eq!(r.players[i].break_ladder,1);
-        r.apply_item(i,"cleanse",None);
-        assert_eq!(r.players[i].break_ladder,0);
+        assert_eq!(r.players[i].position,99); assert_eq!(r.players[i].break_ladder,0);
+        // Each independent movement source shares the same consumption rule.
+        for source in ["Gravity","Teleport","Swap"] {
+            r.apply_item(i,"break-ladders",None);
+            r.players[i].position=19; r.move_to(i,20,source);
+            assert_eq!(r.players[i].position,20);
+            assert_eq!(r.players[i].break_ladder,1);
+            r.apply_item(i,"cleanse",None);
+            assert_eq!(r.players[i].break_ladder,0);
+        }
+    }
+    #[test]
+    fn swap_consumes_only_players_who_actually_block_a_ladder() {
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        let i=r.current; let j=(i+1)%2;
+        r.map.ladders.insert(20,50);
+        r.players[i].position=20; r.players[j].position=40;
+        r.apply_item(i,"break-ladders",None);
+        r.apply_item(j,"break-ladders",None);
+        r.apply_item(i,"swap-place",None);
+        assert_eq!(r.players[i].position,40); assert_eq!(r.players[j].position,20);
+        assert_eq!(r.players[i].break_ladder,2); // landed on normal tile
+        assert_eq!(r.players[j].break_ladder,1); // target also resolves own effect
+        r.apply_item(i,"swap-place",None);
+        assert_eq!(r.players[i].position,20); assert_eq!(r.players[j].position,40);
+        assert_eq!(r.players[i].break_ladder,1); assert_eq!(r.players[j].break_ladder,1);
     }
     #[test]
     fn roll_effects_notify_first_applicable_roll_not_every_roll() {

@@ -57,8 +57,9 @@
     },
     {
       "durationRolls": 2,
+      "charges": 2,
       "id": "break-ladders",
-      "scope": "all_landings_consume_on_roll",
+      "scope": "all_landings_once_per_roll_or_independent_block",
       "type": "personal-roll",
       "weight": 6
     },

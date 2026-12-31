@@ -8,7 +8,7 @@ const names={
  'swap-place':['🔀','Swap Place','Tukar posisi dengan target acak yang sah. Peluang arah mengikuti petak: bawah cenderung maju, atas mundur. Winner dan Anchor tidak dipilih.'],
  'teleport':['🌀','Teleport','Maju maksimal 30 atau mundur maksimal 50; tujuan maksimum 90. Peluang arah mengikuti posisi.'],
  'freeze':['🧊','Freeze','50:50 acak setelah dipakai: Self Freeze (skip giliran pribadi berikutnya) atau pasang Freeze Trap. Jika petak tidak sah, Self Freeze. Di kaki tangga, trap hanya kena jika pemain gagal naik.'],
- 'break-ladders':['🪜','Break Ladders','Langsung memblokir semua tangga, termasuk gerak item. Habis setelah 2 roll; gerak item tanpa roll tidak mengurangi jatah.'],
+ 'break-ladders':['🪜','Break Ladders','Langsung memblokir tangga. Jatah 2: berkurang setiap roll atau bila gerak item terpisah memblokir tangga; sekali per rangkaian.'],
  'gravity':['↕️','Gravity','Arah dan jarak (1–35 petak) diacak saat dipakai: bawah cenderung maju, 41–59 seimbang, atas cenderung mundur.'],
  'reverse-dice':['↩️','Reverse Dice','Dadu bergerak mundur selama 2 roll.'],
  'double-dice':['🎲','Double Dice','Satu roll tambahan. Sebelum roll pertama pada giliran sendiri: aktif sekarang. Setelah roll atau di luar giliran: tunggu giliran pribadi berikutnya yang bisa dimainkan.'],
