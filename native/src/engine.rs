@@ -433,6 +433,7 @@ pub struct Movement {
 const MOTION_LEAD_MS: u64 = 280;
 const EFFECT_NOTICE_MS: u64 = 1250;
 const MOVEMENT_SETTLE_MS: u64 = 340;
+const CHAIN_LANDING_PAUSE_MS: u64 = 750;
 const RAIL_HOP_MS: u64 = 250;
 const RAIL_GAP_MS: u64 = 90;
 const RAIL_LEAD_MS: u64 = 70;
@@ -840,6 +841,31 @@ impl Room {
                         }
                     }
                 }
+            }
+        }
+        // A follow-up movement or visible effect in the SAME resolution must
+        // leave a readable landing beat. Ordinary moves and next-turn rolls
+        // retain the shorter settle. Extend the already-planned frame before
+        // the atomic action's snapshot is published, including a swap pair.
+        if !new_roll && self.motion_until_ms > now_ms() {
+            let prior = self.recent_frames.iter().rev().find(|f| f.motion.is_some())
+                .filter(|f| f.turn == self.turn && f.movement.is_some())
+                .and_then(|f| f.motion);
+            if let Some(t) = prior.filter(|t| t.settle_ms < CHAIN_LANDING_PAUSE_MS) {
+                let extended = t.start_at_ms.saturating_add(t.duration_ms).saturating_add(CHAIN_LANDING_PAUSE_MS);
+                self.motion_until_ms = self.motion_until_ms.max(extended);
+                let turn = self.turn;
+                let extend = |frame: &mut Frame| {
+                    if frame.turn == turn && frame.movement.is_some() {
+                        if let Some(m) = &mut frame.motion {
+                            if m.start_at_ms == t.start_at_ms && m.duration_ms == t.duration_ms {
+                                m.settle_ms = m.settle_ms.max(CHAIN_LANDING_PAUSE_MS);
+                            }
+                        }
+                    }
+                };
+                self.recent_frames.iter_mut().rev().for_each(extend);
+                self.replay.iter_mut().rev().take(48).for_each(extend);
             }
         }
         let base = if new_roll {
@@ -2903,6 +2929,39 @@ mod tests {
                     r.phase
                 );
             }
+        }
+    }
+    #[test]
+    fn chained_landings_pause_before_next_motion_or_effect() {
+        // Use real landing rules, not a browser-only wait. This exercises a
+        // Gravity arrival at the foot of a ladder and a second landing effect.
+        for tempo in [Tempo::Fast, Tempo::Normal, Tempo::Relaxed] {
+            let mut r=room(true,false); r.settings.tempo=tempo;
+            let i=r.current; r.players[i].position=45;
+            r.map.ladders.clear(); r.map.snakes.clear(); r.boxes.clear();
+            r.map.ladders.insert(23,38); r.map.snakes.insert(38,12);
+            r.move_to(i,23,"Gravity");
+            let moves:Vec<_>=r.recent_frames.iter().filter(|f| f.movement.is_some()).collect();
+            assert_eq!(moves.len(),3);
+            assert_eq!(moves[0].movement.as_ref().unwrap().source,"Gravity");
+            assert_eq!(moves[1].movement.as_ref().unwrap().source,"Tangga");
+            assert_eq!(moves[2].movement.as_ref().unwrap().source,"Ular");
+            for pair in moves.windows(2) {
+                let a=pair[0].motion.unwrap();let b=pair[1].motion.unwrap();
+                assert_eq!(a.settle_ms,CHAIN_LANDING_PAUSE_MS);
+                assert_eq!(b.start_at_ms-a.start_at_ms-a.duration_ms,CHAIN_LANDING_PAUSE_MS);
+                assert_eq!(r.replay.iter().find(|f|f.seq==pair[0].seq).unwrap().motion.unwrap().settle_ms,CHAIN_LANDING_PAUSE_MS);
+            }
+            assert_eq!(moves[2].motion.unwrap().settle_ms,MOVEMENT_SETTLE_MS);
+            // Landing on protected portal: the effect itself waits for the beat.
+            r.players[i].position=45;r.players[i].shield=1;r.map.snakes.insert(40,20);
+            r.move_to(i,40,"Teleport");
+            let last=r.recent_frames.back().unwrap();let notice=last.motion.unwrap();
+            assert!(last.text.contains("memblokir"));
+            let teleport=r.recent_frames.iter().rev().find(|f|f.movement.as_ref().is_some_and(|m|m.source=="Teleport")).unwrap().motion.unwrap();
+            assert_eq!(teleport.settle_ms,CHAIN_LANDING_PAUSE_MS);
+            assert_eq!(notice.start_at_ms-teleport.start_at_ms-teleport.duration_ms,CHAIN_LANDING_PAUSE_MS);
+            assert_eq!(notice.duration_ms,EFFECT_NOTICE_MS);
         }
     }
     #[test]
