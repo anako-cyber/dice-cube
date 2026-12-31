@@ -438,8 +438,8 @@ const MOTION_LEAD_MS: u64 = 280;
 const EFFECT_NOTICE_MS: u64 = 1250;
 const MOVEMENT_SETTLE_MS: u64 = 340;
 const CHAIN_LANDING_PAUSE_MS: u64 = 750;
-const MINE_CONTACT_MS: u64 = 90;
-const MINE_CUE_MS: u64 = 110;
+const MINE_CONTACT_MS: u64 = 180;
+const MINE_CUE_MS: u64 = 0;
 const RAIL_HOP_MS: u64 = 250;
 const RAIL_GAP_MS: u64 = 90;
 const RAIL_LEAD_MS: u64 = 70;
@@ -860,7 +860,7 @@ impl Room {
                 .filter(|f| f.turn == self.turn && f.movement.is_some())
                 .and_then(|f| f.motion);
             if let Some(t) = prior {
-                // A live mine detonates at contact, not after a long portal
+                // A live mine has a short silent contact beat, not a long portal
                 // anticipation. Never shorten an extended podium rail budget.
                 let end = t.start_at_ms.saturating_add(t.duration_ms);
                 let next_settle = if mine_hit {
@@ -3012,7 +3012,7 @@ mod tests {
         let [walk,cue,bounce,ladder]=timed.as_slice() else {panic!("unexpected chain {timed:?}")};
         let w=walk.motion.unwrap();let c=cue.motion.unwrap();let b=bounce.motion.unwrap();let l=ladder.motion.unwrap();
         assert_eq!(w.settle_ms,MINE_CONTACT_MS);assert_eq!(c.start_at_ms,w.start_at_ms+w.duration_ms+MINE_CONTACT_MS);
-        assert_eq!(c.duration_ms,MINE_CUE_MS);assert_eq!(b.start_at_ms,c.start_at_ms+MINE_CUE_MS);
+        assert_eq!(c.duration_ms,MINE_CUE_MS);assert_eq!(b.start_at_ms,c.start_at_ms);
         assert_eq!(b.settle_ms,CHAIN_LANDING_PAUSE_MS);assert_eq!(l.start_at_ms,b.start_at_ms+b.duration_ms+CHAIN_LANDING_PAUSE_MS);
         assert_eq!(r.players[i].position,57);assert!(!r.bombs.contains_key(&48));
     }

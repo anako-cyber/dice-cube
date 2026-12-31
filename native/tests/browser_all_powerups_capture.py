@@ -127,8 +127,8 @@ def make_scenes():
       scene("13-land-mine","land-mine","Land Mine: pasang dan kena","Bom redup, menyala, meledak kecil di petak, korban mundur 10.",
         positions=(52,50,55,64,74,85),
         events=[notice("land-mine"),log("Land Mine di 52, durability 1 (belum armed)",board={"bombs":{"52":mine(0,False)}}),
-                move(0,52,53,duration=700,board={"bombs":{"52":mine(0)}}),move(1,50,52,duration=620,settle=90),
-                notice("land-mine",actor=1,text="Land Mine meledak di petak 52",origin="trap",duration=110,board={"bombs":{}}),
+                move(0,52,53,duration=700,board={"bombs":{"52":mine(0)}}),move(1,50,52,duration=620,settle=180),
+                notice("land-mine",actor=1,text="Land Mine meledak di petak 52",origin="trap",duration=0,board={"bombs":{}}),
                 move(1,52,42,"Land Mine",820)],
         checks=["notice:Land Mine","trap:bomb:52:false","trap:bomb:52:true","burst:land-mine","move:1:Land Mine","pos:1:42","absent:bomb:52"],capture="move:1:Land Mine"),
       scene("14-dash","dash","Dash","Ayu maju 6 petak, 32 ke 38 lalu tangga.",
@@ -183,7 +183,7 @@ INIT_JS = """()=>{
    if(e.type==='move'){if(p.position!==e.frm)throw Error('Invalid fixture position '+scene.key+': '+p.position+' vs '+e.frm);p.position=e.to;move={playerId:id,from:e.frm,to:e.to,source:e.source};text=p.profile.nickname+': '+e.frm+' → '+e.to+' ('+e.source+')';}
    let start=at;if(sameStart!==null){start=sameStart;sameStart=null}
    if(e.pair)sameStart=start;
-   const motion=e.duration?{startAtMs:start,durationMs:e.duration,settleMs:move?(e.settle??340):0}:null;
+   const motion=(e.duration||e.type==='notice'&&e.item==='land-mine'&&e.origin==='trap')?{startAtMs:start,durationMs:e.duration,settleMs:move?(e.settle??340):0}:null;
    frames.push({seq:seq++,turn:n.turn,currentId:id,rollNumber:n.rollNumber,text,movement:move,motion,effectState:effects(),...(e.board?{boardItems:{boxes:n.boxes,bombs:n.bombs,freezeTraps:n.freezeTraps}}:{}),...(e.type==='notice'?{effectCue:{playerId:id,item:e.item,position,origin:e.origin}}:{})});
    at=Math.max(at,start+e.duration+(move?(e.settle??340):0));
   }

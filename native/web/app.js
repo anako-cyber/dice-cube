@@ -661,7 +661,7 @@ function showMineBurst(record,event,timing,visualDuration){
 function mineBounceFrames(record,points,transfer,toStart){
  const a=points[0],b=points.at(-1),arc=Math.min(100,Math.max(52,Math.hypot(b.x-a.x,b.y-a.y)*.32)),endScale=toStart?transfer.scale:1;
  const frame=(offset,u,lift,sx=1,sy=1)=>{const scale=1+(endScale-1)*u;return{offset,transform:transformAt(record,{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u-lift},sx*scale,sy*scale),opacity:1}};
- return [frame(0,0,0),frame(.10,0,0,1.12,.86),frame(.26,.18,arc*.8,.91,1.08),frame(.49,.53,arc),frame(.72,.9,arc*.34),frame(.83,1,0,1.17,.83),frame(.91,1,Math.min(14,arc*.18),.96,1.03),frame(1,1,0)];
+ return [frame(0,0,0,1.13,.86),frame(.045,.075,arc*.28,.94,1.07),frame(.14,.24,arc*.68,.91,1.08),frame(.38,.52,arc),frame(.70,.91,arc*.34),frame(.83,1,0,1.17,.83),frame(.91,1,Math.min(14,arc*.18),.96,1.03),frame(1,1,0)];
 }
 async function moveToken(record,event,speed,generation,timing=null){
  const t=record.tokens.get(event.playerId);if(!t)return;
@@ -985,7 +985,7 @@ async function runMotion(record){
      const tile=Number(event.minePosition);following.movement={...following.movement,mineBurstShown:true};
      showMineBurst(record,{from:tile},event.motion,560);
      presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState);
-     const total=Math.min(1250,(event.motion?.durationMs||110)+(following.motion?.durationMs||820));
+     const total=Math.min(1250,(event.motion?.durationMs??0)+(following.motion?.durationMs||820));
      showSharedNotice(record,event,total).catch(()=>{});
     }else {await showSharedNotice(record,event);presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState)}
     continue;
@@ -1779,16 +1779,17 @@ function syncInventoryDetail(){
  const me=state?.players.find(p=>p.id===session?.playerId);
  if(!canInspectInventory(me)||me.inventory[inventoryDetail.slot]!==inventoryDetail.item||state.matchId!==inventoryDetail.matchId){hideInventoryDetail();return}
  const allowed=!boardCache.get($('game-board'))?.running&&!busy;
- const tile=me.position,atFoot=Object.hasOwn(state.map.ladders||{},tile),mine=inventoryDetail.item==='land-mine',trap=mine||inventoryDetail.item==='freeze';
- const invalid=mine&&(tile===0||tile===100||Object.hasOwn(state.map.snakes||{},tile)||(!state.settings.bombLanding&&Object.hasOwn(state.bombs||{},tile)));
- $('item-use').disabled=!allowed;$('item-use-help').textContent=!allowed?'Tunggu aksi dan gerakan selesai.':invalid?'Petak tidak valid untuk Land Mine. Item tetap tersimpan jika ditolak.':atFoot&&trap?'Kaki tangga: jebakan hanya kena jika pemain gagal naik.':'Pakai sekarang atau simpan untuk giliran berikutnya.';
+ const tile=me.position,atFoot=Object.hasOwn(state.map.ladders||{},tile),mine=inventoryDetail.item==='land-mine',freeze=inventoryDetail.item==='freeze',trap=mine||freeze;
+ const invalid=mine?(tile===0||tile===100?'START/FINISH':Object.hasOwn(state.map.snakes||{},tile)?'kepala ular':!state.settings.bombLanding&&Object.hasOwn(state.bombs||{},tile)?'sudah berisi bom':''):'';
+ const freezeBlocked=freeze&&(tile===0||tile===100||Object.hasOwn(state.freezeTraps||{},tile));
+ $('item-use').disabled=!allowed;$('item-use-help').textContent=!allowed?'Tunggu aksi dan gerakan selesai.':invalid?'Petak tidak valid ('+invalid+'). Land Mine tetap tersimpan.':freezeBlocked?'Freeze Trap tidak dapat dipasang di sini; jika hasilnya trap, berubah menjadi Self Freeze.':atFoot&&trap?'Kaki tangga: jebakan hanya kena jika pemain gagal naik.':'Pakai sekarang atau simpan untuk giliran berikutnya.';
 }
 function openInventoryDetail(slot){
  const me=state?.players.find(p=>p.id===session?.playerId);
  if(!canInspectInventory(me)||busy||boardCache.get($('game-board'))?.running)return;
  const item=me.inventory[slot],info=Object.hasOwn(names,item)?names[item]:null;if(!info)return;
  $('item-dialog').querySelector('.action-error')?.remove();inventoryDetail={slot,item,matchId:state.matchId};
- $('item-detail-icon').textContent=info[0];$('item-detail-title').textContent=info[1];$('item-detail-desc').textContent=['land-mine','freeze'].includes(item)?info[2].replace(/ Di kaki tangga.*$/,''):info[2];syncInventoryDetail();
+ $('item-detail-icon').textContent=info[0];$('item-detail-title').textContent=info[1];$('item-detail-desc').textContent=({'land-mine':'Pasang bom di petak saat ini. Aktif setelah ditinggalkan; korban mundur 10 petak.','freeze':'50:50: Self Freeze (lewati giliran pribadi berikutnya) atau pasang Freeze Trap.'})[item]||info[2];syncInventoryDetail();
  if(inventoryDetail&&!$('item-dialog').open){$('item-dialog').classList.remove('receipt-resolved');$('item-dialog').showModal();}
 }
 $('item-dialog').addEventListener('close',()=>{if(!$('item-dialog').open)hideInventoryDetail()});

@@ -68,7 +68,7 @@ with sync_playwright() as pw:
         # also flies from the board but its hidden contents never appear.
         if width==390:
             p.evaluate("""()=>{setup(23,2,{bombs:{23:{armed:true,ownerId:other,remainingHits:1}}});const items={boxes:[],bombs:{},freezeTraps:{}};
-              inject([{text:'Land Mine meledak di petak 23',d:110,frame:{effectCue:{playerId:actor,item:'land-mine',position:23,origin:'trap'},effectState:fixtureStatus(state),boardItems:items}},
+              inject([{text:'Land Mine meledak di petak 23',d:0,frame:{effectCue:{playerId:actor,item:'land-mine',position:23,origin:'trap'},effectState:fixtureStatus(state),boardItems:items}},
               {text:'A: 23 → 13 (Land Mine)',d:900,gap:340,frame:{movement:motion(23,13,'Land Mine')}}],n=>{Object.assign(n,items);n.players[0].position=13})}""")
             wait(p,"!!document.querySelector('.mine-burst')")
             wait(p,"[...document.querySelectorAll('.motion-token.motion-moving')].some(x=>x.dataset.motionSource==='Land Mine')")

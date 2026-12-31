@@ -1,8 +1,8 @@
-"""Browser proof of 750ms chained landing beats and fast mine contact (local public fixtures).
+"""Browser proof of 750ms chained landing beats and synchronized mine impact (local public fixtures).
 Uses authoritative frame timings equivalent to the Rust chain unit test.
 Captures actual compositor frames with measured durations, NOT sped-up GIFs.
 """
-import base64,io,os,pathlib,sys,time,json
+import base64,io,os,pathlib,sys,time,json,math
 from PIL import Image,ImageSequence
 from playwright.sync_api import sync_playwright
 base=sys.argv[1];assert base.startswith('http://127.0.0.1:')
@@ -34,8 +34,8 @@ with sync_playwright() as pw:
     p.evaluate("chainSetup(45)");stages=[dict(move='Gravity',from_=45,to=23,text='Ayu: 45 → 23 (Gravity)',d=945,gap=750),dict(move='Tangga',from_=23,to=45,text='Ayu: 23 → 45 (Tangga)',d=1280,gap=340)]
     checks=[('Gravity',23,'Tangga',False)]
    elif key=='bom-tangga':
-    p.evaluate("chainSetup(46,{bombs:{48:{armed:true,ownerId:other,remainingHits:1}}})");stages=[dict(move='dice',from_=46,to=48,text='Ayu: 46 → 48 (dice)',d=720,gap=90),dict(text='Land Mine meledak di petak 48',cue='land-mine',pos=48,d=110,board={'boxes':[],'bombs':{},'freezeTraps':{}}),dict(move='Land Mine',from_=48,to=38,text='Ayu: 48 → 38 (Land Mine)',d=1435,gap=750),dict(move='Tangga',from_=38,to=57,text='Ayu: 38 → 57 (Tangga)',d=1100,gap=340)]
-    checks=[('dice',48,None,True,40,170),('Land Mine',38,'Tangga',False)]
+    p.evaluate("chainSetup(46,{bombs:{48:{armed:true,ownerId:other,remainingHits:1}}})");stages=[dict(move='dice',from_=46,to=48,text='Ayu: 46 → 48 (dice)',d=720,gap=180),dict(text='Land Mine meledak di petak 48',cue='land-mine',pos=48,d=0,board={'boxes':[],'bombs':{},'freezeTraps':{}}),dict(move='Land Mine',from_=48,to=38,text='Ayu: 48 → 38 (Land Mine)',d=1435,gap=750),dict(move='Tangga',from_=38,to=57,text='Ayu: 38 → 57 (Tangga)',d=1100,gap=340)]
+    checks=[('dice',48,None,True,125,245),('Land Mine',38,'Tangga',False)]
    else:
     p.evaluate("chainSetup(52)");p.evaluate("let n=structuredClone(state);n.players[0].shield=1;n.version++;applyState(n)");stages=[dict(move='dice',from_=52,to=54,text='Ayu: 52 → 54 (dice)',d=720,gap=750),dict(text='Shield Ayu memblokir ular',cue='shield',pos=54,origin='blocked',d=1250)];checks=[('dice',54,None,True)]
    stages=[{('from' if k=='from_' else k):v for k,v in f.items()} for f in stages]
@@ -54,11 +54,12 @@ with sync_playwright() as pw:
     assert not any(x['mineAttached'] for x in trace), 'Mine icon travelled or attached to pawn'
     assert any(x['notice'] and x['noticeTitle']=='Bom meledak' and x['noticeIcon']=='💥' for x in trace), 'Wrong mine contact notice'
     bursts=[x for x in trace if x['burst']];assert bursts,'Missing contact burst'
-    bounce=next(x for x in trace if x['source']=='Land Mine');dt=bounce['t']-bursts[0]['t'];assert 50<=dt<=175,dt
+    bounce=next(x for x in trace if x['source']=='Land Mine');dt=bounce['t']-bursts[0]['t'];assert -24<=dt<=35,dt
+    before=next(x for x in reversed(trace) if x['t']<bursts[0]['t'] and x['pos']==48 and not x['source']);moved=next(x for x in trace if x['t']>=bursts[0]['t'] and x['source']=='Land Mine' and math.hypot(x['x']-before['x'],x['y']-before['y'])>1.2);assert moved['t']-bursts[0]['t']<=70,('slow visible reaction',width,moved['t']-bursts[0]['t'])
     center=p.evaluate('mineCenter');assert center and any(x['detonatingGlyph'] for x in bursts),'the actual bomb glyph did not detonate'
     assert all(abs(x['burstCenter']['x']-center['x'])<2 and abs(x['burstCenter']['y']-center['y'])<2 for x in bursts),(center,bursts[0]['burstCenter'])
     assert all(x['burstWidth']<=x['tileWidth'] for x in bursts),(width,max(x['burstWidth'] for x in bursts),bursts[0]['tileWidth'])
-    print('Mine: contact→bounce delay',round(dt),'ms; max burst width',round(max(x['burstWidth'] for x in bursts),1),'of tile',round(bursts[0]['tileWidth'],1),flush=True)
+    print('Mine: explosion↔bounce offset',round(dt),'ms; max burst width',round(max(x['burstWidth'] for x in bursts),1),'of tile',round(bursts[0]['tileWidth'],1),flush=True)
    report.append({'width':width,'scene':key,'stationary_ms':measured});print('PASS',width,key,measured,flush=True)
    if cdp:
     p.wait_for_timeout(200);cdp.send('Page.stopScreencast');cdp.detach();assert len(capture)>10

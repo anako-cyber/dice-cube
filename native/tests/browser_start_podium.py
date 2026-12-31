@@ -79,8 +79,8 @@ with sync_playwright() as pw:
         p.evaluate("""()=>{
           const prior=structuredClone(state);prior.bombs={1:{armed:true,remainingHits:1,ownerId:'other'}};prior.version++;applyState(prior);
           const n=structuredClone(state),record=boardCache.get($('game-board')),actor=n.players.find(x=>x.id===middle),start=serverNowMs()+200;
-          actor.position=0;delete n.bombs[1];n.version++;n.motionUntilMs=start+110+1900+340;
-          n.recentFrames=[...n.recentFrames,{seq:record.lastSeq+1,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'Land Mine meledak di petak 1',motion:{startAtMs:start,durationMs:110},boardItems:{boxes:[],bombs:{},freezeTraps:{}}},{seq:record.lastSeq+2,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'P3: 1 → 0 (Land Mine)',movement:{playerId:actor.id,from:1,to:0,source:'Land Mine'},motion:{startAtMs:start+110,durationMs:1900,settleMs:340}}].slice(-48);
+          actor.position=0;delete n.bombs[1];n.version++;n.motionUntilMs=start+1900+340;
+          n.recentFrames=[...n.recentFrames,{seq:record.lastSeq+1,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'Land Mine meledak di petak 1',motion:{startAtMs:start,durationMs:0},boardItems:{boxes:[],bombs:{},freezeTraps:{}}},{seq:record.lastSeq+2,turn:n.turn,currentId:actor.id,rollNumber:n.rollNumber,text:'P3: 1 → 0 (Land Mine)',movement:{playerId:actor.id,from:1,to:0,source:'Land Mine'},motion:{startAtMs:start,durationMs:1900,settleMs:340}}].slice(-48);
           applyState(n)
         }""")
         wait(p,"startTrace.some(x=>x.kind==='burst')")
