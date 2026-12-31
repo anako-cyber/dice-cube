@@ -1167,13 +1167,32 @@ async function placeTrapCue(record,event,notice,duration){
  const fly=E('span','trap-placement-flight',kind==='bomb'?'💣':'🧊');fly.dataset.item=cue.item;fly.setAttribute('aria-hidden','true');const flightLayer=foregroundCueFlight(record,fly);
  const f=fly.getBoundingClientRect(),ax=a.left+a.width/2-bounds.left,ay=a.top+a.height/2-bounds.top,bx=b.left+b.width/2-bounds.left,by=b.top+b.height/2-bounds.top;
  const tr=(x,y,k)=>'translate3d('+x+'px,'+y+'px,0) translate(-50%,-50%) scale('+k+')',k0=a.height/Math.max(1,f.height),k1=b.height/Math.max(1,f.height),flight=Math.min(430,duration*.52);
- measure.remove();source.classList.add('cue-icon-launched');
- try{
-  await Promise.all([animateOnce(record,source,[{opacity:1},{opacity:0,offset:.12},{opacity:0}],{duration:flight},timing),animateOnce(record,fly,[{transform:tr(ax,ay,k0),opacity:0},{transform:tr(ax,ay,k0),opacity:1,offset:.12},{transform:tr((ax+bx)/2,(ay+by)/2-8,(k0+k1)/2),opacity:1,offset:.52},{transform:tr(bx,by,k1),opacity:.42}],{duration:flight,easing:'ease-out'},timing)]);
+ measure.remove();source.classList.add('cue-icon-launched');fly.dataset.unarmed='true';
+ const blend=Math.min(125,Math.round(flight*.28)),arriveAt=flight-blend,arriveFraction=arriveAt/flight,travelOpacity=kind==='bomb'?.62:.55;
+ const placement={...prior,[field]:{...prior[field],[cue.position]:trap}};
+ let landed=null;
+ const handoff=async()=>{
+  const handoffTiming=timing?{...timing,startAtMs:timing.startAtMs+arriveAt}:null;
+  if(handoffTiming){if(!await waitForSharedMotion(handoffTiming,record,generation))return}
+  else await new Promise(resolve=>setTimeout(resolve,arriveAt));
   if(generation!==record.generation)return;
-  presentBoardItems(record,{...prior,[field]:{...prior[field],[cue.position]:trap}});
+  // At the exact measured endpoint, the foreground flight crossfades into
+  // the existing cell layer. The unarmed icon is partially occluded by the
+  // pawn from this moment, never a fully opaque duplicate or late pop-in.
+  presentBoardItems(record,placement);
+  landed=cell.querySelector('.board-item.'+kind);
+  if(!landed)return;
+  landed.dataset.trapHandoff='true';
+  try{await animateOnce(record,landed,[{opacity:0},{opacity:1}],{duration:blend,easing:'linear',fill:'both'},handoffTiming)}finally{delete landed.dataset.trapHandoff}
+ };
+ try{
+  await Promise.all([animateOnce(record,source,[{opacity:1},{opacity:0,offset:.12},{opacity:0}],{duration:flight},timing),
+   animateOnce(record,fly,[{transform:tr(ax,ay,k0),opacity:0},{transform:tr(ax,ay,k0),opacity:travelOpacity,offset:.12},{transform:tr((ax+bx)/2,(ay+by)/2-7,(k0+k1)/2),opacity:travelOpacity,offset:.46},{transform:tr(bx,by,k1),opacity:travelOpacity,offset:arriveFraction},{transform:tr(bx,by,k1),opacity:0}],{duration:flight,easing:'linear',fill:'both'},timing),
+   handoff()]);
+  if(generation!==record.generation)return;
+  if(!landed)presentBoardItems(record,placement);
   powerAccent(record,cue,cell,Math.max(150,duration-lead-flight),timing?{...timing,startAtMs:timing.startAtMs+flight}:null);
- }finally{flightLayer.remove()}
+ }finally{if(landed)delete landed.dataset.trapHandoff;flightLayer.remove()}
 }
 // The underlying board and the authoritative status are never damaged by FX.
 async function showProtectionImpact(record,event,duration){

@@ -111,7 +111,7 @@ def make_scenes():
                 move(0,52,53,duration=700,board={"freezeTraps":{"52":mine(0)}}),
                 move(1,50,52,duration=620),
                 notice("freeze",actor=1,text="Freeze Trap aktif",origin="trap",board={"freezeTraps":{}},effects=patch(1,freeze=1))],
-        checks=["trap:freeze:52:false","trap:freeze:52:true","transfer:freeze","badge:1:freeze","absent:freeze:52"],capture="badge:1:freeze"),
+        checks=["trap-handoff:freeze","trap-flight-dim:freeze","trap:freeze:52:false","trap:freeze:52:true","transfer:freeze","badge:1:freeze","absent:freeze:52"],capture="badge:1:freeze"),
       scene("09-break-ladders","break-ladders","Break Ladders","Gerak item biasa tidak habis; Dash blokir tangga mengurangi 1.",
         positions=(32,46,55,64,74,85),
         events=[notice("break-ladders",effects=patch(0,breakLadder=2)),
@@ -141,7 +141,7 @@ def make_scenes():
                 move(0,52,53,duration=700,board={"bombs":{"52":mine(0)}}),move(1,50,52,duration=620,settle=180),
                 notice("land-mine",actor=1,text="Land Mine meledak di petak 52",origin="trap",duration=0,board={"bombs":{}}),
                 move(1,52,42,"Land Mine",820)],
-        checks=["notice:Land Mine","trap:bomb:52:false","trap:bomb:52:true","burst:land-mine","move:1:Land Mine","pos:1:42","absent:bomb:52"],capture="move:1:Land Mine"),
+        checks=["notice:Land Mine","trap-handoff:bomb","trap-flight-dim:land-mine","trap:bomb:52:false","trap:bomb:52:true","burst:land-mine","move:1:Land Mine","pos:1:42","absent:bomb:52"],capture="move:1:Land Mine"),
       scene("14-dash","dash","Dash","Ayu maju 6 petak, 32 ke 38 lalu tangga.",
         events=[notice("dash"),move(0,32,38,"Dash",760),move(0,38,57,"Tangga",920)],
         checks=["notice:Dash","transfer:dash","attachment:dash","dash-attached-while-moving","dash-bolt-energized","move:0:Dash","move:0:Tangga","pos:0:57"],capture="move:0:Dash"),
@@ -225,6 +225,7 @@ INIT_JS = """()=>{
   if(!$('ff').classList.contains('hidden')){a.add('banner:friendly-fire');const count=$('ff').textContent.match(/([0-9]+) roll tersisa/);if(count)a.add('global-ff:'+count[1])}
   for(const e of document.querySelectorAll('[data-refreshed]'))a.add('refresh:'+e.dataset.refreshed);
   for(const e of document.querySelectorAll('.effect-transfer'))a.add('transfer:'+e.dataset.item);
+  for(const f of document.querySelectorAll('.trap-placement-flight')){const opacity=parseFloat(getComputedStyle(f).opacity);if(opacity>.15&&opacity<=.65)a.add('trap-flight-dim:'+f.dataset.item);const kind=f.dataset.item==='land-mine'?'bomb':'freeze';if(document.querySelector('.board-item.'+kind+'[data-trap-handoff]'))a.add('trap-handoff:'+kind)}
   for(const e of document.querySelectorAll('.effect-attachment'))a.add('attachment:'+e.dataset.item);
   for(const e of document.querySelectorAll('.power-accent'))a.add('accent:'+e.dataset.item);
   for(const e of document.querySelectorAll('.motion-power-trail'))a.add('trail:'+e.dataset.item);

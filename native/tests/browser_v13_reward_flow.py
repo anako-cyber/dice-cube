@@ -176,6 +176,9 @@ with sync_playwright() as pw:
                 wait(p,"!!document.querySelector('.trap-placement-flight')")
                 assert p.locator('.trap-placement-flight').get_attribute('data-item')==kind
                 assert not p.locator('.effect-attachment[data-item="'+kind+'"]').count()
+                trapkind='bomb' if kind=='land-mine' else 'freeze'
+                wait(p,"!!document.querySelector('.trap-placement-flight')&&!!document.querySelector('.board-item."+trapkind+"[data-trap-handoff]')")
+                assert p.evaluate("kind=>{const x=document.querySelector('.board-item.'+kind+'[data-trap-handoff] .board-item-badge');return x&&parseFloat(getComputedStyle(x).fontSize)<=8}",trapkind)
                 wait(p,"!document.querySelector('.trap-placement-flight')")
                 selector='#game-board .cell[data-pos="34"] .'+('bomb' if kind=='land-mine' else 'freeze')
                 assert p.locator(selector).get_attribute('data-armed')=='false'

@@ -1352,3 +1352,8 @@ body[data-motion-mode="full"] .swap-side-icon:not(.visual-fading){animation:swap
  45%{transform:translate(-42%,-12%) scale(1.06) rotate(var(--swap-tilt));opacity:1;filter:drop-shadow(0 0 3px #bcd5ff)}
 }
 @media(prefers-reduced-motion:reduce){.swap-side-icon{animation:none!important}}
+
+/* Small durability labels sit on the edge, not on the main trap glyph. */
+#game-board .board-item[data-armed] .board-item-badge{min-width:8px;padding:0 1px;font-size:clamp(7px,1.75vw,8px);line-height:1.04;border-width:1px}
+#game-board .cell-dynamic>.board-item.freeze:only-child .board-item-badge{top:auto;bottom:-.05em;right:-.22em}
+.trap-placement-flight[data-unarmed="true"]{filter:saturate(.58) drop-shadow(0 1px 2px #36261899)}
