@@ -37,6 +37,9 @@ with sync_playwright() as pw:
   a.wait_for_timeout(2300)
   assert not [r for row in requests for r in row if '/api/state/' in r[1]],requests
   actor=next(p for p in clients if p.evaluate('state.currentId===session.playerId'))
+  # Wait for the shared opening and actual enabled turn before testing
+  # duplicate Roll and reconnect, while retaining every original assertion.
+  wait_for(actor,"!openingActive()&&!sharedMotionLocked()&&!$('roll').disabled",timeout=10000)
   old=actor.evaluate('state.rollNumber')
   # The server receives only one roll even if user tries all three inputs.
   actor.evaluate("()=>{requestRoll();requestRoll();requestRoll()}")
