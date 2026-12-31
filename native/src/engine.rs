@@ -1378,7 +1378,7 @@ impl Room {
         self.landing(i, source == "dice")
     }
     fn landing(&mut self, i: usize, direct_dice: bool) {
-        let (blocked_ladder, blocked_snake, blocked_trap) = self.resolve_landing(i, direct_dice, None);
+        let (blocked_ladder, blocked_snake, blocked_trap) = self.resolve_landing(i, direct_dice, false);
         // A dice-driven chain spends its charge in roll_inner, even if no
         // ladder was reached. An independent power-up spends one charge only
         // after at least one actual block, never more than once in the chain.
@@ -1400,7 +1400,7 @@ impl Room {
     }
     // A protection covers its entire landing chain. Spend only once after
     // the resolution (one normal roll, or one independent actual block).
-    fn resolve_landing(&mut self, i: usize, direct_dice: bool, stationary_traps: Option<(bool, bool)>) -> (bool, bool, bool) {
+    fn resolve_landing(&mut self, i: usize, direct_dice: bool, stationary_first: bool) -> (bool, bool, bool) {
         let mut blocked_ladder = false;
         let mut blocked_snake = false;
         let mut blocked_trap = false;
@@ -1427,11 +1427,12 @@ impl Room {
                 self.note("Chain dihentikan: siklus terdeteksi".into());
                 return (blocked_ladder, blocked_snake, blocked_trap);
             }
-            // A stationary roll can hit traps already armed before that roll,
-            // but is not a fresh landing for portals, collisions, or gifts.
-            // If a mine moves the pawn, later chain steps are normal landings.
-            let stationary = if depth == 0 { stationary_traps } else { None };
-            if stationary.is_none() {
+            // An accepted stationary roll counts as returning to the tile for
+            // trap contact only, including freshly armed owner traps. It does
+            // not replay portals, collisions or gifts. A mine displacement
+            // creates a real landing; following chain steps are normal.
+            let stationary = depth == 0 && stationary_first;
+            if !stationary {
                 if depth == 0 && direct_dice && self.friendly_fire > 0 {
                     let others: Vec<usize> = (0..self.players.len())
                         .filter(|&j| {
@@ -1473,7 +1474,7 @@ impl Room {
                     }
                 }
             }
-            if stationary.is_none_or(|(bomb, _)| bomb) && self.bombs.get(&p).is_some_and(|t| t.armed) {
+            if self.bombs.get(&p).is_some_and(|t| t.armed) {
                 let t = self.bombs.get_mut(&p).unwrap();
                 t.remaining_hits -= 1;
                 if t.remaining_hits == 0 {
@@ -1489,7 +1490,7 @@ impl Room {
                     self.effect_note(i, "shield-trap", "blocked", "Shield Trap memblokir Land Mine".into());
                 }
             }
-            if stationary.is_none_or(|(_, freeze)| freeze) && self.freeze_traps.get(&p).is_some_and(|t| t.armed) {
+            if self.freeze_traps.get(&p).is_some_and(|t| t.armed) {
                 self.freeze_traps.remove(&p);
                 self.players[i].traps += 1;
                 if self.players[i].trap_shield == 0 {
@@ -1500,7 +1501,7 @@ impl Room {
                     self.effect_note(i, "shield-trap", "blocked", "Shield Trap memblokir Freeze Trap".into());
                 }
             }
-            if stationary.is_none() && self.settings.power() {
+            if !stationary && self.settings.power() {
                 if let Some(ix) = self.boxes.iter().position(|&x| x == p) {
                     self.boxes.remove(ix);
                     self.reward(i, "Board");
@@ -1562,15 +1563,16 @@ impl Room {
     }
     fn stationary_roll(&mut self, i: usize, reason: &str) {
         let p = self.players[i].position;
-        // Snapshot the hazards eligible to hit before activating the owner's
-        // dormant traps. The first stationary roll only arms a new trap;
-        // every later stationary roll can hit any already armed trap here.
-        let armed = (self.bombs.get(&p).is_some_and(|t| t.armed),
-            self.freeze_traps.get(&p).is_some_and(|t| t.armed));
+        // Treat a valid stationary roll as a return to the current tile for
+        // trap contact. Arm first and publish the armed board frame after the
+        // dice frame, then trigger on that same roll after a short visual beat.
         self.arm_traps_at(i, p);
         self.note(reason.into());
-        if armed.0 || armed.1 {
-            self.resolve_landing(i, true, Some(armed));
+        if self.bombs.get(&p).is_some_and(|t| t.armed)
+            || self.freeze_traps.get(&p).is_some_and(|t| t.armed)
+        {
+            self.motion_until_ms = self.motion_until_ms.max(now_ms()).saturating_add(MINE_CONTACT_MS);
+            self.resolve_landing(i, true, true);
         }
     }
     fn roll_inner(&mut self, i: usize, forced: Option<u8>) {
@@ -2679,7 +2681,7 @@ mod tests {
         assert_eq!(r.friendly_fire, 4);
     }
     #[test]
-    fn owner_overshoot_arms_then_triggers_traps() {
+    fn owner_overshoot_arms_and_triggers_on_the_same_roll() {
         let mut r = room(true, false);
         r.settings.tactical_inventory = true;
         r.map.snakes.clear();
@@ -2714,37 +2716,28 @@ mod tests {
         r.roll_inner(i, Some(2));
         discard(&mut r);
         assert_eq!(r.roll_number, before + 1);
-        assert_eq!(r.players[i].position, 99);
+        assert_eq!(r.players[i].position, 89);
         assert_eq!(r.players[i].freeze, 0);
-        assert_eq!(r.players[i].traps, 0);
-        assert!(r.bombs[&99].armed && r.freeze_traps[&99].armed);
-        assert_eq!(r.bombs[&99].remaining_hits, 1);
+        assert_eq!(r.players[i].traps, 1);
+        assert!(!r.bombs.contains_key(&99) && r.freeze_traps[&99].armed);
         let public = r.snapshot_for(&viewer);
-        assert_eq!(public["bombs"]["99"]["armed"], true);
+        assert!(public["bombs"]["99"].is_null());
         assert_eq!(public["freezeTraps"]["99"]["armed"], true);
         let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > seq).collect();
-        assert!(frames.iter().all(|f| f.movement.is_none()));
         let roll = frames.iter().find(|f| f.text.ends_with("roll 2")).unwrap();
         let overshoot = frames.iter().find(|f| f.text.starts_with("Overshoot")).unwrap();
         assert!(roll.board_items.as_ref().is_none_or(|items| !items.bombs[&99].armed && !items.freeze_traps[&99].armed));
         let items = overshoot.board_items.as_ref().unwrap();
         assert!(items.bombs[&99].armed && items.freeze_traps[&99].armed);
         assert!(overshoot.positions.iter().any(|(id, pos)| id == &owner && *pos == 99));
-        // Another overshoot (including a bonus roll) triggers the already
-        // armed mine, in the same event order as a regular landing.
-        assert!(r.can_roll(i));
-        let seq = r.version;
-        r.roll_inner(i, Some(6));
-        discard(&mut r);
-        assert_eq!(r.roll_number, before + 2);
-        assert_eq!(r.players[i].position, 89);
-        assert_eq!(r.players[i].traps, 1);
-        assert!(!r.bombs.contains_key(&99));
-        assert!(r.freeze_traps[&99].armed);
-        let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > seq).collect();
+        // Both the hit and the recoil belong to the very first overshoot;
+        // the die settles, the trap visibly arms, then the explosion/recoil sync.
+        assert_eq!(frames.iter().filter(|f| f.movement.is_some()).count(), 1);
         let hit = frames.iter().find(|f| f.text.starts_with("Land Mine meledak")).unwrap();
         let movement = frames.iter().find(|f| f.movement.as_ref().is_some_and(|m| m.source == "Land Mine")).unwrap();
-        assert!(hit.seq < movement.seq);
+        assert!(overshoot.seq < hit.seq && hit.seq < movement.seq);
+        let die_motion = roll.motion.unwrap();
+        assert!(hit.motion.unwrap().start_at_ms >= die_motion.start_at_ms + die_motion.duration_ms + MINE_CONTACT_MS);
         assert_eq!(hit.motion.unwrap().start_at_ms, movement.motion.unwrap().start_at_ms);
         r.move_to(j, 99, "dice");
         assert_eq!(r.players[j].freeze, 1);
@@ -2777,6 +2770,9 @@ mod tests {
                     let recipient = r.idx(&pending.player_id).unwrap();
                     r.decide(recipient, "discard").unwrap();
                 }
+                assert_eq!(r.players[i].freeze, 1);
+                assert_eq!(r.players[i].traps, 1);
+                assert!(!r.freeze_traps.contains_key(&p));
             }
             assert_eq!(r.players[i].position, p);
             assert_eq!(r.players[j].position, p);
@@ -2789,7 +2785,7 @@ mod tests {
         }
     }
     #[test]
-    fn stationary_arming_is_public_and_moving_away_is_safe() {
+    fn moving_away_arms_public_trap_without_hitting_owner() {
         for freeze in [false, true] {
             let mut r = room(true, false);
             r.settings.tactical_inventory = true;
@@ -2803,15 +2799,7 @@ mod tests {
             r.players[i].position = 96;
             r.players[j].position = 95;
             if freeze { r.resolve_freeze(i, "trap"); } else { r.apply_item(i, "land-mine", None); }
-            r.players[i].extra = 1;
-            r.roll_inner(i, Some(6));
-            while let Some(pending) = &r.pending {
-                let recipient = r.idx(&pending.player_id).unwrap();
-                r.decide(recipient, "discard").unwrap();
-            }
-            let armed = if freeze { r.freeze_traps[&96].armed } else { r.bombs[&96].armed };
-            assert!(armed);
-            // The owner moves off the armed trap on the next valid roll.
+            // Ordinary movement is a departure, not a stationary re-landing.
             r.roll_inner(i, Some(1));
             while let Some(pending) = &r.pending {
                 let recipient = r.idx(&pending.player_id).unwrap();
@@ -2819,6 +2807,8 @@ mod tests {
             }
             assert_eq!(r.players[i].position, 97);
             assert_eq!(r.players[i].traps, 0);
+            let armed = if freeze { r.freeze_traps[&96].armed } else { r.bombs[&96].armed };
+            assert!(armed);
             r.roll_inner(j, Some(1));
             if freeze {
                 assert_eq!(r.players[j].position, 96);
@@ -2831,7 +2821,7 @@ mod tests {
         }
     }
     #[test]
-    fn stationary_roll_only_hits_previously_armed_traps_including_other_owners() {
+    fn stationary_roll_hits_old_and_new_traps_with_one_shield_charge() {
         let mut r = room(true, false);
         r.settings.tactical_inventory = true;
         r.map.snakes.clear();
@@ -2846,8 +2836,8 @@ mod tests {
         r.players[i].trap_shield = 2;
         r.bombs.insert(97, Trap {owner_id: r.players[j].id.clone(), armed: true, remaining_hits: 2, initial_hits: 2});
         r.resolve_freeze(i, "trap");
-        // The mine is already armed by another player; only that trap fires.
-        // The newly placed ice arms, but isn't used on the same roll.
+        // Both the old mine and the newly armed ice act on the first roll.
+        // Shield Trap covers the whole resolution and spends one charge.
         r.players[i].extra = 1;
         r.roll_inner(i, Some(5));
         while let Some(pending) = &r.pending {
@@ -2855,13 +2845,12 @@ mod tests {
             r.decide(recipient, "discard").unwrap();
         }
         assert_eq!(r.players[i].position, 97);
-        assert_eq!(r.players[i].traps, 1);
+        assert_eq!(r.players[i].traps, 2);
         assert_eq!(r.players[i].trap_shield, 1);
         assert_eq!(r.bombs[&97].remaining_hits, 1);
-        assert!(r.freeze_traps[&97].armed);
+        assert!(!r.freeze_traps.contains_key(&97));
         assert_eq!(r.players[i].freeze, 0);
-        // Both already armed traps can be blocked, but one roll spends one
-        // shield charge, and the mine's last hit removes it.
+        // The remaining armed mine is blocked again and its final hit removes it.
         r.roll_inner(i, Some(5));
         while let Some(pending) = &r.pending {
             let recipient = r.idx(&pending.player_id).unwrap();
@@ -2872,6 +2861,24 @@ mod tests {
         assert_eq!(r.players[i].trap_shield, 0);
         assert_eq!(r.players[i].freeze, 0);
         assert!(!r.bombs.contains_key(&97) && !r.freeze_traps.contains_key(&97));
+    }
+    #[test]
+    fn ordinary_roll_can_return_via_snake_to_newly_armed_trap() {
+        let mut r = room(true, false);
+        r.settings.tactical_inventory = true;
+        r.map.snakes.clear();
+        r.map.ladders.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        let i = r.current;
+        r.players[i].position = 40;
+        r.map.snakes.insert(43, 40);
+        r.apply_item(i, "land-mine", None);
+        r.roll_inner(i, Some(3));
+        assert_eq!(r.players[i].position, 30);
+        assert_eq!(r.players[i].traps, 1);
+        assert!(!r.bombs.contains_key(&40));
     }
     #[test]
     fn shield_and_mine() {

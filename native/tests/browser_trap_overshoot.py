@@ -1,4 +1,4 @@
-"""Local UI fixtures: first stationary roll arms a trap; second triggers its visual."""
+"""Local UI fixtures: the first stationary roll arms and triggers its trap on one timeline."""
 from home_setup_navigation import setup_players
 import os, sys, pathlib, time
 from playwright.sync_api import sync_playwright
@@ -35,15 +35,16 @@ with sync_playwright() as pw:
             n.motionUntilMs=0;n.openingUntilMs=0;n.version++;applyState(n);
             motionPreference='full';syncMotionPreference();window.actor=actor.id;
           };
-          window.overshoot=({tile,kind,first})=>{const next=structuredClone(state),r=boardCache.get($('game-board')),at=serverNowMs()+400,seq=r.lastSeq+1;
+          window.overshoot=({tile,kind})=>{const next=structuredClone(state),r=boardCache.get($('game-board')),at=serverNowMs()+400,seq=r.lastSeq+1;
             const d=6,count=next.rollNumber+1,a=next.players.find(x=>x.id===actor);
             const armed={boxes:[],bombs:structuredClone(next.bombs),freezeTraps:structuredClone(next.freezeTraps)};
             const field=kind==='bomb'?'bombs':'freezeTraps';armed[field][tile].armed=true;
             const roll={seq,turn:next.turn,currentId:actor,rollNumber:count,dice:d,text:a.profile.nickname+' roll '+d,motion:{startAtMs:at,durationMs:900,settleMs:0}};
-            const resolve={seq:seq+1,turn:next.turn,currentId:actor,rollNumber:count,dice:d,text:'Overshoot: posisi tidak berubah',...(first?{boardItems:armed}:{})};
+            const resolve={seq:seq+1,turn:next.turn,currentId:actor,rollNumber:count,dice:d,text:'Overshoot: posisi tidak berubah',boardItems:armed};
             const frames=[roll,resolve];
             let finalItems=armed,end=at+900;
-            if(!first){
+            {
+              end+=180;
               finalItems=structuredClone(armed);delete finalItems[field][tile];
               const fx={seq:seq+2,turn:next.turn,currentId:actor,rollNumber:count,dice:d,
                 effectCue:{item:kind==='bomb'?'land-mine':'freeze',playerId:actor,position:tile,origin:'trap'},
@@ -64,16 +65,15 @@ with sync_playwright() as pw:
             trap=p.locator(f'#game-board .cell[data-pos="{tile}"] .{kind}')
             assert trap.get_attribute('data-armed')=='false'
             p.screenshot(path=str(out/f'{w}-{kind}-before.png'))
-            p.evaluate('overshoot',{'tile':tile,'kind':kind,'first':True})
+            p.evaluate('overshoot',{'tile':tile,'kind':kind})
             assert trap.get_attribute('data-armed')=='false'
             wait(p,"boardCache.get($('game-board')).running")
             assert trap.get_attribute('data-armed')=='false'
-            wait(p,"!boardCache.get($('game-board')).running")
-            assert trap.get_attribute('data-armed')=='true' and trap.locator('.trap-hit-count').inner_text()=='1'
+            # The armed state must become visibly present before the
+            # detonation/attachment, during the same authoritative roll.
+            trap.locator('xpath=..').locator(f'.{kind}[data-armed=true]').wait_for(state='visible')
+            assert trap.locator('.trap-hit-count').inner_text()=='1'
             assert p.evaluate('tile=>boardCache.get($("game-board")).visual.get(actor)===tile',tile)
-            p.screenshot(path=str(out/f'{w}-{kind}-armed.png'))
-            # Second roll stops in place, then the trap consumes and acts.
-            p.evaluate('overshoot',{'tile':tile,'kind':kind,'first':False})
             if kind=='bomb':
                 wait(p,"!!document.querySelector('.mine-burst')")
                 p.locator('.motion-token[data-motion-source="Land Mine"]').wait_for(state='visible')
@@ -84,7 +84,7 @@ with sync_playwright() as pw:
             expected=tile-10 if kind=='bomb' else tile
             assert p.evaluate('pos=>boardCache.get($("game-board")).visual.get(actor)===pos',expected)
             p.screenshot(path=str(out/f'{w}-{kind}-triggered.png'))
-            print('PASS',w,kind,tile,'first stationary roll arms, second triggers',flush=True)
+            print('PASS',w,kind,tile,'one stationary roll arms then triggers, no fake hop',flush=True)
         assert not errors,errors
         p.close()
     b.close()

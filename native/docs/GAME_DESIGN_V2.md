@@ -554,7 +554,7 @@ Jika player berada di kepala ular karena dilindungi Shield dan menggunakan Land 
 Aktivasi bom:
 - Bom belum aktif ketika baru dipasang.
 - Bom aktif setelah roll sah berikutnya oleh pemasang, atau ketika pemasang berpindah lewat efek lain.
-- Roll yang overshoot pertama mengaktifkan bom baru tanpa memicunya; roll diam berikutnya memicu bom yang sudah aktif.
+- Roll overshoot dihitung kembali mendarat untuk trap: bom baru aktif, lalu terpicu pada roll yang sama.
 - Setelah aktif, bom berlaku kepada seluruh player.
 - Pemasang juga dapat terkena bom miliknya sendiri.
 
@@ -1276,7 +1276,7 @@ Kelompokkan pertanyaan berdasarkan prioritas dan berikan rekomendasi yang konsis
 | 26 | Jika non-current player memperoleh Board Box akibat Swap, reward decision diberikan kepada penerima lewat queue yang memblokir aksi berikutnya; ia boleh Use Now/Keep/Discard walaupun bukan gilirannya, hanya untuk item reward tersebut. Timeout Keep jika slot ada, selain itu Discard; Tactical OFF selalu auto-use. |
 | 27 | Inventory boleh dipakai lagi pada fase PRE_ROLL sebelum extra roll, dengan validasi fase/action cap; tidak saat animasi atau resolusi. |
 | 28 | Tangga atau chain menuju tepat 100 juga menang. Teleport dan Dash hanya dilarang langsung memilih 100; semua gerakan yang sah ke 100 tetap memicu winner. |
-| 29 | Trap baru armed setelah roll sah pemilik atau perpindahan aktual pemilik; roll diam pertama mengaktifkan tanpa memicu trap baru; roll diam berikutnya memicu trap yang sudah aktif, tanpa mengulang portal, Friendly Fire, atau hadiah petak kecuali terjadi perpindahan aktual. |
+| 29 | Trap baru armed setelah roll sah pemilik atau perpindahan aktual pemilik; roll diam yang sah dianggap kembali mendarat untuk jebakan, sehingga trap baru menyala dan langsung terpicu pada roll yang sama; portal, Friendly Fire, dan hadiah petak tidak berulang kecuali terjadi perpindahan aktual. |
 | 30 | Friendly Fire mengenai seluruh pemain nonwinner lain yang menempati petak initial dice landing, diproses sebagai satu snapshot yang deterministik; pengirim tetap di tile sebelum efek berikut. |
 
 ### Tambahan safety/UX
