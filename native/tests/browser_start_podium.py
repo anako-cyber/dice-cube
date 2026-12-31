@@ -31,7 +31,7 @@ with sync_playwright() as pw:
           Element.prototype.animate=function(frames,opts){
             const r=original.call(this,frames,opts);
             if(this.classList.contains('mine-burst-ring'))window.startTrace.push({kind:'burst',at:Date.now()});
-            if(this.closest('.bomb')&&this.classList.contains('board-item-symbol'))window.startTrace.push({kind:'blink',at:Date.now()});
+            if(this.closest('.bomb')&&this.classList.contains('board-item-symbol'))window.startTrace.push({kind:'glyph',at:Date.now(),detonating:this.dataset.detonating,text:this.textContent});
             if(this.classList.contains('start-pawn')||this.classList.contains('motion-token'))window.startTrace.push({kind:this.classList.contains('start-pawn')?'rail':'pawn',id:this.dataset.playerId,at:Date.now(),first:frames[0]?.transform,mid:frames[2]?.transform,duration:opts.duration,delay:opts.delay||0,keys:this.classList.contains('motion-token')?frames.map(f=>({offset:f.offset,transform:f.transform})):[]});
             return r;
           }
@@ -87,8 +87,8 @@ with sync_playwright() as pw:
         wait(p,"document.querySelector('.start-flight-placeholder')")
         assert p.locator('#start-tokens .start-flight-placeholder').count()==1
         assert p.locator('#start-tokens .start-pawn').count()==6
-        trace=p.evaluate("startTrace.filter(x=>['blink','burst'].includes(x.kind))")
-        assert len(trace)==1 and trace[0]['kind']=='burst',trace
+        trace=p.evaluate("startTrace.filter(x=>['glyph','burst'].includes(x.kind))")
+        assert len(trace)==2 and trace[0]['kind']=='glyph' and trace[0]['detonating']=='true' and trace[0]['text']=='💥' and trace[1]['kind']=='burst' and 0<=trace[1]['at']-trace[0]['at']<=30,trace
         wait(p,"!sharedMotionLocked()&&!boardCache.get($('game-board'))?.running")
         assert p.locator('#start-tokens .start-flight-placeholder').count()==0
         assert p.locator('#start-tokens .start-pawn').count()==6
