@@ -152,9 +152,10 @@ def make_scenes():
         checks=["transfer:anchor","badge:0:anchor","fade:anchor"],capture="badge:0:anchor"),
       scene("16-lucky-charm","lucky-charm","Lucky Charm","Bonus Lucky Mystery Box dua roll.",
         events=[notice("lucky-charm",effects=patch(0,charm=2)),
-                move(0,32,34,duration=620,effects=patch(0,charm=1)),
-                notice("gift",text="Ayu memperoleh Lucky Mystery Box",origin="notice",effects=patch(0,charm=1))],
-        checks=["transfer:lucky-charm","badge:0:lucky-charm","notice:Mystery Box","transfer:gift","attachment:gift"],capture="notice:Mystery Box"),
+                move(0,32,34,duration=620),
+                dict(type="pulse",text="Lucky Charm: peluang hadiah diperiksa",item="lucky-charm",origin="roll-check",duration=260),
+                notice("gift",text="Ayu memperoleh Lucky Mystery Box",origin="notice"),log("Lucky Charm tersisa 1",effects=patch(0,charm=1))],
+        checks=["transfer:lucky-charm","badge:0:lucky-charm","refresh:lucky-charm","notice:Mystery Box","transfer:gift","attachment:gift"],capture="notice:Mystery Box"),
       scene("17-heavy-dice","heavy-dice","Heavy Dice","Dadu berat satu roll; efek memudar setelah roll.",
         events=[log("Ayu menyiapkan Heavy Dice untuk roll berikutnya",effects=patch(0,heavy=1)),
                 notice("heavy-dice",text="Heavy Dice aktif · Ayu"),
@@ -211,7 +212,7 @@ INIT_JS = """()=>{
    let start=at;if(sameStart!==null){start=sameStart;sameStart=null}
    if(e.pair)sameStart=start;
    const motion=(e.duration||e.type==='notice'&&(e.item==='land-mine'&&e.origin==='trap'||e.origin==='collision'))?{startAtMs:start,durationMs:e.duration,settleMs:move?(e.settle??340):0}:null;
-   frames.push({seq:seq++,turn:n.turn,currentId:id,rollNumber:n.rollNumber,text,movement:move,motion,effectState:effects(),...(e.board?{boardItems:{boxes:n.boxes,bombs:n.bombs,freezeTraps:n.freezeTraps}}:{}),...(e.type==='notice'?{effectCue:{playerId:id,item:e.item,position,origin:e.origin}}:{})});
+   frames.push({seq:seq++,turn:n.turn,currentId:id,rollNumber:n.rollNumber,text,movement:move,motion,effectState:effects(),...(e.board?{boardItems:{boxes:n.boxes,bombs:n.bombs,freezeTraps:n.freezeTraps}}:{}),...(['notice','pulse'].includes(e.type)?{effectCue:{playerId:id,item:e.item,position,origin:e.origin}}:{})});
    at=Math.max(at,start+e.duration+(move?(e.settle??340):0));
   }
   n.motionUntilMs=at;n.recentFrames=[...n.recentFrames,...frames].slice(-48);n.log=[...n.log,...frames.map(f=>f.text)].slice(-75);n.version+=frames.length+1;

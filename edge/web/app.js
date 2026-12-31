@@ -12,7 +12,7 @@ const names={
  'gravity':['↕️','Gravity','Arah dan jarak (1–35 petak) diacak saat dipakai: bawah cenderung maju, 41–59 seimbang, atas cenderung mundur.'],
  'reverse-dice':['↩️','Reverse Dice','Dadu bergerak mundur selama 2 roll.'],
  'double-dice':['🎲','Double Dice','Satu roll tambahan setelah roll utama dan seluruh event selesai. Sebelum roll pertama pada giliran sendiri: siapkan bonus untuk giliran ini. Setelah roll atau di luar giliran: tunggu giliran pribadi berikutnya yang bisa dimainkan.'],
- 'land-mine':['💣','Land Mine','Pasang bom di petak saat ini; aktif setelah ditinggalkan, korban mundur 10. Kepala ular, START/FINISH tidak sah. Di kaki tangga, bom hanya kena jika pemain gagal naik.'],
+ 'land-mine':['💣','Land Mine','Pasang bom di petak saat ini; siap untuk lawan setelah dadu berhenti atau lawan mendarat. Pemilik aman sampai roll sah atau meninggalkan petak; korban mundur 10. Kepala ular, START/FINISH tidak sah. Di kaki tangga, bom hanya kena jika pemain gagal naik.'],
  'dash':['⚡','Dash','Maju 3–8 petak, maksimum langsung 94. Tidak membuka Hardcore Lock.'],
  'anchor':['⚓','Anchor','Cegah menjadi target Swap sampai awal giliran sendiri berikutnya.'],
  'lucky-charm':['🍀','Lucky Charm','Tambahan 10 poin persentase Lucky Mystery Box untuk 2 roll berikutnya.'],
@@ -948,6 +948,7 @@ function sharedNotice(text){
  if(text==='Double Dice: kesempatan roll ekstra aktif')return ['🎲','Double Dice',text];
  if(text.startsWith('Reverse Dice aktif'))return ['↩️','Reverse Dice',text];
  if(text.startsWith('Heavy Dice aktif'))return ['🧱','Heavy Dice',text];
+ if(text==='Swap gagal: target terlindungi Anchor')return ['⚓','Swap gagal',text];
  return null;
 }
 function noticeEvent(record,frame){
@@ -1121,7 +1122,7 @@ function showSwapPairIcons(record,event){
  }
 }
 async function transferEffectCue(record,event,notice,duration){
- const cue=event.effectCue;if(!cue||cue.origin==='blocked'||cue.item==='land-mine'||gameMotionReduced()||document.hidden)return;
+ const cue=event.effectCue;if(!cue||cue.origin==='blocked'||cue.origin==='swap-blocked'||cue.item==='land-mine'||gameMotionReduced()||document.hidden)return;
  if(cue.item==='freeze'&&cue.origin==='notice')return; // expiry or trap placement is not a self-attachment
  const target=cueTarget(record,cue.playerId);if(!target)return;
  if(cue.item==='friendly-fire'){presentEffectState(record,event.effectState);if(cue.origin==='collision')return;return pulseExistingBadge(record,cue,target,Math.min(360,duration),event.motion)}
@@ -1357,7 +1358,7 @@ function paintLiveEvents(record,items){
  el.replaceChildren(...record.liveTexts.map((text,i)=>historyEvent(text,true,i===record.liveTexts.length-1)));
 }
 function publishMotionEvent(record,event){
- if(!event.text)return;
+ if(!event.text||event.effectCue?.origin==='roll-check'||event.text==='Jebakan aktif saat kontak')return;
  let text=event.text;
  const walk=event.type==='dice'?record.queue.find(e=>e.type==='move'&&e.movement.source==='dice'):event.type==='move'&&event.movement.source==='dice'?event:null;
  if(walk){
@@ -1398,7 +1399,7 @@ function presentBoardItems(record,items){
 function armDeparture(record,event){
  // Show only the trap at the owner's departure tile, not future chain results.
  const old=record.presentedItems;if(!old||!event.from)return;let changed=false;const next={...old,bombs:{...old.bombs},freezeTraps:{...old.freezeTraps}};
- for(const key of ['bombs','freezeTraps']){const t=next[key][event.from];if(t&&!t.armed&&t.ownerId===event.playerId){next[key][event.from]={...t,armed:true};changed=true}}
+ for(const key of ['bombs','freezeTraps']){const t=next[key][event.from];if(t&&(!t.armed||t.ownerSafe)&&t.ownerId===event.playerId){next[key][event.from]={...t,armed:true,ownerSafe:false};changed=true}}
  if(changed)presentBoardItems(record,next);
 }
 async function runMotion(record){
@@ -1420,6 +1421,12 @@ async function runMotion(record){
     presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState);continue;
    }
    if(event.type==='dice'){await applyDiceFace(event.value,true,record,event);presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState);continue}
+   if(event.effectCue?.origin==='roll-check'){
+    presentBoardItems(record,event.boardItems);presentEffectState(record,event.effectState);
+    const duration=event.motion?.durationMs||260;const target=cueTarget(record,event.effectCue.playerId);
+    if(target&&!gameMotionReduced()&&!document.hidden)await pulseExistingBadge(record,event.effectCue,target,duration,event.motion);
+    continue;
+   }
    if(event.type==='fx'){
     const following=record.queue[0];
     if(event.minePosition&&following?.movement?.source==='Land Mine'){
@@ -1479,9 +1486,9 @@ function boardItem(kind,icon,label,t=null){
  el.title=label;el.append(symbol);
  if(t){
   el.dataset.armed=String(!!t.armed);
-  el.dataset.owner=t.ownerId||'';
+  el.dataset.owner=t.ownerId||'';el.dataset.ownerSafe=String(t.ownerSafe??!t.armed);
   el.classList.toggle('unarmed',!t.armed);
-  el.title+=t.armed?' · aktif (armed)':' · belum aktif, menunggu roll pemilik atau pindah petak';
+  el.title+=t.armed?' · aktif (armed)':' · menunggu dadu berhenti atau kontak lawan';if(t.ownerSafe??!t.armed)el.title+=' · pemilik masih aman';
   if(t.remainingHits>0){
    const count=E('span','board-item-badge'),value=E('b','trap-hit-count',String(t.remainingHits));
 
@@ -1505,7 +1512,7 @@ function renderBoardItems(cells,game,animate=false){
   for(const [kind,icon,label,trap] of entries){const fresh=boardItem(kind,icon,label,trap);let node=old.get(kind);
    if(!node){fresh.dataset.kind=kind;cell.append(fresh);if(animate&&kind==='gift'&&!gameMotionReduced()&&!document.hidden){fresh.classList.add('gift-spawning');setTimeout(()=>fresh.classList.remove('gift-spawning'),410)}continue}
    node.classList.remove('visual-fading','cue-collected');node.style.removeProperty('visibility');node.removeAttribute('aria-hidden');node.dataset.kind=kind;node.title=fresh.title;
-   if(trap){node.dataset.owner=fresh.dataset.owner;node.dataset.armed=fresh.dataset.armed;node.classList.toggle('unarmed',!trap.armed);node.setAttribute('aria-label',fresh.getAttribute('aria-label'));const badge=node.querySelector('.board-item-badge'),newBadge=fresh.querySelector('.board-item-badge');if(badge&&newBadge){badge.replaceChildren(...newBadge.childNodes);badge.setAttribute('aria-label',newBadge.getAttribute('aria-label'))}else if(newBadge)node.append(newBadge);}
+   if(trap){node.dataset.owner=fresh.dataset.owner;node.dataset.ownerSafe=fresh.dataset.ownerSafe;node.dataset.armed=fresh.dataset.armed;node.classList.toggle('unarmed',!trap.armed);node.setAttribute('aria-label',fresh.getAttribute('aria-label'));const badge=node.querySelector('.board-item-badge'),newBadge=fresh.querySelector('.board-item-badge');if(badge&&newBadge){badge.replaceChildren(...newBadge.childNodes);badge.setAttribute('aria-label',newBadge.getAttribute('aria-label'))}else if(newBadge)node.append(newBadge);}
   }
   cell.dataset.itemKey=key;cell.dataset.count=String(entries.length);
  }

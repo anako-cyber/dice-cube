@@ -407,6 +407,9 @@ impl Player {
 pub struct Trap {
     pub owner_id: String,
     pub armed: bool,
+    // Independent of the visible armed state: the placer may still be protected.
+    #[serde(default)]
+    pub owner_safe: bool,
     pub remaining_hits: u8,
     pub initial_hits: u8,
 }
@@ -874,8 +877,9 @@ impl Room {
         let new_roll = self.roll_number > 0
             && self.dice.is_some()
             && previous.is_none_or(|f| f.roll_number < self.roll_number);
+        let lucky_check = movement.is_none() && text == "Lucky Charm: peluang hadiah diperiksa";
         let fx = movement.is_none()
-            && ((text.contains("Mystery Box") && text.contains("memperoleh"))
+            && (lucky_check || text == "Swap gagal: target terlindungi Anchor" || (text.contains("Mystery Box") && text.contains("memperoleh"))
                 || text.contains("Freeze Trap aktif")
                 || text.starts_with("🔓")
                 || text.contains("memblokir")
@@ -926,7 +930,7 @@ impl Room {
         // leave a readable landing beat. Ordinary moves and next-turn rolls
         // retain the shorter settle. Extend the already-planned frame before
         // the atomic action's snapshot is published, including a swap pair.
-        if !new_roll && self.motion_until_ms > now_ms() {
+        if !new_roll && !lucky_check && self.motion_until_ms > now_ms() {
             let prior = self.recent_frames.iter().rev().find(|f| f.motion.is_some())
                 .filter(|f| f.turn == self.turn)
                 .and_then(|f| Some((f.motion?, f.movement.as_ref()?)));
@@ -1005,6 +1009,8 @@ impl Room {
             .is_some_and(|(_, item)| INSTANT_NOTICE_ITEMS.contains(&item));
         let mut duration_ms = if rail_turn {
             RAIL_LEAD_MS + 2 * RAIL_ROTATE_MS + (waiting - 1) * (RAIL_HOP_MS + RAIL_GAP_MS)
+        } else if lucky_check && !new_roll {
+            260
         } else if (mine_hit || collision) && !new_roll {
             MINE_CUE_MS
         } else if short_use && !new_roll {
@@ -1228,7 +1234,7 @@ impl Room {
                 p,
                 Trap {
                     owner_id: "arena".into(),
-                    armed: true,
+                    armed: true, owner_safe: false,
                     remaining_hits: hits,
                     initial_hits: hits,
                 },
@@ -1239,7 +1245,7 @@ impl Room {
                 p,
                 Trap {
                     owner_id: "arena".into(),
-                    armed: true,
+                    armed: true, owner_safe: false,
                     remaining_hits: 1,
                     initial_hits: 1,
                 },
@@ -1387,8 +1393,39 @@ impl Room {
         for (pos, trap) in self.bombs.iter_mut().chain(self.freeze_traps.iter_mut()) {
             if *pos == position && &trap.owner_id == id {
                 trap.armed = true;
+                trap.owner_safe = false;
             }
         }
+    }
+    fn arm_opponent_traps_after_dice(&mut self, i: usize) {
+        let id = &self.players[i].id;
+        let mut changed = false;
+        for trap in self.bombs.values_mut().chain(self.freeze_traps.values_mut()) {
+            if !trap.armed && &trap.owner_id != id {
+                trap.armed = true;
+                trap.owner_safe = true; // includes old persisted unarmed traps
+                changed = true;
+            }
+        }
+        if changed {
+            // Published on the dice frame; frontend applies boardItems AFTER
+            // the die stops, before starting the pawn's movement.
+            let items = BoardItems { boxes: self.boxes.clone(), bombs: self.bombs.clone(), freeze_traps: self.freeze_traps.clone() };
+            self.presented_items = Some(items.clone());
+            if let Some(frame) = self.recent_frames.back_mut() { frame.board_items = Some(items); }
+        }
+    }
+    fn arm_opponent_traps_on_contact(&mut self, i: usize, position: u8) {
+        let id = &self.players[i].id;
+        let mut changed = false;
+        for (pos, trap) in self.bombs.iter_mut().chain(self.freeze_traps.iter_mut()) {
+            if *pos == position && !trap.armed && &trap.owner_id != id {
+                trap.armed = true;
+                trap.owner_safe = true;
+                changed = true;
+            }
+        }
+        if changed { self.note("Jebakan aktif saat kontak".into()); }
     }
     fn step(&mut self, i: usize, to: u8, source: &str) {
         let old = self.players[i].position;
@@ -1541,7 +1578,9 @@ impl Room {
                     }
                 }
             }
-            if self.bombs.get(&p).is_some_and(|t| t.armed) {
+            self.arm_opponent_traps_on_contact(i, p);
+            let owner = &self.players[i].id;
+            if self.bombs.get(&p).is_some_and(|t| t.armed && (!t.owner_safe || &t.owner_id != owner)) {
                 let t = self.bombs.get_mut(&p).unwrap();
                 t.remaining_hits -= 1;
                 if t.remaining_hits == 0 {
@@ -1557,7 +1596,7 @@ impl Room {
                     self.effect_note(i, "shield-trap", "blocked", "Shield Trap memblokir Land Mine".into());
                 }
             }
-            if self.freeze_traps.get(&p).is_some_and(|t| t.armed) {
+            if self.freeze_traps.get(&p).is_some_and(|t| t.armed && (!t.owner_safe || t.owner_id != self.players[i].id)) {
                 self.freeze_traps.remove(&p);
                 self.players[i].traps += 1;
                 if self.players[i].trap_shield == 0 {
@@ -1635,8 +1674,8 @@ impl Room {
         // dice frame, then trigger on that same roll after a short visual beat.
         self.arm_traps_at(i, p);
         self.note(reason.into());
-        if self.bombs.get(&p).is_some_and(|t| t.armed)
-            || self.freeze_traps.get(&p).is_some_and(|t| t.armed)
+        if self.bombs.get(&p).is_some_and(|t| t.armed && (!t.owner_safe || t.owner_id != self.players[i].id))
+            || self.freeze_traps.get(&p).is_some_and(|t| t.armed && (!t.owner_safe || t.owner_id != self.players[i].id))
         {
             self.motion_until_ms = self.motion_until_ms.max(now_ms()).saturating_add(MINE_CONTACT_MS);
             self.resolve_landing(i, true, true, false);
@@ -1677,6 +1716,7 @@ impl Room {
         self.players[i].rolls += 1;
         self.dice = Some(d);
         self.note(format!("{} roll {d}", self.players[i].profile.nickname));
+        self.arm_opponent_traps_after_dice(i);
         // The dice frame keeps the old count. The next movement/standstill
         // frame presents the decrement exactly at initial contact, before any
         // chain. Preserve last-charge collision eligibility for this roll.
@@ -1707,6 +1747,7 @@ impl Room {
             self.stationary_roll(i, "Overshoot: posisi tidak berubah");
         }
         if self.settings.power() && self.players[i].active() {
+            if charm > 0 { self.effect_note(i, "lucky-charm", "roll-check", "Lucky Charm: peluang hadiah diperiksa".into()); }
             let chance = (self.players[i].lucky_chance + if charm > 0 { 0.10 } else { 0.0 })
                 .clamp(0.05, 0.35)
                 * if locked { 0.35 } else { 1.0 };
@@ -2118,6 +2159,8 @@ impl Room {
                         self.landing(i, false);
                         self.landing(j, false);
                     }
+                } else if self.players.iter().enumerate().any(|(j, target)| j != i && target.active() && target.anchor && (self.players[i].locked || !target.locked)) {
+                    self.effect_note(i, "anchor", "swap-blocked", "Swap gagal: target terlindungi Anchor".into());
                 } else {
                     self.note("Swap gagal: tidak ada target sah".into())
                 }
@@ -2161,7 +2204,7 @@ impl Room {
             }
             "land-mine" => {
                 let hits = if self.settings.bomb_landing { rng(1, self.settings.bomb_landing_limit) } else { 1 };
-                self.bombs.insert(p, Trap { owner_id: self.players[i].id.clone(), armed: false, remaining_hits: hits, initial_hits: hits });
+                self.bombs.insert(p, Trap { owner_id: self.players[i].id.clone(), armed: false, owner_safe: true, remaining_hits: hits, initial_hits: hits });
                 self.note(format!("Land Mine di {p}, durability {hits} (belum armed){}", self.ladder_foot_hint(p)));
             }
             "dash" => {
@@ -2211,7 +2254,7 @@ impl Room {
                     p,
                     Trap {
                         owner_id: self.players[i].id.clone(),
-                        armed: false,
+                        armed: false, owner_safe: true,
                         remaining_hits: 1,
                         initial_hits: 1,
                     },
@@ -2256,6 +2299,7 @@ impl Room {
         let was_active = self.players[i].active();
         self.players[i].departed = true;
         self.players[i].continuing = false;
+        self.arm_traps_at(i, self.players[i].position);
         if was_active && self.phase != "game_over" {
             self.players[i].forfeited = true;
             if !self.forfeit_rank.contains(&id) {
@@ -2711,38 +2755,26 @@ mod tests {
             40,
             Trap {
                 owner_id: owner.clone(),
-                armed: false,
+                armed: false, owner_safe: true,
                 remaining_hits: 2,
                 initial_hits: 2,
             },
         );
-        // Landing before the owner leaves cannot trigger or consume durability.
-        r.move_to(j, 40, "dice");
-        assert_eq!(r.players[j].position, 40);
-        assert_eq!(r.snapshot_for(&viewer)["bombs"]["40"]["remainingHits"], 2);
-        assert_eq!(r.snapshot_for(&viewer)["bombs"]["40"]["armed"], false);
-        // The other pawn leaving does not arm the owner's mine.
-        r.step(j, 39, "dice");
-        assert!(!r.bombs[&40].armed);
-        r.step(i, 41, "dice");
-        assert_eq!(r.snapshot_for(&viewer)["bombs"]["40"]["armed"], true);
+        // Opponent can trigger an unarmed trap without releasing its owner.
         r.move_to(j, 40, "dice");
         assert_eq!(r.players[j].position, 30);
         assert_eq!(r.snapshot_for(&viewer)["bombs"]["40"]["remainingHits"], 1);
+        assert!(r.bombs[&40].armed && r.bombs[&40].owner_safe);
+        r.step(i, 41, "dice");
+        assert!(r.bombs[&40].armed && !r.bombs[&40].owner_safe);
         r.move_to(j, 40, "dice");
         assert_eq!(r.players[j].position, 30);
         assert!(!r.bombs.contains_key(&40));
-        // Freeze trap follows the same owner-specific arming rule, one hit.
+        // Freeze trap can also hit the opponent before owner departure.
         r.players[i].position = 45;
         r.resolve_freeze(i, "trap");
         assert!(!r.freeze_traps[&45].armed);
-        r.move_to(j, 45, "dice");
-        assert_eq!(r.players[j].freeze, 0);
-        r.step(j, 44, "dice");
-        assert!(!r.freeze_traps[&45].armed);
-        r.step(i, 46, "dice");
-        assert!(r.freeze_traps[&45].armed);
-        r.move_to(j, 45, "dice");
+        r.move_to(j, 45, "Dash");
         assert_eq!(r.players[j].freeze, 1);
         assert!(!r.freeze_traps.contains_key(&45));
         r.players[i].shield = 2;
@@ -2756,6 +2788,56 @@ mod tests {
         assert_eq!(r.players[j].freeze, 0);
         assert_eq!(r.turn, before_turn + 2);
         assert_eq!(r.friendly_fire, 4);
+    }
+    #[test]
+    fn opponent_roll_arms_traps_at_dice_stop_without_releasing_owner() {
+        let mut r = room(true, false); clear_timing_fixture(&mut r);
+        let i = r.current; let j = (i + 1) % 2;
+        r.players[i].position = 99; r.players[j].position = 98;
+        r.apply_item(i, "land-mine", None);
+        r.bombs.get_mut(&99).unwrap().remaining_hits = 3;
+        r.resolve_freeze(i, "trap");
+        r.current = j;
+        let before = r.version;
+        r.roll_inner(j, Some(1)); discard_incidental_rewards(&mut r);
+        let dice = r.recent_frames.iter().find(|f| f.seq > before && f.text.ends_with("roll 1")).unwrap();
+        let board = dice.board_items.as_ref().unwrap();
+        assert!(board.bombs[&99].armed && board.bombs[&99].owner_safe);
+        assert!(board.freeze_traps[&99].armed && board.freeze_traps[&99].owner_safe);
+        assert_eq!(r.players[j].position, 89);
+        assert_eq!(r.players[i].position, 99);
+        assert_eq!(r.bombs[&99].remaining_hits, 2);
+        assert!(r.bombs[&99].owner_safe);
+        r.players[i].freeze = 1; r.current = j; r.end_turn();
+        assert!(r.bombs[&99].owner_safe, "skipping is not rolling");
+        r.current = i;
+        r.roll_inner(i, Some(2)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[i].position, 89);
+        assert_eq!(r.bombs[&99].remaining_hits, 1);
+        assert!(!r.bombs[&99].owner_safe && !r.freeze_traps[&99].owner_safe);
+    }
+    #[test]
+    fn lucky_check_is_timed_without_popup_and_anchor_failure_has_notice() {
+        let mut r = room(true, false); clear_timing_fixture(&mut r);
+        let i = r.current; let j = (i + 1) % 2;
+        r.players[i].position = 40; r.players[j].position = 25;
+        r.apply_item(j, "anchor", None);
+        let before = r.version;
+        r.apply_item(i, "swap-place", None);
+        let f = r.recent_frames.iter().find(|f| f.seq > before && f.text == "Swap gagal: target terlindungi Anchor").unwrap();
+        assert_eq!(f.effect_cue.as_ref().unwrap().origin, "swap-blocked");
+        assert!(f.motion.is_some()); assert_eq!(r.players[i].position, 40);
+        r.apply_item(i, "lucky-charm", None);
+        let before = r.version;
+        r.roll_inner(i, Some(2)); discard_incidental_rewards(&mut r);
+        let walk = r.recent_frames.iter().find(|f| f.seq > before && f.movement.as_ref().is_some_and(|m| m.source == "dice")).unwrap();
+        let check = r.recent_frames.iter().find(|f| f.seq > before && f.text == "Lucky Charm: peluang hadiah diperiksa").unwrap();
+        assert!(check.seq > walk.seq);
+        let w = walk.motion.unwrap(); let c = check.motion.unwrap();
+        assert!(c.start_at_ms >= w.start_at_ms+w.duration_ms+w.settle_ms);
+        assert_eq!(c.duration_ms, 260);
+        assert_eq!(check.effect_cue.as_ref().unwrap().origin, "roll-check");
+        assert_eq!(r.players[i].charm, 1);
     }
     #[test]
     fn owner_overshoot_arms_and_triggers_on_the_same_roll() {
@@ -2775,11 +2857,9 @@ mod tests {
         r.apply_item(i, "land-mine", None);
         r.resolve_freeze(i, "trap");
         assert!(!r.bombs[&99].armed && !r.freeze_traps[&99].armed);
-        r.move_to(j, 99, "dice");
-        assert_eq!(r.players[j].position, 99);
-        assert_eq!(r.players[j].freeze, 0);
+        // No opponent touches the traps in this specific owner-overshoot case.
+        assert_eq!(r.players[j].position, 98);
         assert!(!r.bombs[&99].armed && !r.freeze_traps[&99].armed);
-        r.step(j, 98, "dice");
         let discard = |r: &mut Room| {
             while let Some(pending) = &r.pending {
                 let recipient = r.idx(&pending.player_id).unwrap();
@@ -2944,7 +3024,7 @@ mod tests {
         r.players[i].position = 97;
         r.players[j].position = 97;
         r.players[i].trap_shield = 2;
-        r.bombs.insert(97, Trap {owner_id: r.players[j].id.clone(), armed: true, remaining_hits: 2, initial_hits: 2});
+        r.bombs.insert(97, Trap {owner_id: r.players[j].id.clone(), armed: true, owner_safe: false, remaining_hits: 2, initial_hits: 2});
         r.resolve_freeze(i, "trap");
         // Both the old mine and the newly armed ice act on the first roll.
         // Shield Trap covers the whole resolution and spends one charge.
@@ -3277,7 +3357,7 @@ mod tests {
         r.map.ladders.insert(20, 50);
         r.map.ladders.insert(10, 25);
         r.map.snakes.insert(30, 20);
-        r.bombs.insert(20, Trap { owner_id: r.players[j].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+        r.bombs.insert(20, Trap { owner_id: r.players[j].id.clone(), armed: true, owner_safe: false, remaining_hits: 1, initial_hits: 1 });
         r.players[i].position = 15;
         let before = r.version;
         r.players[i].inventory.push("break-ladders".into());
@@ -3307,7 +3387,7 @@ mod tests {
         // Reapply before bonus; snake -> ladder -> mine -> second ladder
         // blocks all, but the dice-driven resolution spends only one.
         r.apply_item(i,"break-ladders",None);
-        r.bombs.insert(20, Trap { owner_id:r.players[j].id.clone(), armed:true,remaining_hits:1,initial_hits:1 });
+        r.bombs.insert(20, Trap { owner_id:r.players[j].id.clone(), armed:true, owner_safe: false,remaining_hits:1,initial_hits:1 });
         r.players[i].position=29;
         r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
         assert_eq!(r.players[i].position,10);
@@ -3337,8 +3417,8 @@ mod tests {
         let i = r.current; let j = (i + 1) % 2;
         let owner = r.players[j].id.clone();
         let arm = |r: &mut Room, p| {
-            r.bombs.insert(p, Trap { owner_id: owner.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
-            r.freeze_traps.insert(p, Trap { owner_id: owner.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+            r.bombs.insert(p, Trap { owner_id: owner.clone(), armed: true, owner_safe: false, remaining_hits: 1, initial_hits: 1 });
+            r.freeze_traps.insert(p, Trap { owner_id: owner.clone(), armed: true, owner_safe: false, remaining_hits: 1, initial_hits: 1 });
         };
         r.map.snakes.insert(40, 20);
         r.players[i].shield = 2;
@@ -3390,7 +3470,7 @@ mod tests {
         let mut r = room(true, false); clear_timing_fixture(&mut r);
         let i = r.current; let j = (i + 1) % 2;
         r.map.snakes.insert(40, 20);
-        r.bombs.insert(30, Trap { owner_id: r.players[i].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+        r.bombs.insert(30, Trap { owner_id: r.players[i].id.clone(), armed: true, owner_safe: false, remaining_hits: 1, initial_hits: 1 });
         r.players[i].position = 30; r.players[j].position = 40;
         for player in &mut r.players {
             player.shield = 2; player.trap_shield = 2;
@@ -3490,7 +3570,7 @@ mod tests {
         // trap landing when not voluntarily using an item.
         r.players[i].trap_shield = 0;
         r.players[i].position = 44;
-        r.freeze_traps.insert(45, Trap { owner_id: r.players[i].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1 });
+        r.freeze_traps.insert(45, Trap { owner_id: r.players[i].id.clone(), armed: true, owner_safe: false, remaining_hits: 1, initial_hits: 1 });
         r.move_to(i,45,"Dash");
         assert_eq!(r.players[i].freeze,2); assert!(!r.freeze_traps.contains_key(&45));
         r.resolve_freeze(i,"self"); assert_eq!(r.players[i].freeze,2);
@@ -3679,7 +3759,7 @@ mod tests {
         r.freeze_traps.clear();
         r.players[j].position = 12;
         r.freeze_traps.insert(13, Trap {
-            owner_id: r.players[i].id.clone(), armed: true, remaining_hits: 1, initial_hits: 1,
+            owner_id: r.players[i].id.clone(), armed: true, owner_safe: false, remaining_hits: 1, initial_hits: 1,
         });
         r.move_to(j, 13, "dice");
         let trap = r.recent_frames.back().unwrap();
@@ -3983,7 +4063,7 @@ mod tests {
         let mut r=room(true,false);let i=r.current;let j=(i+1)%r.players.len();
         r.map.snakes.clear();r.map.ladders.clear();r.boxes.clear();r.bombs.clear();
         r.map.ladders.insert(38,57);r.players[i].position=46;
-        r.bombs.insert(48,Trap{owner_id:r.players[j].id.clone(),armed:true,remaining_hits:1,initial_hits:1});
+        r.bombs.insert(48,Trap{owner_id:r.players[j].id.clone(),armed:true, owner_safe: false,remaining_hits:1,initial_hits:1});
         r.move_to(i,48,"dice");
         let timed:Vec<_>=r.recent_frames.iter().filter(|f|f.motion.is_some()).collect();
         let [walk,cue,bounce,ladder]=timed.as_slice() else {panic!("unexpected chain {timed:?}")};

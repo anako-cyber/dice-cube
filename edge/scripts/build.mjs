@@ -19,7 +19,10 @@ if(!cloudflare&&!durable){
  copyFileSync(resolve(root,'.openai/hosting.json'),resolve(root,'dist/.openai/hosting.json'));
 }
 const runtime=readFileSync(resolve(root,'worker/runtime.mjs'),'utf8');
-const expiresAt=persistent?'Number.POSITIVE_INFINITY':String(Date.now()+24*60*60*1000);
+// A maintenance redeploy can retain the original beta deadline without granting a new trial.
+const fixedExpiry=process.env.DICE_EDGE_EXPIRES_AT_MS;
+if(fixedExpiry!==undefined&&(!/^[0-9]+$/.test(fixedExpiry)||!Number.isSafeInteger(Number(fixedExpiry))||Number(fixedExpiry)<=Date.now()||persistent))throw new Error('Invalid fixed beta expiry');
+const expiresAt=persistent?'Number.POSITIVE_INFINITY':fixedExpiry??String(Date.now()+24*60*60*1000);
 const common="import wasm from './rung.wasm';\n"+runtime+"\nconst assets="+JSON.stringify(assets)+";\n";
 if(durable){
  copyFileSync(resolve(root,'worker/durable-store.mjs'),resolve(output,'durable-store.mjs'));
