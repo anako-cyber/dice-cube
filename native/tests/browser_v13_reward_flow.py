@@ -51,7 +51,7 @@ with sync_playwright() as pw:
           window.qaItems=boxes=>({boxes,bombs:{},freezeTraps:{}});
           window.qaTrace=[];const anim=Element.prototype.animate;
           Element.prototype.animate=function(frames,options){
-            if(this.classList.contains('effect-transfer')&&this.dataset.item==='gift'){
+            if(this.classList.contains('effect-transfer')){
               const source=this.dataset.origin==='tile'?rec.cells[34].querySelector('.gift .board-item-symbol'):$('motion-notice').querySelector('.motion-notice-icon');
               const anchor=cueTarget(rec,qaId).querySelector('.effect-attachment-anchor'),bounds=rec.fx.getBoundingClientRect(),a=source.getBoundingClientRect(),b=anchor.getBoundingClientRect();
               qaTrace.push({item:this.dataset.item,origin:this.dataset.origin,first:frames[0].transform,last:frames.at(-1).transform,source:[a.left+a.width/2-bounds.left,a.top+a.height/2-bounds.top],target:[b.left+b.width/2-bounds.left,b.top+b.height/2-bounds.top]});
