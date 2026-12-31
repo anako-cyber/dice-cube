@@ -4,7 +4,7 @@
 
 Game ular tangga multiplayer web 2–6 pemain. Rust server authoritative, lima tema arena, lima tingkat kesulitan, animasi Frog Hop, Mystery Box rahasia, inventory, GIF/WebP chat, practice bots dan Map Lab.
 
-**Produksi:** https://dice.tch.my.id/ (native Rust). Source rilis V13 mencakup [perbaikan reward dan animasi](native/docs/V13_REWARD_AND_POWER_ANIMATION.md); versi yang berjalan mengikuti deployment VM.
+**Produksi:** https://dice.tch.my.id/ (native Rust). Source rilis V14 mencakup [aturan aktivasi power-up](native/docs/V14_ROLL_ACTIVATION.md) dan [perbaikan reward dan animasi V13](native/docs/V13_REWARD_AND_POWER_ANIMATION.md); versi yang berjalan mengikuti deployment VM.
 
 ## Mulai bermain
 1. Buat profil dan pilih Classic atau Power Ups, 2–6 pemain, tema dan level.
