@@ -17,3 +17,5 @@ Ordinary dice landing directly at a snake head or ladder foot (including Shield/
 
 ## Tests
 Retain all previous tests and add browser reward flow, two-browser observer gift source and privacy check, direct portal contact tests and Rust blind-payload comparison. Deterministic browser fixtures exercise public presentation without claiming they are stochastic live matches; the real WSS reward tests remain the authoritative server integration coverage.
+
+User review: tighten Dash without making its speed feel slow. Maximum avatar stretch is 1.08 instead of 1.18; the 10–17px trail and activation accent remain bounded and rotate to the direction of movement. Original server duration and landing coordinates are unchanged. Dedicated desktop/320/390px regression measures all animation scales, actual trail width and exact destination.

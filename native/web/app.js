@@ -690,7 +690,7 @@ function powerMovementFrames(record,event,points,transfer,fromStart,toStart){
    [frame(0,0,0),frame(.11,.025,5,1.06,.93),frame(.29,.31,arc*.75,.93,1.12),frame(.52,.72,arc,.95,1.08),frame(.78,.97,arc*.25),frame(.88,1,0,1.12,.88),frame(1,1,0)];
  }
  if(source==='Dash'){
-  return [frame(0,0,0),frame(.12,0,0,.9,1.08),frame(.26,.18,5,1.18,.92),frame(.53,.63,11,1.14,.96),frame(.78,1,0,1.16,.90),frame(.9,1,3,.98,1.02),frame(1,1,0)];
+  return [frame(0,0,0),frame(.12,0,0,.96,1.04),frame(.26,.18,4,1.08,.97),frame(.53,.63,9,1.06,.98),frame(.78,1,0,1.05,.95),frame(.9,1,2,.99,1.01),frame(1,1,0)];
  }
  if(source==='Swap'){
   const side=Math.min(36,Math.max(13,distance*.10));
@@ -707,7 +707,9 @@ const MOVEMENT_ACCENT={'Gravity':'gravity','Dash':'dash','Swap':'swap-place','Te
 function powerMoveTrail(record,t,event,timing,duration){
  const item=MOVEMENT_ACCENT[event.source],spec=POWER_ACCENTS[item];if(!spec||gameMotionReduced()||document.hidden)return;
  const svg=svgEl('svg',{class:'motion-power-trail',viewBox:'0 0 24 24','aria-hidden':'true'});svg.dataset.item=item;
- svg.append(svgEl('path',{d:spec[1],stroke:spec[0],'stroke-width':1.5,fill:'none','stroke-linecap':'round','stroke-linejoin':'round'}));t.el.append(svg);
+ const path=svgEl('path',{d:spec[1],stroke:spec[0],'stroke-width':1.5,fill:'none','stroke-linecap':'round','stroke-linejoin':'round'});
+ if(item==='dash'){const a=posPoint(event.from),b=posPoint(event.to),angle=Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI;path.setAttribute('transform','rotate('+angle+' 12 12)')}
+ svg.append(path);t.el.append(svg);
  animateOnce(record,svg,accentFrames(spec[2]),{duration,easing:'ease-out'},timing).finally(()=>svg.remove());
 }
 async function moveToken(record,event,speed,generation,timing=null){
@@ -941,7 +943,7 @@ function accentFrames(kind){
   case 'reverse':return frames([0,0,.6,40],[0,0,1,-10],[0,0,.8,-75]);
   case 'double':return frames([-2,1,.55,-12],[0,-2,1,4],[2,0,1.08,0]);
   case 'mine':return frames([0,-3,.6,-8],[0,0,1,0],[0,0,.88,0]);
-  case 'dash':return frames([-6,0,.8,0],[0,0,1,0],[7,0,.7,0]);
+  case 'dash':return frames([-3,0,.75,0],[0,0,1,0],[3,0,.65,0]);
   case 'anchor':return frames([0,-8,.65,0],[0,2,1,0],[0,0,.85,0]);
   case 'charm':return frames([0,0,.3,-20],[0,-2,1,8],[0,-5,.75,35]);
   case 'heavy':return frames([0,-5,.75,0],[0,2,1.13,0],[0,0,.87,0]);
