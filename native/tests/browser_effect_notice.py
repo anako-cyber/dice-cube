@@ -24,21 +24,16 @@ with sync_playwright() as pw:
     b.locator('#ready').click();wait(a,"state.players.every(x=>x.ready||x.id===state.hostId)")
     a.locator('#start').click()
     for p in pages:wait(p,"state.phase==='pre_roll'&&realtime.ready")
-    for _ in range(40):
-        wait(a,"!sharedMotionLocked()&&['pre_roll','decision','game_over'].includes(state.phase)")
-        phase=a.evaluate('state.phase')
-        if phase=='decision':break
-        assert phase!='game_over'
-        actor=next(p for p in pages if p.evaluate('state.currentId===session.playerId'))
-        wait(actor,"!$('roll').disabled")
-        old=a.evaluate('state.rollNumber');actor.evaluate('requestRoll()');wait(a,f'state.rollNumber>{old}')
-    else:raise AssertionError('No mystery box in bounded rolls')
-    owner=next(p for p in pages if p.evaluate('state.pending?.playerId===session.playerId'))
-    observer=next(p for p in pages if p is not owner)
-    wait(owner,"$('reward-dialog').open")
+    # The real reward draw is blind. Dice modifiers intentionally activate on
+    # a later turn, and a mine on an invalid tile must remain a sealed saved
+    # item. Neither should emit an immediate Use notice. Observe the actual
+    # private ACK, validate these outcomes, and continue to an immediate item
+    # instead of mistaking a correct deferred action for a UI regression.
     for p in pages:
         p.evaluate("""()=>{
-          motionPreference='full';syncMotionPreference();window.effectTrace=[];window.duplicateUseToast=false;
+          window.effectTrace=[];window.duplicateUseToast=false;window.effectReceipt=null;
+          const receipt=beginRewardReceipt;
+          beginRewardReceipt=function(r){window.effectReceipt=structuredClone(r);return receipt(r)};
           new MutationObserver(()=>{if(!$('reward-feedback').classList.contains('hidden')&&$('reward-feedback').dataset.outcome==='used')window.duplicateUseToast=true}).observe($('reward-feedback'),{attributes:true,attributeFilter:['class','data-outcome']});
           const animate=Element.prototype.animate;
           Element.prototype.animate=function(frames,options){
@@ -47,7 +42,44 @@ with sync_playwright() as pw:
             return a;
           }
         }""")
-    owner.locator('#reward-actions [data-choice=use]').click()
+    immediate=False
+    for _ in range(6):
+        for p in pages:
+            p.evaluate("()=>{motionPreference='reduced';syncMotionPreference()}")
+        for _ in range(40):
+            wait(a,"!sharedMotionLocked()&&['pre_roll','decision','game_over'].includes(state.phase)")
+            phase=a.evaluate('state.phase')
+            if phase=='decision':break
+            assert phase!='game_over'
+            actor=next(p for p in pages if p.evaluate('state.currentId===session.playerId'))
+            wait(actor,"!$('roll').disabled")
+            old=a.evaluate('state.rollNumber');actor.evaluate('requestRoll()');wait(a,f'state.rollNumber>{old}')
+        else:raise AssertionError('No mystery box in bounded rolls')
+        owner=next(p for p in pages if p.evaluate('state.pending?.playerId===session.playerId'))
+        observer=next(p for p in pages if p is not owner)
+        wait(owner,"$('reward-dialog').open")
+        before=owner.evaluate("state.recentFrames.at(-1)?.seq||0")
+        for p in pages:
+            p.evaluate("()=>{motionPreference='full';syncMotionPreference();window.effectTrace=[];window.duplicateUseToast=false;window.effectReceipt=null}")
+        owner.locator('#reward-actions [data-choice=use]').click()
+        wait(owner,"window.effectReceipt!==null&&!busy")
+        receipt=owner.evaluate("window.effectReceipt")
+        if receipt['outcome']=='used' and receipt['item'] not in ('double-dice','reverse-dice','heavy-dice'):
+            immediate=True
+            break
+        # These are specific legal exceptions, not a generic retry on failure.
+        if receipt['outcome']=='kept':
+            assert receipt['item']=='sealed' and 'Petak tidak valid' in receipt['detail'],receipt
+        else:
+            assert receipt['outcome']=='used' and receipt['item'] in ('double-dice','reverse-dice','heavy-dice'),receipt
+            frames=owner.evaluate("(seq)=>state.recentFrames.filter(f=>f.seq>seq).map(f=>f.text)",before)
+            assert any('menyiapkan' in t and ('Double Dice' in t or 'Reverse Dice' in t or 'Heavy Dice' in t) for t in frames),frames
+            assert not any(t.endswith(' menggunakan '+receipt['item']) for t in frames),frames
+        for p in pages:
+            wait(p,"!sharedMotionLocked()&&!boardCache.get($('game-board'))?.running")
+            assert not p.evaluate("window.duplicateUseToast")
+        print('PASS deferred/retained reward; no premature Use notice:',receipt['item'],receipt['outcome'],flush=True)
+    assert immediate,'No immediate reward effect after six legal decisions'
     for p in pages:
         wait(p,"window.effectTrace.some(e=>e.kind==='notice')")
         assert p.evaluate("""()=>{const n=$('motion-notice'),b=$('game-board'),r=n.getBoundingClientRect(),v=b.getBoundingClientRect();return n.parentElement===b.parentElement&&r.left>=v.left-1&&r.right<=v.right+1&&r.top>=v.top-1&&r.bottom<=v.bottom+1}""")
