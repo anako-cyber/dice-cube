@@ -27,7 +27,7 @@ with sync_playwright() as pw:
      try:cdp.send('Page.screencastFrameAck',{'sessionId':e['sessionId']})
      except Exception:pass
     cdp.on('Page.screencastFrame',on);cdp.send('Page.startScreencast',{'format':'jpeg','quality':90,'maxWidth':390,'maxHeight':900,'everyNthFrame':1});p.wait_for_timeout(100)
-   p.evaluate("""([item,field])=>{const effects={friendlyFire:0,players:structuredClone(state.players)},owner=effects.players.find(x=>x.id===actor);if(field==='friendlyFire')effects.friendlyFire=5;else owner[field]=field==='anchor'?true:1;if(item==='break-ladders')owner.breakLadderActive=true;
+   p.evaluate("""([item,field])=>{const effects={friendlyFire:0,players:structuredClone(state.players)},owner=effects.players.find(x=>x.id===actor);if(field==='friendlyFire')effects.friendlyFire=5;else owner[field]=field==='anchor'?true:1;
     const event={playerId:actor,notice:[names[item][0],names[item][1],'Ayu menggunakan '+item],text:'Ayu menggunakan '+item,effectCue:{playerId:actor,item,position:35,origin:item==='freeze'?'self':'notice'},effectState:effects,motion:{startAtMs:serverNowMs(),durationMs:1250}};showSharedNotice(rec,event)}""",[item,field])
    wait(p,"!!document.querySelector('.effect-transfer[data-item="+item+"]')")
    assert p.locator('.motion-token [data-effect="'+item+'"]').count()==0

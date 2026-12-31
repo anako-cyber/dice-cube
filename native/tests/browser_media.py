@@ -48,7 +48,7 @@ try:
         page.locator('#send-chat').click()
         img=page.locator('.chat-image').last
         expect(img).to_be_visible(timeout=15000)
-        page.wait_for_function("document.querySelector('.chat-image')?.naturalWidth === 2048")
+        page.wait_for_function("()=>document.querySelector('.chat-image')?.naturalWidth === 2048")
         expect(page.locator('#attachment')).to_be_hidden()
         fit=img.evaluate("""img=>({width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,available:img.closest('.chat-item').clientWidth})""")
         assert fit['width']<=fit['available'] and abs(fit['width']/fit['height']-1.5)<.04, fit
@@ -63,7 +63,7 @@ try:
         expect(page.locator('.chat-image')).to_have_count(2)
         expect(page.locator('#attachment')).to_be_hidden()
         assert page.locator('.chat-image').first.get_attribute('src')==image_url
-        page.wait_for_function("document.querySelectorAll('.chat-image')[1]?.naturalWidth > 0")
+        page.wait_for_function("()=>document.querySelectorAll('.chat-image')[1]?.naturalWidth > 0")
         # Strict CSP permits image blobs, not fetching blob URLs. Read the same authenticated media endpoint.
         gif_blob=page.evaluate("""async ()=>{
             const id=state.chat.filter(c=>c.kind==='media').at(-1).mediaId;

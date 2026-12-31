@@ -296,9 +296,6 @@ pub struct Player {
     pub trap_shield: u8,
     pub reverse: u8,
     pub break_ladder: u8,
-    pub break_ladder_active: bool,
-    #[serde(skip)]
-    break_ladder_notice_pending: bool,
     pub freeze: u8,
     pub extra: u8,
     pub extra_next: u8,
@@ -366,8 +363,6 @@ impl Player {
             trap_shield: 0,
             reverse: 0,
             break_ladder: 0,
-            break_ladder_active: false,
-            break_ladder_notice_pending: false,
             freeze: 0,
             extra: 0,
             extra_next: 0,
@@ -832,11 +827,10 @@ impl Room {
                 || text == DOUBLE_DICE_ACTIVATION
                 || text.starts_with("Reverse Dice aktif")
                 || text.starts_with("Heavy Dice aktif")
-                || text.starts_with("Break Ladders aktif")
                 || text
                     .rsplit_once(" menggunakan ")
                     .is_some_and(|(_, item)| {
-                        !["double-dice", "reverse-dice", "heavy-dice", "break-ladders"].contains(&item)
+                        !["double-dice", "reverse-dice", "heavy-dice"].contains(&item)
                             && ITEMS.contains(&item)
                     }));
         if !new_roll && movement.is_none() && !fx {
@@ -987,7 +981,7 @@ impl Room {
             "friendlyFire": self.friendly_fire,
             "players": self.players.iter().map(|p| serde_json::json!({
                 "id":p.id, "shield":p.shield, "trapShield":p.trap_shield,
-                "reverse":p.reverse, "breakLadder":p.break_ladder, "breakLadderActive":p.break_ladder_active, "freeze":p.freeze,
+                "reverse":p.reverse, "breakLadder":p.break_ladder, "freeze":p.freeze,
                 "extra":p.extra, "extraNext":p.extra_next, "anchor":p.anchor,
                 "charm":p.charm, "heavy":p.heavy, "winner":p.winner,
                 "forfeited":p.forfeited, "departed":p.departed
@@ -1107,8 +1101,6 @@ impl Room {
             p.trap_shield = 0;
             p.reverse = 0;
             p.break_ladder = 0;
-            p.break_ladder_active = false;
-            p.break_ladder_notice_pending = false;
             p.freeze = 0;
             p.extra = 0;
             p.extra_next = 0;
@@ -1419,7 +1411,7 @@ impl Room {
                 }
             }
             if let Some(&to) = self.map.ladders.get(&p) {
-                if self.players[i].break_ladder == 0 || !direct_dice {
+                if self.players[i].break_ladder == 0 {
                     self.players[i].ladders += 1;
                     self.step(i, to, "Tangga");
                     continue;
@@ -1533,17 +1525,6 @@ impl Room {
         });
         self.phase = "resolving".into();
         self.acted = true;
-        // The full dice-driven landing chain is protected by this roll's
-        // Break Ladders charge. Standalone movement items never use it.
-        if self.players[i].break_ladder > 0 {
-            self.players[i].break_ladder_active = true;
-            if std::mem::take(&mut self.players[i].break_ladder_notice_pending) {
-                self.effect_note(i, "break-ladders", "notice", format!(
-                    "Break Ladders aktif · {}",
-                    self.players[i].profile.nickname
-                ));
-            }
-        }
         if heavy > 0 && std::mem::take(&mut self.players[i].heavy_notice_pending) {
             self.effect_note(i, "heavy-dice", "notice", format!(
                 "Heavy Dice aktif · {}",
@@ -1593,8 +1574,6 @@ impl Room {
         let player = &mut self.players[i];
         player.reverse = player.reverse.saturating_sub(1);
         player.break_ladder = player.break_ladder.saturating_sub(1);
-        player.break_ladder_active = false;
-        if player.break_ladder == 0 { player.break_ladder_notice_pending = false; }
         player.charm = player.charm.saturating_sub(1);
         player.heavy = player.heavy.saturating_sub(1);
         if player.reverse == 0 {
@@ -1781,7 +1760,7 @@ impl Room {
             } else {
                 "Double Dice · aktif pada giliran pribadi berikutnya".into()
             },
-            "break-ladders" => "Break Ladders · berlaku untuk dua resolusi roll berikutnya".into(),
+            "break-ladders" => "Break Ladders · langsung aktif; berkurang setiap selesai roll, selama dua roll".into(),
             "reverse-dice" | "heavy-dice" | "lucky-charm" | "friendly-fire"
             | "anchor" | "cleanse" => "Efek item diterapkan.".into(),
             _ => "Item dipakai.".into(),
@@ -1858,15 +1837,6 @@ impl Room {
                     self.players[i].profile.nickname
                 ));
             }
-            return;
-        }
-        if item == "break-ladders" {
-            let p = &mut self.players[i];
-            if p.break_ladder == 0 {
-                p.break_ladder_notice_pending = true;
-            }
-            p.break_ladder = p.break_ladder.max(2);
-            self.note(format!("{} menyiapkan Break Ladders untuk roll berikutnya", self.players[i].profile.nickname));
             return;
         }
         if item == "reverse-dice" || item == "heavy-dice" {
@@ -1982,6 +1952,7 @@ impl Room {
                         .unwrap_or_else(|| if OsRng.gen_bool(0.5) { "trap" } else { "self" });
                 self.resolve_freeze(i, choice);
             }
+            "break-ladders" => self.players[i].break_ladder = self.players[i].break_ladder.max(2),
             "gravity" => {
                 if self.players[i].locked {
                     self.note("Gravity: Hardcore Lock masih aktif".into());
@@ -2016,8 +1987,6 @@ impl Room {
                 let p = &mut self.players[i];
                 p.reverse = 0;
                 p.break_ladder = 0;
-                p.break_ladder_active = false;
-                p.break_ladder_notice_pending = false;
                 p.heavy = 0;
                 p.reverse_notice_pending = false;
                 p.heavy_notice_pending = false;
@@ -2400,11 +2369,10 @@ mod tests {
             r.apply_item(i, item, Some("trap"));
             let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > seq).collect();
             let notice = frames.first().unwrap();
-            if ["double-dice", "reverse-dice", "heavy-dice", "break-ladders"].contains(&item) {
+            if ["double-dice", "reverse-dice", "heavy-dice"].contains(&item) {
                 let ending = match item {
                     "double-dice" => "menyiapkan Double Dice untuk giliran berikutnya",
                     "reverse-dice" => "menyiapkan Reverse Dice untuk roll berikutnya",
-                    "break-ladders" => "menyiapkan Break Ladders untuk roll berikutnya",
                     _ => "menyiapkan Heavy Dice untuk roll berikutnya",
                 };
                 assert!(notice.text.ends_with(ending));
@@ -2750,7 +2718,7 @@ mod tests {
         assert_eq!((r.players[j].extra, r.players[j].extra_next), (0, 1));
     }
     #[test]
-    fn break_ladders_only_dice_resolution_with_chain_bonus_overshoot_and_freeze() {
+    fn break_ladders_always_blocks_and_consumes_only_completed_rolls() {
         let mut r = room(true, false);
         clear_timing_fixture(&mut r);
         let i = r.current;
@@ -2763,41 +2731,47 @@ mod tests {
         r.players[i].inventory.push("break-ladders".into());
         r.use_inventory(i, 0).unwrap();
         assert_eq!(r.players[i].break_ladder, 2);
-        assert!(!r.players[i].break_ladder_active);
-        assert!(r.recent_frames.iter().filter(|f|f.seq>before).all(|f|f.motion.is_none() && f.effect_cue.is_none()));
+        let activation = r.recent_frames.iter().find(|f|f.seq>before && f.text.ends_with("menggunakan break-ladders")).unwrap();
+        assert_eq!(activation.effect_cue.as_ref().unwrap().origin, "notice");
+        assert!(activation.motion.is_some());
+        // Separate item movement also blocks the ladder and can trigger a
+        // trap at its foot, but never spends a roll charge.
         r.move_to(i, 20, "Dash");
-        assert_eq!(r.players[i].position, 50); // independent move climbs normally
-        assert_eq!(r.players[i].break_ladder, 2);
-        assert!(r.bombs.contains_key(&20));
-        // The roll's snake -> ladder -> mine chain stays within the same roll.
-        r.players[i].position = 29;
-        r.players[i].extra = 1;
-        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
         assert_eq!(r.players[i].position, 10);
+        assert_eq!(r.players[i].break_ladder, 2);
         assert!(!r.bombs.contains_key(&20));
-        assert_eq!(r.players[i].break_ladder, 1);
-        assert!(!r.players[i].break_ladder_active);
-        assert_eq!(r.current, i);
-        let events: Vec<_> = r.recent_frames.iter().filter(|f|f.seq>before).collect();
-        let activation = events.iter().find(|f|f.text.starts_with("Break Ladders aktif")).unwrap();
-        assert_eq!(activation.effect_state.as_ref().unwrap()["players"][i]["breakLadderActive"], true);
-        assert!(events.iter().any(|f|f.text.contains("memblokir tangga")));
-        // Bonus roll counts, even when it overshoots without movement.
-        r.players[i].position = 99;
-        r.roll_inner(i, Some(6)); discard_incidental_rewards(&mut r);
-        assert_eq!(r.players[i].position, 99);
-        assert_eq!(r.players[i].break_ladder, 0);
-        assert_eq!(r.recent_frames.iter().filter(|f|f.seq>before && f.text.starts_with("Break Ladders aktif")).count(),1);
-        // A frozen turn never rolls, hence cannot consume the counter.
+        // All independent movement sources follow the same rule.
+        for source in ["Gravity","Teleport","Swap"] {
+            r.players[i].position = 19;
+            r.move_to(i, 20, source);
+            assert_eq!(r.players[i].position, 20);
+            assert_eq!(r.players[i].break_ladder, 2);
+        }
+        // A normal roll with no ladder consumes one charge.
+        r.players[i].position=20; r.players[i].extra=1;
+        r.roll_inner(i, Some(3)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[i].position,23);
+        assert_eq!(r.players[i].break_ladder,1);
+        assert_eq!(r.current,i);
+        // Bonus roll's snake -> ladder chain gets blocked and spends last charge.
+        r.players[i].position=29;
+        r.roll_inner(i, Some(1)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[i].position,20);
+        assert_eq!(r.players[i].break_ladder,0);
+        assert_eq!(r.recent_frames.iter().filter(|f|f.seq>before&&f.text.ends_with("menggunakan break-ladders")).count(),1);
+        // A frozen turn never rolls; an ordinary overshoot still does.
         assert_eq!(r.current,j);
-        r.apply_item(i, "break-ladders", None);
-        r.resolve_freeze(i, "self");
+        r.apply_item(i,"break-ladders",None);
+        r.resolve_freeze(i,"self");
         r.end_turn();
         assert_eq!(r.current,j); assert_eq!(r.players[i].break_ladder,2);
-        assert_eq!(r.players[i].freeze,0);
+        r.end_turn(); assert_eq!(r.current,i);
+        r.players[i].position=99;
+        r.roll_inner(i,Some(6)); discard_incidental_rewards(&mut r);
+        assert_eq!(r.players[i].position,99);
+        assert_eq!(r.players[i].break_ladder,1);
         r.apply_item(i,"cleanse",None);
         assert_eq!(r.players[i].break_ladder,0);
-        assert!(!r.players[i].break_ladder_notice_pending);
     }
     #[test]
     fn roll_effects_notify_first_applicable_roll_not_every_roll() {

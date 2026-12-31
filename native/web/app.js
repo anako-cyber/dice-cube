@@ -8,7 +8,7 @@ const names={
  'swap-place':['🔀','Swap Place','Tukar posisi dengan target acak yang sah. Peluang arah mengikuti petak: bawah cenderung maju, atas mundur. Winner dan Anchor tidak dipilih.'],
  'teleport':['🌀','Teleport','Maju maksimal 30 atau mundur maksimal 50; tujuan maksimum 90. Peluang arah mengikuti posisi.'],
  'freeze':['🧊','Freeze','50:50 acak setelah dipakai: Self Freeze (skip giliran pribadi berikutnya) atau pasang Freeze Trap. Jika petak tidak sah, Self Freeze. Di kaki tangga, trap hanya kena jika pemain gagal naik.'],
- 'break-ladders':['🪜','Break Ladders','Memblokir tangga selama 2 resolusi roll berikutnya (termasuk rantai geraknya). Gerak item terpisah tidak terkena.'],
+ 'break-ladders':['🪜','Break Ladders','Langsung memblokir semua tangga, termasuk gerak item. Habis setelah 2 roll; gerak item tanpa roll tidak mengurangi jatah.'],
  'gravity':['↕️','Gravity','Arah dan jarak (1–35 petak) diacak saat dipakai: bawah cenderung maju, 41–59 seimbang, atas cenderung mundur.'],
  'reverse-dice':['↩️','Reverse Dice','Dadu bergerak mundur selama 2 roll.'],
  'double-dice':['🎲','Double Dice','Satu roll tambahan. Sebelum roll pertama pada giliran sendiri: aktif sekarang. Setelah roll atau di luar giliran: tunggu giliran pribadi berikutnya yang bisa dimainkan.'],
@@ -211,8 +211,8 @@ function activeEffects(player,global=0){
  if(global>0)effects.push({id:'friendly-fire',count:global,unit:'giliran global'});
  for(const [field,id,unit] of EFFECT_BADGES){
   const current=Number(player[field])||0,next=field==='extra'?(Number(player.extraNext)||0):0,count=current+next;if(!count)continue;
-  const pending=field==='extra'?next>0&&!current:field==='breakLadder'&&player.breakLadderActive===false;
-  const label=field==='extra'&&next>0?(current?'roll tambahan ('+current+' sekarang, '+next+' giliran berikutnya)':'roll tambahan giliran berikutnya'):field==='breakLadder'&&pending?'roll tersisa · menunggu roll':unit;
+  const pending=field==='extra'&&next>0&&!current;
+  const label=field==='extra'&&next>0?(current?'roll tambahan ('+current+' sekarang, '+next+' giliran berikutnya)':'roll tambahan giliran berikutnya'):unit;
   effects.push({id,count,unit:label,pending});
  }
  return effects;
@@ -864,7 +864,7 @@ function sharedNotice(text){
  const used=text.lastIndexOf(' menggunakan '),id=used>=0?text.slice(used+13):'';
  if(Object.hasOwn(names,id)){
   // Deferred roll effects are only announced at their actual activation.
-  if(['double-dice','reverse-dice','heavy-dice','break-ladders'].includes(id))return null;
+  if(['double-dice','reverse-dice','heavy-dice'].includes(id))return null;
   return [names[id][0],names[id][1],text.slice(0,used)+' memakai power-up'];
  }
  if(text.includes('Mystery Box')&&text.includes('memperoleh'))return ['🎁','Mystery Box',text];
@@ -880,7 +880,6 @@ function sharedNotice(text){
  if(text==='Double Dice: kesempatan roll ekstra aktif')return ['🎲','Double Dice',text];
  if(text.startsWith('Reverse Dice aktif'))return ['↩️','Reverse Dice',text];
  if(text.startsWith('Heavy Dice aktif'))return ['🧱','Heavy Dice',text];
- if(text.startsWith('Break Ladders aktif'))return ['🪜','Break Ladders',text];
  return null;
 }
 function noticeEvent(record,frame){

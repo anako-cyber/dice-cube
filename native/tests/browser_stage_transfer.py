@@ -18,13 +18,13 @@ with sync_playwright() as pw:
         p.evaluate("""()=>{
           busy=true;stopLive();window.actor=state.players[0].id;window.other=state.players[1].id;
           window.setup=(pos,otherPos,extra={})=>{motionPreference='reduced';syncMotionPreference();let n=structuredClone(state);
-            n.players.forEach((x,i)=>Object.assign(x,{position:i===0?pos:otherPos,locked:false,winner:false,departed:false,forfeited:false,shield:0,trapShield:0,freeze:0,extra:0,extraNext:0,reverse:0,breakLadder:0,breakLadderActive:false,charm:0,anchor:false,heavy:0}));
+            n.players.forEach((x,i)=>Object.assign(x,{position:i===0?pos:otherPos,locked:false,winner:false,departed:false,forfeited:false,shield:0,trapShield:0,freeze:0,extra:0,extraNext:0,reverse:0,breakLadder:0,charm:0,anchor:false,heavy:0}));
             Object.assign(n,{bombs:{},freezeTraps:{},boxes:[],openingUntilMs:0,motionUntilMs:0,friendlyFire:0,...extra});n.version++;applyState(n)};
           window.inject=(stages,update=null)=>{motionPreference='full';syncMotionPreference();const n=structuredClone(state),r=boardCache.get($('game-board'));let at=serverNowMs()+280,seq=r.lastSeq+1;
             const frames=stages.map(f=>{const motion={startAtMs:at,durationMs:f.d,settleMs:f.gap||0};at+=f.d+(f.gap||0);return {seq:seq++,turn:n.turn,currentId:other,rollNumber:n.rollNumber,text:f.text,motion,...f.frame}});
             if(update)update(n);n.motionUntilMs=at;n.recentFrames=[...n.recentFrames,...frames].slice(-48);n.log=[...n.log,...frames.map(x=>x.text)].slice(-75);n.version+=frames.length+1;applyState(n)};
           window.motion=(from,to,source)=>({playerId:actor,from,to,source});
-          window.fixtureStatus=(n)=>({friendlyFire:n.friendlyFire,players:n.players.map(x=>({id:x.id,shield:x.shield,trapShield:x.trapShield,freeze:x.freeze,extra:x.extra,extraNext:x.extraNext,breakLadder:x.breakLadder,breakLadderActive:x.breakLadderActive}))});
+          window.fixtureStatus=(n)=>({friendlyFire:n.friendlyFire,players:n.players.map(x=>({id:x.id,shield:x.shield,trapShield:x.trapShield,freeze:x.freeze,extra:x.extra,extraNext:x.extraNext,breakLadder:x.breakLadder}))});
         }""")
         gaps=[]
         for pos in range(1,21):
@@ -96,7 +96,7 @@ with sync_playwright() as pw:
         # Protection notification differs for each kind and anchors to victim.
         notice_widths=[]
         for item,txt,title in [('shield','Shield Player memblokir ular','Shield aktif'),('break-ladders','Break Ladders Player memblokir tangga','Tangga gagal'),('shield-trap','Shield Trap memblokir Land Mine','Bom tertahan'),('shield-trap','Shield Trap memblokir Freeze Trap','Freeze tertahan')]:
-            p.evaluate("""([item,txt])=>{setup(12,2);let n=structuredClone(state);const field={shield:'shield','shield-trap':'trapShield','break-ladders':'breakLadder'}[item];n.players[0][field]=1;if(item==='break-ladders')n.players[0].breakLadderActive=true;n.version++;applyState(n);
+            p.evaluate("""([item,txt])=>{setup(12,2);let n=structuredClone(state);const field={shield:'shield','shield-trap':'trapShield','break-ladders':'breakLadder'}[item];n.players[0][field]=1;n.version++;applyState(n);
               inject([{text:'A: 12 → 13 (dice)',d:600,gap:340,frame:{movement:motion(12,13,'dice')}},
               {text:txt,d:1250,frame:{effectCue:{playerId:actor,item,position:13,origin:'blocked'},effectState:fixtureStatus(n)}}],n=>n.players[0].position=13)}""",[item,txt])
             wait(p,"!!document.querySelector('.motion-token.motion-moving')")
@@ -127,21 +127,17 @@ with sync_playwright() as pw:
             wait(p,"!boardCache.get($('game-board')).running")
             assert p.locator('.protection-impact').count()==0
             assert p.locator('.motion-token .pawn-effect-badge[data-effect="'+item+'"]').count()==1
-        # New V14: queued Break Ladders and current/queued Double Dice have
-        # visibly different states, but identical small badge geometry.
-        p.evaluate("""()=>{setup(13,2);let n=structuredClone(state);Object.assign(n.players[0],{breakLadder:2,breakLadderActive:false,extra:0,extraNext:1});n.version++;applyState(n)}""")
-        for item in ('break-ladders','double-dice'):
-            badge=p.locator('.motion-token [data-effect="'+item+'"]')
-            assert badge.get_attribute('data-pending')=='true'
-            assert badge.locator('.pawn-effect-count').inner_text() in ('1','2')
-        assert p.evaluate("sharedNotice('Player menggunakan break-ladders')===null&&sharedNotice('Break Ladders aktif · Player')[1]==='Break Ladders'")
-        p.evaluate("""()=>{let n=structuredClone(state);Object.assign(n.players[0],{breakLadderActive:true,extra:1,extraNext:0});n.version++;applyState(n)}""")
-        for item in ('break-ladders','double-dice'):
-            badge=p.locator('.motion-token [data-effect="'+item+'"]')
-            assert badge.get_attribute('data-pending')=='false'
-        p.evaluate("""()=>{let n=structuredClone(state);Object.assign(n.players[0],{breakLadder:1,breakLadderActive:false});n.version++;applyState(n)}""")
-        assert p.locator('.motion-token [data-effect=break-ladders]').get_attribute('data-pending')=='true'
-        assert p.locator('.motion-token [data-effect=break-ladders] .pawn-effect-count').inner_text()=='1'
+        # V14 final rule: Break Ladders stays active throughout two rolls;
+        # only Double Dice queued for a later personal turn is muted.
+        p.evaluate("""()=>{setup(13,2);let n=structuredClone(state);Object.assign(n.players[0],{breakLadder:2,extra:0,extraNext:1});n.version++;applyState(n)}""")
+        br=p.locator('.motion-token [data-effect=break-ladders]')
+        dd=p.locator('.motion-token [data-effect=double-dice]')
+        assert br.get_attribute('data-pending')=='false' and br.locator('.pawn-effect-count').inner_text()=='2'
+        assert dd.get_attribute('data-pending')=='true'
+        assert p.evaluate("sharedNotice('Player menggunakan break-ladders')[1]==='Break Ladders'")
+        p.evaluate("""()=>{let n=structuredClone(state);Object.assign(n.players[0],{extra:1,extraNext:0,breakLadder:1});n.version++;applyState(n)}""")
+        assert dd.get_attribute('data-pending')=='false'
+        assert br.get_attribute('data-pending')=='false' and br.locator('.pawn-effect-count').inner_text()=='1'
         p.evaluate("""()=>{setup(13,2);let n=structuredClone(state);Object.assign(n.players[0],{shield:1,breakLadder:1,freeze:1});n.version++;applyState(n);motionPreference='full';syncMotionPreference();n=structuredClone(state);Object.assign(n.players[0],{shield:0,breakLadder:0,freeze:0});n.version++;applyState(n)}""")
         assert p.locator('.motion-token .badge-fracture').count()==2
         assert p.locator('.motion-token .badge-thaw').count()==1

@@ -111,17 +111,18 @@ def make_scenes():
                 move(1,50,52,duration=620),
                 notice("freeze",actor=1,text="Freeze Trap aktif",origin="trap",board={"freezeTraps":{}},effects=patch(1,freeze=1))],
         checks=["trap:freeze:52:false","trap:freeze:52:true","transfer:freeze","badge:1:freeze","absent:freeze:52"],capture="badge:1:freeze"),
-      scene("09-break-ladders","break-ladders","Break Ladders","Pending saat gerak item; aktif saat roll, dua jatah.",
+      scene("09-break-ladders","break-ladders","Break Ladders","Aktif langsung: Dash terblokir, 2 roll menghabiskan jatah.",
         positions=(35,46,55,64,74,85),
-        events=[log("Ayu menyiapkan Break Ladders untuk roll berikutnya",effects=patch(0,breakLadder=2,breakLadderActive=False)),
-                move(0,35,38,"Dash",500),move(0,38,57,"Tangga",700),
-                move(0,57,36,"Gravity",500),
-                notice("break-ladders",text="Break Ladders aktif · Ayu",effects=patch(0,breakLadderActive=True)),move(0,36,38,duration=620),
+        events=[notice("break-ladders",effects=patch(0,breakLadder=2)),
+                move(0,35,38,"Dash",500),
                 notice("break-ladders",text="Break Ladders Ayu memblokir tangga",origin="blocked"),
-                log("Break Ladders · tersisa 1 roll",effects=patch(0,breakLadder=1,breakLadderActive=False)),
-                move(0,38,40,duration=620,effects=patch(0,breakLadderActive=True)),
-                log("Break Ladders habis",effects=patch(0,breakLadder=0,breakLadderActive=False))],
-        checks=["transfer:break-ladders","badge:0:break-ladders","impact:break-ladders","fade:break-ladders","pos:0:40","pending-break-2","active-break-2","active-break-1","move:0:Tangga"],capture="impact:break-ladders"),
+                move(0,38,40,duration=620),
+                log("Break Ladders · tersisa 1 roll",effects=patch(0,breakLadder=1)),
+                move(0,40,36,"Gravity",500),
+                move(0,36,38,duration=620),
+                notice("break-ladders",text="Break Ladders Ayu memblokir tangga",origin="blocked"),
+                log("Break Ladders habis",effects=patch(0,breakLadder=0))],
+        checks=["transfer:break-ladders","badge:0:break-ladders","impact:break-ladders","fade:break-ladders","pos:0:38","active-break-2","active-break-1","move:0:Dash"],capture="impact:break-ladders"),
       scene("10-gravity","gravity","Gravity","45 turun ke 23, lalu tangga naik ke 45.",
         positions=(45,46,55,64,74,85),
         events=[notice("gravity"),move(0,45,23,"Gravity",760),move(0,23,45,"Tangga",920)],
@@ -182,7 +183,7 @@ INIT_JS = """()=>{
  window.qaNoticeTrace=[];paintMapNotice=(record,event)=>{qaNoticeTrace.push(event.notice[1]);return originalMapNotice(record,event)};
  window.qaSetup=(scene)=>{
   hideMapNotice();window.qaNoticeTrace=[];motionPreference='reduced';syncMotionPreference();let n=structuredClone(state);
-  n.players.forEach((p,i)=>Object.assign(p,{position:scene.positions[i],locked:false,winner:false,departed:false,forfeited:false,shield:0,trapShield:0,reverse:0,breakLadder:0,breakLadderActive:false,freeze:0,extra:0,extraNext:0,anchor:false,charm:0,heavy:0,profile:{...p.profile,nickname:['Ayu','Bima','Cici','Deni','Eka','Fani'][i]}},scene.effects[i]||{}));
+  n.players.forEach((p,i)=>Object.assign(p,{position:scene.positions[i],locked:false,winner:false,departed:false,forfeited:false,shield:0,trapShield:0,reverse:0,breakLadder:0,freeze:0,extra:0,extraNext:0,anchor:false,charm:0,heavy:0,profile:{...p.profile,nickname:['Ayu','Bima','Cici','Deni','Eka','Fani'][i]}},scene.effects[i]||{}));
   window.qaIds=n.players.map(p=>p.id);
   const board=(data)=>{const o={...data};for(const k of ['bombs','freezeTraps'])if(o[k])o[k]=Object.fromEntries(Object.entries(o[k]).map(([tile,t])=>[tile,{...t,ownerId:qaIds[t.owner]}]));return o};window.qaBoard=board;
   Object.assign(n,{boxes:[],bombs:{},freezeTraps:{},friendlyFire:0,phase:'pre_roll',pending:null,openingUntilMs:0,motionUntilMs:0,currentId:qaIds[0],deadline:Math.floor(Date.now()/1000)+90},board(scene.board));
@@ -191,7 +192,7 @@ INIT_JS = """()=>{
  window.qaInject=(scene)=>{
   const n=structuredClone(state),record=boardCache.get($('game-board'));let at=serverNowMs()+350,seq=record.lastSeq+1;const frames=[];
   let sameStart=null;
-  const effects=()=>({friendlyFire:n.friendlyFire,players:n.players.map(p=>Object.fromEntries(['id','shield','trapShield','reverse','breakLadder','breakLadderActive','freeze','extra','extraNext','anchor','charm','heavy','winner','forfeited','departed'].map(k=>[k,p[k]])))});
+  const effects=()=>({friendlyFire:n.friendlyFire,players:n.players.map(p=>Object.fromEntries(['id','shield','trapShield','reverse','breakLadder','freeze','extra','extraNext','anchor','charm','heavy','winner','forfeited','departed'].map(k=>[k,p[k]])))});
   for(const e of scene.events){
    const actor=e.actor||0,id=qaIds[actor],p=n.players[actor],position=e.pos??p.position;
    if(e.effects)for(const [i,c] of Object.entries(e.effects))Object.assign(n.players[i],c);
@@ -236,7 +237,7 @@ INIT_JS = """()=>{
   if(ex.extraNext>0&&!ex.extra&&ownerToken.querySelector('.pawn-effect-badge[data-effect=double-dice][data-pending=true]'))a.add('pending-extra');
   if(ex.extra>0&&!ex.extraNext&&ownerToken.querySelector('.pawn-effect-badge[data-effect=double-dice][data-pending=false]'))a.add('active-extra');
   const bl=ownerToken.querySelector('.pawn-effect-badge[data-effect=break-ladders]:not(.visual-fading)');
-  if(bl&&ex.breakLadder>0&&String(ex.breakLadder)===bl.dataset.remaining&&String(!ex.breakLadderActive)===bl.dataset.pending)a.add((ex.breakLadderActive?'active':'pending')+'-break-'+ex.breakLadder);
+  if(bl&&ex.breakLadder>0&&String(ex.breakLadder)===bl.dataset.remaining&&bl.dataset.pending==='false')a.add('active-break-'+ex.breakLadder);
   const target=document.querySelector('.protection-impact,.effect-attachment')?.closest('.motion-token')||nodes.find(t=>t.dataset.motionSource)||nodes[0];
   const ar=target?.getBoundingClientRect();
   return {marks:[...a],running:r.running||sharedMotionLocked(),live,board:{x:board.x,y:board.y,w:board.width,h:board.height},focus:ar?{x:ar.x+ar.width/2,y:ar.y+ar.height/2}:null};

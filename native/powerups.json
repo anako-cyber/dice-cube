@@ -58,7 +58,7 @@
     {
       "durationRolls": 2,
       "id": "break-ladders",
-      "scope": "dice_resolution_only",
+      "scope": "all_landings_consume_on_roll",
       "type": "personal-roll",
       "weight": 6
     },
