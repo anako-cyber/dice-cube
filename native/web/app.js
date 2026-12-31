@@ -572,7 +572,7 @@ function positionAll(record){
  layoutPawnNames(record,visible);syncStartTokens(record,record.running);
 }
 function snapMotion(record){record.visual=new Map(record.authoritative);positionAll(record)}
-function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();for(const pickup of record.layer.parentElement.querySelectorAll('.gift-pickup-ready'))pickup.classList.remove('gift-pickup-ready');for(const accent of record.layer.parentElement.querySelectorAll('.power-accent,.motion-power-trail'))accent.remove();for(const icon of [...record.layer.querySelectorAll('.badge-icon-animating'),...$('start-tokens').querySelectorAll('.badge-icon-animating')])icon.classList.remove('badge-icon-animating');for(const symbol of record.layer.parentElement?.querySelectorAll('.board-item-symbol[data-detonating]')||[]){symbol.textContent='💣';delete symbol.dataset.detonating}for(const a of [...record.layer.querySelectorAll('.effect-attachment,.effect-attachment-anchor'),...$('start-tokens').querySelectorAll('.effect-attachment,.effect-attachment-anchor')])a.remove();record.presentedEffects=null;if(record.layer.parentElement?.id==='game-board')hideMapNotice();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
+function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();for(const flight of record.layer.parentElement.parentElement.querySelectorAll('.cue-flight-foreground'))flight.remove();for(const pickup of record.layer.parentElement.querySelectorAll('.gift-pickup-ready'))pickup.classList.remove('gift-pickup-ready');for(const accent of record.layer.parentElement.querySelectorAll('.power-accent,.motion-power-trail'))accent.remove();for(const icon of [...record.layer.querySelectorAll('.badge-icon-animating'),...$('start-tokens').querySelectorAll('.badge-icon-animating')])icon.classList.remove('badge-icon-animating');for(const symbol of record.layer.parentElement?.querySelectorAll('.board-item-symbol[data-detonating]')||[]){symbol.textContent='💣';delete symbol.dataset.detonating}for(const a of [...record.layer.querySelectorAll('.effect-attachment,.effect-attachment-anchor'),...$('start-tokens').querySelectorAll('.effect-attachment,.effect-attachment-anchor')])a.remove();record.presentedEffects=null;if(record.layer.parentElement?.id==='game-board')hideMapNotice();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
 function animateOnce(record,element,keyframes,options,timing=null){
  if(!element.animate||gameMotionReduced()||document.hidden)return Promise.resolve();
  const elapsed=motionElapsed(timing);if(elapsed>=options.duration)return Promise.resolve();
@@ -978,6 +978,15 @@ function futureEffectIconRect(target,cue,visual){
  for(const node of measure.querySelectorAll('[data-effect]')){node.removeAttribute('data-effect');node.classList.remove('pawn-effect-changed');node.style.animation='none'}
  target.append(measure);const b=icon.getBoundingClientRect();measure.remove();return b.width&&b.height?b:null;
 }
+// The board isolates its own stacking context; a flying notice glyph must
+// be a sibling above the notice, rather than a child of the board FX layer.
+// Match the original FX coordinate space so all measured endpoints stay exact.
+function foregroundCueFlight(record,fly){
+ const bounds=record.fx.getBoundingClientRect(),shell=record.layer.parentElement.parentElement,box=shell.getBoundingClientRect();
+ const layer=E('div','cue-flight-foreground');layer.setAttribute('aria-hidden','true');
+ Object.assign(layer.style,{left:bounds.left-box.left+'px',top:bounds.top-box.top+'px',width:bounds.width+'px',height:bounds.height+'px'});
+ shell.append(layer);layer.append(fly);return layer;
+}
 async function transferEffectCue(record,event,notice,duration){
  const cue=event.effectCue;if(!cue||cue.origin==='blocked'||cue.item==='land-mine'||gameMotionReduced()||document.hidden)return;
  if(cue.item==='freeze'&&cue.origin==='notice')return; // expiry or trap placement is not a self-attachment
@@ -1004,7 +1013,7 @@ async function transferEffectCue(record,event,notice,duration){
  // Measuring its actual rectangle eliminates the old end-of-flight size and
  // position jump, even when six avatars are clustered or at the START rail.
  const attached=E('span','effect-attachment-anchor',icon);attached.dataset.item=cue.item;attached.setAttribute('aria-hidden','true');target.append(attached);
- const fly=E('span','effect-transfer',icon);fly.dataset.item=cue.item;fly.dataset.origin=source===noticeIcon?'notice':'tile';fly.setAttribute('aria-hidden','true');record.fx.append(fly);
+ const fly=E('span','effect-transfer',icon);fly.dataset.item=cue.item;fly.dataset.origin=source===noticeIcon?'notice':'tile';fly.setAttribute('aria-hidden','true');const flightLayer=foregroundCueFlight(record,fly);
  const iconRect=futureEffectIconRect(target,cue,event.effectState);
  const bounds=record.fx.getBoundingClientRect(),a=source.getBoundingClientRect(),b=iconRect||attached.getBoundingClientRect(),f=fly.getBoundingClientRect();
  const ax=a.left+a.width/2-bounds.left,ay=a.top+a.height/2-bounds.top,bx=b.left+b.width/2-bounds.left,by=b.top+b.height/2-bounds.top;
@@ -1033,7 +1042,7 @@ async function transferEffectCue(record,event,notice,duration){
    powerAccent(record,cue,target,Math.min(390,remain),lateTiming);
    setTimeout(()=>fadeRemove(attached),Math.max(80,Math.min(remain,durable?180:remain)-110));
   }
- }finally{fly.remove()}
+ }finally{flightLayer.remove()}
 }
 // Placement uses the real authoritative trap from the same turn's next
 // board snapshot, not a guessed location. The icon travels to a measured
@@ -1061,7 +1070,7 @@ async function placeTrapCue(record,event,notice,duration){
  }
  measure.dataset.count=String(measure.children.length);cell.parentElement.append(measure);
  const b=target.querySelector('.board-item-symbol').getBoundingClientRect(),a=source.getBoundingClientRect(),bounds=record.fx.getBoundingClientRect();
- const fly=E('span','trap-placement-flight',kind==='bomb'?'💣':'🧊');fly.dataset.item=cue.item;fly.setAttribute('aria-hidden','true');record.fx.append(fly);
+ const fly=E('span','trap-placement-flight',kind==='bomb'?'💣':'🧊');fly.dataset.item=cue.item;fly.setAttribute('aria-hidden','true');const flightLayer=foregroundCueFlight(record,fly);
  const f=fly.getBoundingClientRect(),ax=a.left+a.width/2-bounds.left,ay=a.top+a.height/2-bounds.top,bx=b.left+b.width/2-bounds.left,by=b.top+b.height/2-bounds.top;
  const tr=(x,y,k)=>'translate3d('+x+'px,'+y+'px,0) translate(-50%,-50%) scale('+k+')',k0=a.height/Math.max(1,f.height),k1=b.height/Math.max(1,f.height),flight=Math.min(430,duration*.52);
  measure.remove();source.classList.add('cue-icon-launched');
@@ -1070,7 +1079,7 @@ async function placeTrapCue(record,event,notice,duration){
   if(generation!==record.generation)return;
   presentBoardItems(record,{...prior,[field]:{...prior[field],[cue.position]:trap}});
   powerAccent(record,cue,cell,Math.max(150,duration-lead-flight),timing?{...timing,startAtMs:timing.startAtMs+flight}:null);
- }finally{fly.remove()}
+ }finally{flightLayer.remove()}
 }
 // The underlying board and the authoritative status are never damaged by FX.
 async function showProtectionImpact(record,event,duration){

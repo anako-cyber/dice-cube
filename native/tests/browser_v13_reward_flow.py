@@ -79,6 +79,15 @@ with sync_playwright() as pw:
             p.evaluate("qaCue",origin)
             wait(p,"!!document.querySelector('.effect-transfer[data-item=gift]')")
             assert p.locator('.effect-transfer[data-item=gift]').count()==1
+            # Inspect actual paint order at the icon's launch point, not only
+            # z-index numbers within different stacking contexts.
+            if origin=='notice':
+                assert p.evaluate("""()=>{const f=document.querySelector('.effect-transfer[data-item=gift]'),a=f.getAnimations()[0];if(!a)return false;
+                  const old=a.currentTime;a.pause();a.currentTime=65;
+                  const r=f.getBoundingClientRect(),n=$('motion-notice').getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+                  f.style.pointerEvents='auto';$('motion-notice').style.pointerEvents='auto';
+                  const overlap=x>=n.left&&x<=n.right&&y>=n.top&&y<=n.bottom,top=document.elementFromPoint(x,y)===f;
+                  f.style.pointerEvents='';$('motion-notice').style.pointerEvents='';a.currentTime=old;a.play();return overlap&&top}""")
             assert p.locator('.effect-attachment[data-item=gift]').count()==0
             trace=p.evaluate("qaTrace.at(-1)")
             assert trace['origin']==('tile' if origin=='gift' else 'notice'),trace
