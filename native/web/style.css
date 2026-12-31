@@ -1311,7 +1311,7 @@ body.in-room .motion-notice.reward-use-private{max-width:min(74%,190px);gap:5px;
    not jump when the authoritative cell count becomes zero mid-detonation.
    Other multi-object cell layouts remain unchanged. */
 #game-board .cell-dynamic:has(>.board-item.bomb:only-child){justify-content:center;align-items:center;padding:0}
-#game-board .cell-dynamic>.board-item.bomb:only-child{flex-basis:100%;font-size:clamp(.75rem,58cqw,2.1rem)}
+#game-board .cell-dynamic>.board-item.bomb:only-child{flex-basis:100%;font-size:clamp(.75rem,63cqw,2.2rem)}
 #game-board .cell-dynamic:has(>.board-item.freeze:only-child){justify-content:flex-start;padding-left:4%}
 #game-board .cell-dynamic>.board-item.freeze:only-child{flex-basis:45%;font-size:clamp(.65rem,44cqw,1.8rem)}
 
