@@ -33,12 +33,12 @@
   await saveCustom();check(selectedMap().difficulty==='custom-extreme','Map Lab saves level');setTab('play');
   $('nickname').value='Motion QA';$('max-players').value='2';refreshBots();$('bots').value='1';$('create').click();await wait(()=>state&&state.players.length===2,'create room');
   $('start').click();await wait(()=>state.phase==='pre_roll','start room');
-  if(state.currentId===session.playerId)$('roll').click();
+  if(state.currentId===session.playerId){await wait(()=>!$('roll').disabled&&!sharedMotionLocked(),'opening completed');$('roll').click()}
   await wait(()=>$('dice').getAttribute('aria-label')==='Dadu sedang bergulir','real roll tumbling');
   check($('roll').disabled,'roll gated while animating');
-  await wait(()=>$('dice').getAttribute('aria-label').startsWith('Hasil dadu'),'final face');
-  const actual=Number($('dice').getAttribute('aria-label').split(' ').at(-1)),server=[...state.recentFrames].reverse().find(f=>f.dice!=null)?.dice;
-  check(actual===server&&$('dice').querySelectorAll('.pip.on').length===actual,'real server dice final '+actual);
+  await wait(()=>state.rollNumber>0&&!rollAnticipation&&!$('dice').classList.contains('dice-tumbling')&&Number($('dice').dataset.value)>0,'final face');
+  const actual=Number($('dice').dataset.value),server=[...state.recentFrames].reverse().find(f=>f.dice!=null)?.dice;
+  check(actual===server&&$('dice').querySelector('.die-face[data-face="'+actual+'"]').querySelectorAll('.pip.on').length===actual,'real server dice final '+actual);
   await wait(()=>!boardCache.get($('game-board')).running,'roll motion complete');
   check([...boardCache.get($('game-board')).visual].every(([id,p])=>state.players.find(x=>x.id===id).position===p),'final visual positions match server');
   out.textContent+='\nALL CHECKS PASSED';

@@ -120,7 +120,7 @@
    <button type="button" data-dice-shape="pebble" aria-pressed="false"><span class="shape-symbol shape-pebble"></span>Pebble</button>
    <button type="button" data-dice-shape="crystal" aria-pressed="false"><span class="shape-symbol shape-crystal"></span>Crystal</button>
   </div></fieldset>
-  <div class="dice-style-options"><fieldset class="dice-custom-group"><legend>Material</legend><div id="dice-materials" class="dice-materials">
+  <div class="dice-style-options"><fieldset class="dice-custom-group"><legend>Material</legend><div id="dice-materials" class="dice-materials"><button type="button" data-dice-material="storybook" aria-pressed="false">Kayu ilustrasi</button>
    <button type="button" data-dice-material="bone" aria-pressed="true">Ivory / Usang</button><button type="button" data-dice-material="resin" aria-pressed="false">Resin glossy</button>
    <button type="button" data-dice-material="metal" aria-pressed="false">Brushed metal</button><button type="button" data-dice-material="neon" aria-pressed="false">Obsidian neon</button>
   </div></fieldset>
@@ -137,7 +137,7 @@
   <div class="dice-custom-actions"><button id="dice-settings-reset" class="ghost" type="button">Reset</button><button id="dice-settings-save" class="primary" type="button">Simpan tampilan</button></div>
  </div>
 </dialog>
-<dialog id="item-dialog" class="modal item-dialog" aria-labelledby="item-detail-title"><div class="modal-inner"><span class="tag">YOUR INVENTORY</span><div id="item-detail-icon" class="reward-icon"></div><h2 id="item-detail-title"></h2><p id="item-detail-desc"></p><p id="item-use-help" class="item-use-help"></p><div class="modal-actions"><button id="item-close" class="secondary">Tutup</button><button id="item-use" class="primary">Use Item</button></div></div></dialog>
+<dialog id="item-dialog" class="modal item-dialog" aria-labelledby="item-detail-title"><div class="modal-inner"><span class="tag">YOUR INVENTORY</span><div id="item-detail-icon" class="reward-icon"></div><h2 id="item-detail-title"></h2><p id="item-detail-desc"></p><p id="item-use-help" class="item-use-help"></p><div class="modal-actions"><button id="item-close" class="secondary">Tutup</button><button id="item-use" class="primary" aria-describedby="item-use-help">Use Item</button></div></div></dialog>
 <aside id="reward-feedback" class="reward-feedback hidden"><div class="feedback-illustration" aria-hidden="true"><span id="feedback-icon"></span><span id="feedback-cover">🎁</span></div><div class="feedback-content" role="status" aria-live="polite"><span id="feedback-kicker"></span><strong id="feedback-title"></strong><p id="feedback-detail"></p><small id="feedback-description"></small></div><button id="feedback-close" class="ghost" aria-label="Tutup informasi hadiah">×</button></aside>
 <dialog id="reward-dialog" class="modal" aria-labelledby="reward-title"><div class="modal-inner"><span class="tag" id="reward-origin">MYSTERY BOX</span><div id="reward-icon" class="reward-icon">🎁</div><h2 id="reward-title">Reward</h2><p id="reward-desc"></p><p id="reward-capacity" class="reward-capacity"></p><div id="reward-timeout" class="reward-timeout hidden"><span id="reward-timeout-label"></span><strong id="reward-timeout-seconds"></strong></div><div id="reward-actions" class="modal-actions"></div></div></dialog>
 <aside id="member-notice" class="member-notice hidden" role="status" aria-live="polite"><span id="member-notice-icon" aria-hidden="true"></span><span id="member-notice-text"></span></aside>

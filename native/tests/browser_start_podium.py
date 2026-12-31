@@ -43,6 +43,14 @@ with sync_playwright() as pw:
         }""")
         assert p.locator('#start-tokens .start-pawn').count()==6,(width,'premature START removal')
         if width<=390:assert p.evaluate("$('start-tokens').scrollWidth<=$('start-tokens').clientWidth+2"),(width,'six empty podiums should fit')
+        # New art direction: standalone illustrated feet, no card frames;
+        # the six names stay below their own avatar, with no rail overflow.
+        layout=p.evaluate("""()=>{const rail=$('start-tokens'),fixed=rail.querySelector('.start-podium-fixed'),cells=[...rail.querySelectorAll('.start-pawn')];return {fixed:fixed.getBoundingClientRect().left+fixed.getBoundingClientRect().width/2,first:$('game-board').querySelector('.cell[data-pos="1"]').getBoundingClientRect().left+$('game-board').querySelector('.cell[data-pos="1"]').getBoundingClientRect().width/2,items:cells.map(c=>{const a=c.querySelector('.hardcore-avatar'),name=c.querySelector('.pawn-name'),r=a.getBoundingClientRect(),n=name.getBoundingClientRect(),foot=getComputedStyle(a,'::after');return{bg:getComputedStyle(c).backgroundColor,border:getComputedStyle(c).borderTopWidth,foot:foot.backgroundImage,delta:n.top-r.bottom,nameWidth:n.width,seatWidth:c.getBoundingClientRect().width}})}}""")
+        assert abs(layout['fixed']-layout['first'])<6,layout
+        assert all(x['bg']=='rgba(0, 0, 0, 0)' and x['border']=='0px' and 'linear-gradient' in x['foot'] and 0<=x['delta']<=5 and x['nameWidth']<=x['seatWidth']+1 for x in layout['items']),layout
+        if width in (1440,390,320):
+            folder=pathlib.Path(os.environ.get('QA_OUTPUT','/tmp'));folder.mkdir(exist_ok=True,parents=True)
+            p.locator('#start-tokens').screenshot(path=str(folder/f'Dice-Cube-v12-illustrated-podium-{width}.png'))
         wait(p,"!!document.querySelector('#game-board .motion-token.motion-moving')")
         info=p.evaluate("""()=>{
           const layer=$('game-board').querySelector('.motion-token-layer').getBoundingClientRect(),entries=[...$('start-tokens').querySelectorAll('.start-pawn')].map(x=>x.dataset.playerId);

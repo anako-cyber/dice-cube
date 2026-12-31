@@ -27,7 +27,7 @@ with sync_playwright() as pw:
               const original=Element.prototype.animate;
               Element.prototype.animate=function(frames,opts){
                 const a=original.call(this,frames,opts);
-                const kind=this.classList.contains('die-cube')?'dice':this.classList.contains('motion-token')?'pawn':null;
+                const kind=this.classList.contains('die-cube')?($('dice').classList.contains('roll-awaiting')?'anticipation':'dice'):this.classList.contains('motion-token')?'pawn':null;
                 if(kind){const at=Date.now();queueMicrotask(()=>window.motionTrace.push({kind,at,duration:opts.duration,seek:Number(a.currentTime)||0,end:Date.now()+opts.duration-(Number(a.currentTime)||0)}))}
                 if(kind==='pawn'&&window.chatDuringStart){window.chatDuringStart=false;queueMicrotask(()=>act({type:'chat',text:'QA during start hop'}))}
                 return a;
@@ -60,7 +60,7 @@ with sync_playwright() as pw:
         roll='#roll' if actor.viewport_size['width']>=900 else '#mobile-roll'
         actor.locator(roll).click();wait(actor,"!!rollAnticipation")
         actor.wait_for_timeout(100)
-        assert len(held)==1 and not trace(actor) and not trace(watcher), ('early shared animation',trace(actor),trace(watcher))
+        assert len(held)==1 and any(e['kind']=='anticipation' for e in trace(actor)) and not any(e['kind']=='dice' for e in trace(actor)) and not trace(watcher), ('local-only anticipation',trace(actor),trace(watcher))
         assert actor.evaluate("state.rollNumber===0&&$('roll').disabled&&$('dice').classList.contains('roll-awaiting')")
         assert actor.locator('#start-tokens .start-pawn').count()==2
         actor.evaluate("()=>{requestRoll();requestRoll();requestRoll()}")

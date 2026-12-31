@@ -66,7 +66,9 @@ denied(b.act('ready',ready=False))
 ok(b.act('update_profile',profile=b.profile('B_new','#123456')))
 assert player(a.state(),b)['ready']
 s=ok(a.act('start'))['state']
-assert s['phase']=='pre_roll' and 28<=s['deadline']-int(time.time())<=30
+assert s['phase']=='pre_roll' and s['openingUntilMs']==s['motionUntilMs']
+# The original 30-second timer begins only after the shared turn-order opening.
+assert 28<=s['deadline']-s['openingUntilMs']/1000<=31
 ok(c.join(a.code))
 assert player(a.state(),c)['ready'] and player(a.state(),c)['position']==0
 ok(c.act('leave'))
@@ -87,6 +89,8 @@ ok(b.join(a.code));ok(c.join(a.code));ok(b.act('ready',ready=True));ok(c.act('re
 for _ in range(3):
  s=a.state()
  if s['phase']=='game_over':break
+ time.sleep(max(0,(s.get('motionUntilMs',0)-time.time()*1000)/1000)+.08)
+ s=a.state()
  ok(next(p for p in [a,b,c] if p.id==s['currentId']).act('roll'))
 s=a.state();match=s['matchId']
 assert s['phase']=='game_over'

@@ -43,3 +43,15 @@ Land Mine and Freeze Trap placement on ladder feet is valid; each placement now 
 The earlier mine cue is now superseded: avatar and armed mine both hold still for 180ms after ordinary contact. At the exact same server timestamp the icon bursts in its original position and recoil begins (zero-length cue; no separate pre-recoil segment). The recoil keyframes react immediately rather than spending the first 10% stationary; measured explosion/recoil onset offset 0ms in local 320/390/1440px browser traces, with visible recoil within 70ms, no attached bomb. The 750ms hold remains for the following ladder after recoil lands. Full and zoom real-time GIFs captured. Server unit and local HTTP integration pass; 390px regression for mine return, protection/trap transfers, and mine effect also passes.
 
 Inventory modal shows just the short item effect at normal squares. A specific invalid-placement notice appears only when the current square is invalid; foot-of-ladder hint appears only while at that foot. Detailed placement restrictions live in the separate Power-ups catalog and FAQ. Browser screenshots confirm normal, snake-head rejection, and ladder-foot variants; 320/390px presentation fixtures pass.
+
+## Follow-up: consistent action availability
+
+All disabled action buttons now have a neutral gray surface, readable muted label, no colored gradient, no shadow, no pressed state. Invalid Land Mine Use Item remains visible but is disabled by native button semantics; the location-specific hint remains and server validation is independent. Roll active state remains gold, waiting/locked state is neutral gray. Dice face remains readable without active click elevation. Mobile toasts also sit above the action dock. See `docs/UI_INTERACTION_RULES.md` for project-wide acceptance rules.
+
+## Follow-up: local Roll response, shared main motion, and illustrated dice
+
+The local player gets immediate visual anticipation on press, without altering the previous official face or roll number. The Rust server schedules the canonical roll at a 150ms lead; observers start from that shared timestamp, and late observers seek forward to the same end. Rejected rolls cancel anticipation and restore the last authoritative face. Pending buttons are muted blue and block repeat clicks; a short press cue and delayed three-dot loader distinguish processing from unavailable gray. Reduced-motion preference is respected. Keep all original customization choices and saved styles; new defaults add rounded matte illustrated wood and carved pips, with an equivalent CSS fallback.
+
+## Follow-up: illustrated START podiums
+
+The six player seats use small individually carved wooden feet below their avatars, with compact names directly beneath each. No horizontal name boxes or card backgrounds. A permanent labeled 0 marker is centered below tile 1. The existing shared queue choreography, first-pawn travel through 0, return placeholder, and sequential follow-the-leader hop cadence stay unchanged. Tests cover six seats, alignment and visual geometry, locked avatars, mid-flight chat, mine recoil return, and sequential vacancy fill at 320, 390, and 1440px.

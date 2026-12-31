@@ -45,7 +45,7 @@ function markButtonBusy(button,label='Proses…'){
  }
  const layer=E('span','button-busy-layer'),spinner=E('span','button-busy-spinner'),text=E('span','button-busy-label',label);
  layer.setAttribute('aria-hidden','true');for(let i=0;i<3;i++)spinner.append(E('i','busy-dot'));layer.append(spinner,text);button.append(layer);
- button.disabled=true;button.setAttribute('aria-busy','true');button.dataset.loadingLabel=label;button.setAttribute('aria-label',label||'Memproses…');button.classList.add('action-pending');record.slowTimer=setTimeout(()=>button.classList.add('action-slow'),550);
+ button.disabled=true;button.setAttribute('aria-busy','true');button.dataset.loadingLabel=label;button.setAttribute('aria-label',label||'Memproses…');button.classList.add('action-pending');record.slowTimer=setTimeout(()=>button.classList.add('action-slow'),180);
  function fitLoader(){
   layer.classList.toggle('compact',!label);
   if(label){
@@ -716,25 +716,33 @@ async function moveToken(record,event,speed,generation,timing=null){
 // visual only; the landing orientation is determined by the server result.
 const DIE_POSES={1:[0,0],2:[-90,0],3:[0,-90],4:[0,90],5:[90,0],6:[0,180]};
 function dieTransform(x,y,z=0,height=0){return 'translate3d(0,'+(-height).toFixed(3)+'px,0) rotateX('+x.toFixed(3)+'deg) rotateY('+y.toFixed(3)+'deg) rotateZ('+z.toFixed(3)+'deg)'}
-// Local feedback is only a quick press cue; shared dice/pawn animation begins
-// at the server epoch announced to every player, never at the local click.
+// Immediate local anticipation only: no new face, RNG, move or public event.
+// It continues until the accepted server epoch and then blends into the
+// shared roll, so a fast acknowledgement never makes the die stop and wait.
 let rollAnticipation=null;
 function startRollAnticipation(){
- const scene=$('dice'),p={session,matchId:state.matchId,nextRoll:state.rollNumber+1,playerId:session.playerId,started:performance.now(),animation:null,slowTimer:null};
+ const scene=$('dice'),p={session,matchId:state.matchId,nextRoll:state.rollNumber+1,playerId:session.playerId,started:performance.now(),animation:null,slowTimer:null,stopMesh:null,buttonClears:[]};
  rollAnticipation=p;scene.classList.add('roll-awaiting');
- for(const b of [$('roll'),$('mobile-roll'),scene])b.setAttribute('aria-busy','true');
- if(scene.animate&&!gameMotionReduced()&&!document.hidden){
-  try{p.animation=scene.animate([{transform:'scale(1)'},{transform:'scale(.94)',offset:.32},{transform:'scale(1)'}],{duration:160,easing:'cubic-bezier(.2,.8,.2,1)'})}catch{}
+ for(const b of [$('roll'),$('mobile-roll')])p.buttonClears.push(markButtonBusy(b,'Roll dikirim…'));
+ scene.setAttribute('aria-busy','true');
+ if(!gameMotionReduced()&&!document.hidden){
+  if(!scene.querySelector('.die-cube'))renderDie(Number(scene.dataset.value)||0);
+  const cube=scene.querySelector('.die-cube'),style=DIE_RENDERERS.get(scene)?.lost&&diceStyle.shape==='crystal'?{...diceStyle,shape:'rounded'}:diceStyle;
+  const [x,y]=diePose(Number(scene.dataset.value)||1,style);
+  try{if(cube?.animate){p.animation=cube.animate([{transform:dieTransform(x,y)},{transform:dieTransform(x+24,y-34,8,3),offset:.32},{transform:dieTransform(x-15,y+27,-6,1),offset:.66},{transform:dieTransform(x,y)}],{duration:380,iterations:Infinity,easing:'linear'});p.stopMesh=followDieMesh(scene)}}catch{}
  }
  p.slowTimer=setTimeout(()=>{if(rollAnticipation===p)refreshMotionControls()},850);return p;
 }
 function stopRollAnticipation(p=rollAnticipation){
  if(!p||rollAnticipation!==p)return;
- rollAnticipation=null;clearTimeout(p.slowTimer);try{p.animation?.cancel()}catch{}
- const scene=$('dice');scene.classList.remove('roll-awaiting');
- for(const b of [$('roll'),$('mobile-roll'),scene])b.removeAttribute('aria-busy');
+ rollAnticipation=null;clearTimeout(p.slowTimer);try{p.animation?.cancel()}catch{}p.stopMesh?.();
+ const scene=$('dice');scene.classList.remove('roll-awaiting');scene.removeAttribute('aria-busy');
+ for(const clear of p.buttonClears||[])clear();
+ // A preceding shared rotation or REST acknowledgement can still be in
+ // flight. Never re-enable an action until the canonical gate allows it.
+ for(const b of [$('roll'),$('mobile-roll')])if(busy||sharedMotionLocked()||boardCache.get($('game-board'))?.running)b.disabled=true;
 }
-function diceRollFrames(start,end){
+function diceRollFrames(start,end,leadPose=null){
  const style=DIE_RENDERERS.get($('dice'))?.lost&&diceStyle.shape==='crystal'?{...diceStyle,shape:'rounded'}:diceStyle;
  const [sx,sy]=diePose(start,style),[ex,ey]=diePose(end,style);
  const targetX=ex+720,targetY=ey+360,targetZ=360;
@@ -747,19 +755,20 @@ function diceRollFrames(start,end){
   for(const [lo,hi,h] of [[0,.48,10],[.48,.76,4],[.76,.92,1.4]])if(t>=lo&&t<=hi){const u=(t-lo)/(hi-lo);height=4*h*u*(1-u);break}
   frames.push({offset:t,transform:dieTransform(sx+(targetX-sx)*p,sy+(targetY-sy)*p,targetZ*p,height)});
  }
- return frames;
+ return leadPose?[{offset:0,transform:leadPose},...frames.filter(f=>f.offset>=.14)]:frames;
 }
 async function applyDiceFace(value,animate=false,record=null,event=null){
  if(!animate||!record||gameMotionReduced()||document.hidden){stopRollAnticipation();renderDie(value);return}
+ const anticipation=rollAnticipation,scene=$('dice');const leadPose=anticipation?.animation&&anticipation.playerId===event?.currentId&&anticipation.nextRoll===event?.rollNumber&&anticipation.matchId===state?.matchId?getComputedStyle(scene.querySelector('.die-cube')).transform:null;
  stopRollAnticipation();const generation=record.generation,timing=event?.motion;
  const duration=timing?.durationMs??MOTION.dice*(record.tempoFactor||TEMPO_FACTOR.relaxed);
  if(timing&&motionElapsed(timing)>=duration){renderDie(value);return}
- const scene=$('dice'),previous=Number(scene.dataset.value)||1;
+ const previous=Number(scene.dataset.value)||1;
  if(!scene.querySelector('.die-cube'))renderDie(previous);
  const cube=scene.querySelector('.die-cube');if(!cube)return;
  scene.setAttribute('aria-label','Dadu sedang bergulir');scene.classList.add('dice-tumbling');
  const stopMesh=followDieMesh(scene);
- try{await animateOnce(record,cube,diceRollFrames(previous,value),{duration,easing:'linear',fill:'none'},timing)}
+ try{await animateOnce(record,cube,diceRollFrames(previous,value,leadPose&&leadPose!=='none'?leadPose:null),{duration,easing:'linear',fill:'none'},timing)}
  finally{stopMesh();scene.classList.remove('dice-tumbling');if(generation===record.generation)renderDie(value)}
 }
 function refreshMotionControls(){
@@ -1382,13 +1391,13 @@ function renderActivityLog(){
  // Live Events are rendered separately by the shared motion queue. History remains complete.
 }
 // Cosmetic preferences never appear in a room action or profile payload.
-const DIE_DEFAULT=Object.freeze({shape:'rounded',color:'#e1c79c',material:'bone',pips:'round',pipColor:'auto'});
+const DIE_DEFAULT=Object.freeze({shape:'rounded',color:'#edc783',material:'storybook',pips:'round',pipColor:'auto'});
 const DIE_PRESETS=[
- ['Ivory','#e1c79c'],['Chalk','#f4f0e6'],['Ruby','#c85b5b'],
+ ['Maple','#edc783'],['Ivory','#e1c79c'],['Chalk','#f4f0e6'],['Ruby','#c85b5b'],
  ['Jade','#4f9c83'],['Sapphire','#597bc4'],['Obsidian','#353c48'],['Gold','#d8a23f'],['Fuchsia','#e64d9e'],['Turquoise','#1eb9ba'],
 ];
 const DIE_SHAPES=['classic','beveled','rounded','pebble','crystal'];
-const DIE_MATERIALS=['bone','resin','metal','neon'],DIE_PIPS=['round','bars','hex','diamond'];
+const DIE_MATERIALS=['storybook','bone','resin','metal','neon'],DIE_PIPS=['round','bars','hex','diamond'];
 function validDieStyle(value){
  return{shape:DIE_SHAPES.includes(value?.shape)?value.shape:DIE_DEFAULT.shape,color:/^#[0-9a-f]{6}$/i.test(value?.color||'')?value.color.toLowerCase():DIE_DEFAULT.color,material:DIE_MATERIALS.includes(value?.material)?value.material:DIE_DEFAULT.material,pips:DIE_PIPS.includes(value?.pips)?value.pips:DIE_DEFAULT.pips,pipColor:/^#[0-9a-f]{6}$/i.test(value?.pipColor||'')?value.pipColor.toLowerCase():'auto'};
 }
@@ -1618,6 +1627,7 @@ void main(){
  }
  float spacing=uCrystal>.5?.245:mix(.49,.29,smoothstep(.05,.55,uRadius));
  float pr=uCrystal>.5?.078:mix(.145,.105,smoothstep(.05,.55,uRadius));
+ if(uMaterial>3.5)pr*=1.12;
  float pd=pipDist(uv,value,spacing,pr);
  float mark=(1.-smoothstep(-.005,.02,pd))*smoothstep(.80,.97,faceness);
  vec3 L=normalize(vec3(-.48,-.65,.80)),V=vec3(0,0,1),H=normalize(L+V);
@@ -1627,15 +1637,25 @@ void main(){
  if(uMaterial<.5){base*=.88+.18*coarse+.06*fine;float patina=smoothstep(.42,.7,coarse)*.15;base=mix(base,base*vec3(.7,.53,.32),patina);}
  else if(uMaterial<1.5){base*=.92+.10*coarse;}
  else if(uMaterial<2.5){base*=.85+.09*noise(vec3(p.x*9.,p.y*135.,p.z*9.));}
- else{base*=.68+.15*coarse;}
+ else if(uMaterial<3.5){base*=.68+.15*coarse;}
+ else{float grain=noise(vec3(p.x*3.6,p.y*19.,p.z*3.6));base*=.95+.08*coarse+.035*grain;}
  float spec=pow(max(dot(wn,H),0.),uMaterial<.5?22.:uMaterial<1.5?48.:uMaterial<2.5?14.:32.);
  vec3 rgb=base*(.40+.64*diffuse)+vec3(spec*(uMaterial<.5?.14:uMaterial<1.5?.53:uMaterial<2.5?.45:.11))+base*.10*rim;
+ if(uMaterial>3.5){
+  // Hand-painted board-game look: broad soft shading bands, warm matte
+  // surface, fine brush grain, and a narrow dark illustrated outline.
+  float band=.62+.20*smoothstep(.15,.35,diffuse)+.21*smoothstep(.55,.75,diffuse);
+  rgb=base*band+vec3(.09,.055,.025)*smoothstep(.72,.96,diffuse);
+  float outline=1.-smoothstep(.04,.21,max(wn.z,0.));
+  rgb=mix(rgb,mix(base*.42,vec3(.22,.14,.09),.45),outline*.82);
+ }
  vec3 ink=uInk;
- if(uMaterial>2.5||uPip>.5&&uPip<1.5){rgb=mix(rgb,ink*.90+vec3(.01),mark);}
+ if((uMaterial>2.5&&uMaterial<3.5)||uPip>.5&&uPip<1.5){rgb=mix(rgb,ink*.90+vec3(.01),mark);}
  else{
   float edge=(1.-smoothstep(.0,.024,abs(pd)))*smoothstep(.85,.99,faceness);
   vec3 inset=ink*(.61+.26*diffuse)+vec3(.025);
   rgb=mix(rgb,inset,mark);rgb=mix(rgb,base*.65+vec3(.09)*diffuse,edge*.42);
+  if(uMaterial>3.5){rgb=mix(rgb,ink*.43,edge*.56);}
  }
  gl_FragColor=vec4(clamp(rgb,0.,1.),1.);
 }`;
@@ -1670,7 +1690,7 @@ function drawDieMesh(scene){
  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h)}
  const edge=parseFloat(getComputedStyle(scene).getPropertyValue('--die-edge'))||37;
  const pose=new DOMMatrix(getComputedStyle(cube).transform),view=new DOMMatrix().rotate(-12,16,0),orientation=view.multiply(pose);
- const a=appearance,ink=a.pipColor==='auto'?(a.material==='neon'?'#55ffb8':colorLum(a.color)<125?'#fff5e3':'#2c211c'):a.pipColor,material=['bone','resin','metal','neon'].indexOf(a.material),pips=['round','bars','hex','diamond'].indexOf(a.pips);
+ const a=appearance,ink=a.pipColor==='auto'?(a.material==='neon'?'#55ffb8':colorLum(a.color)<125?'#fff5e3':'#2c211c'):a.pipColor,material=['bone','resin','metal','neon','storybook'].indexOf(a.material),pips=['round','bars','hex','diamond'].indexOf(a.pips);
  gl.useProgram(program);gl.clear(gl.COLOR_BUFFER_BIT);gl.uniform2f(u.uSize,w,h);gl.uniform1f(u.uScale,edge*dpr*.5);gl.uniform1f(u.uBounce,-pose.m42*2/edge);
  gl.uniform1f(u.uRadius,DIE_GEOMETRY[a.shape]??.3);gl.uniform1f(u.uCrystal,a.shape==='crystal'?1:0);
  gl.uniform1f(u.uMaterial,Math.max(0,material));gl.uniform1f(u.uPip,Math.max(0,pips));gl.uniform3fv(u.uBody,colorVector(a.color));gl.uniform3fv(u.uInk,colorVector(ink));
@@ -1782,7 +1802,7 @@ function syncInventoryDetail(){
  const tile=me.position,atFoot=Object.hasOwn(state.map.ladders||{},tile),mine=inventoryDetail.item==='land-mine',freeze=inventoryDetail.item==='freeze',trap=mine||freeze;
  const invalid=mine?(tile===0||tile===100?'START/FINISH':Object.hasOwn(state.map.snakes||{},tile)?'kepala ular':!state.settings.bombLanding&&Object.hasOwn(state.bombs||{},tile)?'sudah berisi bom':''):'';
  const freezeBlocked=freeze&&(tile===0||tile===100||Object.hasOwn(state.freezeTraps||{},tile));
- $('item-use').disabled=!allowed;$('item-use-help').textContent=!allowed?'Tunggu aksi dan gerakan selesai.':invalid?'Petak tidak valid ('+invalid+'). Land Mine tetap tersimpan.':freezeBlocked?'Freeze Trap tidak dapat dipasang di sini; jika hasilnya trap, berubah menjadi Self Freeze.':atFoot&&trap?'Kaki tangga: jebakan hanya kena jika pemain gagal naik.':'Pakai sekarang atau simpan untuk giliran berikutnya.';
+ $('item-use').disabled=!allowed||!!invalid;$('item-use-help').textContent=!allowed?'Tunggu aksi dan gerakan selesai.':invalid?'Petak tidak valid ('+invalid+'). Land Mine tetap tersimpan.':freezeBlocked?'Freeze Trap tidak dapat dipasang di sini; jika hasilnya trap, berubah menjadi Self Freeze.':atFoot&&trap?'Kaki tangga: jebakan hanya kena jika pemain gagal naik.':'Pakai sekarang atau simpan untuk giliran berikutnya.';
 }
 function openInventoryDetail(slot){
  const me=state?.players.find(p=>p.id===session?.playerId);
@@ -1794,7 +1814,7 @@ function openInventoryDetail(slot){
 }
 $('item-dialog').addEventListener('close',()=>{if(!$('item-dialog').open)hideInventoryDetail()});
 $('item-close').onclick=()=>$('item-dialog').close();
-$('item-use').onclick=async()=>{if(inventoryDetail&&await act({type:'use_item',slot:inventoryDetail.slot},$('item-use'),'Memakai…'))$('item-dialog').close()};
+$('item-use').onclick=async()=>{if(inventoryDetail&&!$('item-use').disabled&&await act({type:'use_item',slot:inventoryDetail.slot},$('item-use'),'Memakai…'))$('item-dialog').close()};
 $('feedback-close').onclick=hideRewardFeedback;
 $('reward-dialog').addEventListener('close',placeRewardFeedback);
 matchMedia('(min-width: 900px) and (min-height: 560px)').addEventListener('change',placeRewardFeedback);
@@ -2076,7 +2096,7 @@ function requestRoll(){
  if(!me||state.phase!=='pre_roll'||state.currentId!==me.id||me.winner||me.forfeited||busy||r?.running||sharedMotionLocked()||document.querySelector('dialog[open]')||$('roll').disabled)return false;
  closeRoomDrawers();
  const pending=startRollAnticipation();
- return act({type:'roll'},null).finally(()=>{if(rollAnticipation===pending){stopRollAnticipation(pending);refreshMotionControls()}});
+ return act({type:'roll'},null).then(ok=>{if(rollAnticipation===pending&&(!ok||!(state?.rollNumber>=pending.nextRoll)&&!boardCache.get($('game-board'))?.running)){stopRollAnticipation(pending);refreshMotionControls()}return ok});
 }
 function handleRollShortcut(event){
  if(event.code!=='Space'||event.defaultPrevented||event.isComposing||event.ctrlKey||event.altKey||event.metaKey||event.shiftKey)return;

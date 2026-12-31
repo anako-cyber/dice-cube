@@ -41,6 +41,9 @@ with sync_playwright() as pw:
             assert p.evaluate("[...$('turn-opening-list').children].map(x=>x.dataset.playerId)")==ids
             assert p.evaluate("[...$('players').querySelectorAll('.seat-number')].map(x=>x.title)")==['Giliran ke-'+str(i) for i in range(1,7)]
             assert p.locator('#roll').is_disabled() and p.locator('#mobile-roll').is_disabled()
+            for button in ['#roll','#mobile-roll']:
+                assert p.locator(button).evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(69, 76, 87)'
+                assert p.locator(button).evaluate('e=>getComputedStyle(e).backgroundImage')=='none'
             assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
         # No duplicate/restart while another snapshot is delivered.
         a.evaluate("window.testOpeningNode=$('turn-opening-list').firstElementChild")
@@ -60,6 +63,14 @@ with sync_playwright() as pw:
         # Measure and use the first turn BEFORE encoding media.
         if mode=='join':
             wait(a,"!$('roll').disabled");assert g.locator('#roll').is_disabled();assert a.evaluate('state.deadline-Math.floor(serverNowMs()/1000)')>=28
+            for button in ['#roll','#mobile-roll']:
+                assert a.locator(button).is_enabled(),button
+                assert a.locator(button).evaluate("e=>getComputedStyle(e).backgroundColor!=='rgb(69, 76, 87)'||getComputedStyle(e).backgroundImage!=='none'"),button
+                assert g.locator(button).is_disabled() and g.locator(button).evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(69, 76, 87)'
+            if w==390:
+                for p in [a,g]:
+                    wait(p,"$('toast').classList.contains('hidden')")
+                a.screenshot(path=str(folder/'Dice-Cube-v12-roll-enabled.png'));g.screenshot(path=str(folder/'Dice-Cube-v12-roll-disabled.png'))
             (a.locator('#mobile-roll') if w<900 else a.locator('#roll')).click();wait(a,"state.rollNumber===1");wait(g,"state.rollNumber===1")
         if cdp:
             # Select compositor frames near 12fps, keeping real timing; this

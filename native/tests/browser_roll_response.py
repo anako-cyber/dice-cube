@@ -54,9 +54,9 @@ with sync_playwright() as pw:
         assert len(held)==1,(width,kind,len(held))
         assert pending['pending'] and pending['disabled'] and pending['aria']=='true',pending
         assert pending['rolls']==prior['rolls'] and pending['value']==prior['value'],(prior,pending)
-        assert pending['transform']==prior['transform'], ('shared dice must not lead before server',prior,pending)
+        assert (pending['transform']!=prior['transform']) if motion=='full' else (pending['transform']==prior['transform']), ('local-only anticipation',prior,pending)
         assert p.locator('#dice').evaluate("e=>e.classList.contains('roll-awaiting')"), pending
-        assert not p.locator('#roll').evaluate("el=>el.classList.contains('action-pending')"), 'old generic spinner displayed'
+        assert p.locator('#roll').evaluate("el=>el.classList.contains('action-pending')&&getComputedStyle(el).backgroundColor==='rgb(52, 78, 105)'"), 'distinct blue processing state'
         # All input methods share the same outstanding server action.
         p.evaluate("()=>{requestRoll();requestRoll();requestRoll()}")
         p.wait_for_timeout(100)
@@ -65,12 +65,13 @@ with sync_playwright() as pw:
         held.pop(0).fulfill(status=409,content_type='application/json',body='{"error":"QA reject"}')
         wait(p,"!rollAnticipation&&!busy&&!$('roll').disabled")
         rejected=show(p)
-        assert rejected['value']==prior['value'] and rejected['rolls']==prior['rolls'] and rejected['aria'] is None,rejected
+        assert rejected['value']==prior['value'] and rejected['rolls']==prior['rolls'] and rejected['aria'] is None and rejected['transform']==prior['transform'],rejected
         click();wait(p,"!!rollAnticipation");p.wait_for_timeout(180)
         assert len(held)==1
         # Slow network simulation -- no fake dice result during the wait.
         p.wait_for_timeout(800);slow=show(p)
         assert slow['pending'] and 'server' in slow['label'] and slow['rolls']==prior['rolls'],slow
+        assert p.locator('#roll').evaluate("e=>e.classList.contains('action-slow')")
         held.pop(0).continue_()
         wait(p,f"state.rollNumber>{prior['rolls']}",10000)
         wait(p,"!rollAnticipation&&!busy&&!sharedMotionLocked()&&!boardCache.get($('game-board'))?.running",15000)
@@ -85,6 +86,6 @@ with sync_playwright() as pw:
         assert 'pilih hadiah' in cue['label'] and 'Bot' in cue['label'],cue
         if width<900:assert 'pilih hadiah' in cue['title'],cue
         assert not errors,errors
-        print(f'PASS {width}px {kind} ({motion}): immediate press before server, no early die, rejected action recovers, one roll, server face, reward waiting cue',flush=True)
+        print(f'PASS {width}px {kind} ({motion}): immediate press before server, local-only early movement, rejected action recovers, one roll, server face, reward waiting cue',flush=True)
         p.close()
     browser.close()

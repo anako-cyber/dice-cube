@@ -435,6 +435,7 @@ pub struct Movement {
 }
 // Server epoch schedule is shared by all viewers; it contains no secret or RNG.
 const MOTION_LEAD_MS: u64 = 280;
+const ROLL_LEAD_MS: u64 = 150;
 const EFFECT_NOTICE_MS: u64 = 1250;
 const MOVEMENT_SETTLE_MS: u64 = 340;
 const CHAIN_LANDING_PAUSE_MS: u64 = 750;
@@ -931,7 +932,7 @@ impl Room {
         };
         let start_at_ms = self
             .motion_until_ms
-            .max(now_ms().saturating_add(MOTION_LEAD_MS));
+            .max(now_ms().saturating_add(if new_roll { ROLL_LEAD_MS } else { MOTION_LEAD_MS }));
         let mut settle = if movement.is_some() {
             MOVEMENT_SETTLE_MS
         } else {
@@ -2298,7 +2299,7 @@ mod tests {
             .find(|f| f.roll_number == 1 && f.motion.is_some())
             .unwrap();
         let dice = first.motion.unwrap();
-        assert!(dice.start_at_ms >= start + MOTION_LEAD_MS);
+        assert!(dice.start_at_ms >= start + ROLL_LEAD_MS);
         assert_eq!(dice.duration_ms, 1120);
         let movement = frames
             .iter()

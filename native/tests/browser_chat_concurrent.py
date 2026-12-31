@@ -24,9 +24,10 @@ with sync_playwright() as pw:
         b.locator('#join-code').fill(a.evaluate('session.code'));b.locator('#join').click();wait(b,"state?.phase==='lobby'")
         b.locator('#ready').click();wait(a,"state.players.every(x=>x.ready||x.id===state.hostId)")
         a.locator('#start').click()
-        for p in [a,b]:wait(p,"state.phase==='pre_roll'&&realtime.ready")
+        for p in [a,b]:wait(p,"state.phase==='pre_roll'&&realtime.ready&&!openingActive()&&!sharedMotionLocked()")
         actor=next(p for p in [a,b] if p.evaluate('state.currentId===session.playerId'))
         observer=b if actor is a else a
+        wait(actor,"!$('roll').disabled&&!busy")
         held={}
         def capture(route):
             t=route.request.post_data_json['action']['type'];held[t]=route

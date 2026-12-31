@@ -8,6 +8,10 @@ def wait(p,expr,timeout=12000):
     p.wait_for_function("()=>Boolean("+expr+")",timeout=timeout,polling=25)
 def visible(p,selector):
     return p.locator(selector).is_visible()
+def verify_disabled_visuals(p):
+    controls=p.evaluate("""()=>[...document.querySelectorAll('button:disabled:not(#dice)')].filter(el=>{const r=el.getBoundingClientRect();return r.width&&r.height&&getComputedStyle(el).visibility==='visible'}).map(el=>({id:el.id||el.className,bg:getComputedStyle(el).backgroundColor,image:getComputedStyle(el).backgroundImage,shadow:getComputedStyle(el).boxShadow}))""")
+    assert controls, 'expected disabled controls'
+    assert all(c['bg']=='rgb(69, 76, 87)' and c['image']=='none' and c['shadow']=='none' for c in controls),controls
 def verify_pinned(p):
     dock=p.locator('.mobile-dock').bounding_box()
     assert dock and abs((dock['y']+dock['height'])-p.viewport_size['height'])<=2,dock
@@ -25,7 +29,7 @@ with sync_playwright() as pw:
     g.locator('#join-code').fill(a.evaluate('session.code'));g.locator('#join').click()
     wait(g,"state?.phase==='lobby'");wait(a,"state.players.length===6")
     for p in [a,g]:
-        verify_pinned(p)
+        verify_pinned(p);verify_disabled_visuals(p)
         for sel in ['#player-panel','#history-panel','.rank-panel','#chat-panel','#inventory-panel','.turn-panel','#mobile-roll','#mobile-inventory']:
             assert not visible(p,sel),sel
         assert visible(p,'#mobile-players') and visible(p,'#mobile-chat')
@@ -75,7 +79,7 @@ with sync_playwright() as pw:
         assert not visible(p,'#mobile-players') and not visible(p,'#start') and not visible(p,'#ready')
         assert p.evaluate("!['drawer-chat','drawer-inventory','drawer-players','drawer-history'].some(cls=>document.body.classList.contains(cls))")
         assert visible(p,'#player-panel')
-        verify_pinned(p)
+        verify_pinned(p);verify_disabled_visuals(p)
     a.screenshot(path=str(folder/'Dice-Cube-mobile-playing-after-lobby.png'))
     assert not errors,errors
     print('PASS real host/guest six seats, fixed dock, private player/chat/history drawers, chat across clients, Ready/Start, resize and match transition; mobile 320/390 + desktop 1440',flush=True)
