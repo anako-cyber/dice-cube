@@ -1169,10 +1169,19 @@ async function placeTrapCue(record,event,notice,duration){
  presentBoardItems(record,placement);
  const landed=cell.querySelector('.board-item.'+kind),real=landed?.querySelector('.board-item-symbol'),badge=landed?.querySelector('.board-item-badge');
  if(!real)return;
- landed.style.visibility='hidden';if(badge)badge.style.visibility='hidden';
+ landed.style.visibility='hidden';
  const b=real.getBoundingClientRect(),a=source.getBoundingClientRect(),bounds=record.fx.getBoundingClientRect(),travelOpacity=Number.parseFloat(getComputedStyle(real).opacity)||.55;
- const fly=E('span','trap-placement-flight',kind==='bomb'?'💣':'🧊');fly.dataset.item=cue.item;fly.dataset.unarmed='true';fly.setAttribute('aria-hidden','true');const flightLayer=foregroundCueFlight(record,fly);
- const f=fly.getBoundingClientRect(),ax=a.left+a.width/2-bounds.left,ay=a.top+a.height/2-bounds.top,bx=b.left+b.width/2-bounds.left,by=b.top+b.height/2-bounds.top;
+ const fly=E('span','trap-placement-flight'),flyingGlyph=E('span','trap-flight-glyph',kind==='bomb'?'💣':'🧊');flyingGlyph.style.opacity=String(travelOpacity);fly.append(flyingGlyph);fly.dataset.item=cue.item;fly.dataset.unarmed='true';fly.setAttribute('aria-hidden','true');const flightLayer=foregroundCueFlight(record,fly);
+ const f=fly.getBoundingClientRect();
+ // Carry a copy of the real counter at the exact same relative location
+ // and scale as the map glyph. It is part of the single flying object.
+ if(badge){
+  const nr=badge.getBoundingClientRect(),ratioX=f.width/Math.max(1,b.width),ratioY=f.height/Math.max(1,b.height);
+  const flyingBadge=badge.cloneNode(true);flyingBadge.classList.add('trap-flight-counter');
+  Object.assign(flyingBadge.style,{position:'absolute',left:(nr.left-b.left)*ratioX+'px',top:(nr.top-b.top)*ratioY+'px',width:nr.width*ratioX+'px',height:nr.height*ratioY+'px',fontSize:parseFloat(getComputedStyle(badge).fontSize)*ratioY+'px',borderWidth:parseFloat(getComputedStyle(badge).borderWidth)*ratioY+'px',padding:'0',minWidth:'0',margin:'0',right:'auto',bottom:'auto',boxSizing:'border-box'});
+  fly.append(flyingBadge);
+ }
+ const ax=a.left+a.width/2-bounds.left,ay=a.top+a.height/2-bounds.top,bx=b.left+b.width/2-bounds.left,by=b.top+b.height/2-bounds.top;
  const tr=(x,y,kx,ky)=>'translate3d('+x+'px,'+y+'px,0) translate(-50%,-50%) scale('+kx+','+ky+')',k0x=a.width/Math.max(1,f.width),k0y=a.height/Math.max(1,f.height),k1x=b.width/Math.max(1,f.width),k1y=b.height/Math.max(1,f.height),flight=Math.min(430,duration*.52);
  const arriveAt=Math.round(flight*.44),arriveFraction=arriveAt/flight,wx=ax+(bx-ax)*.46,wy=ay+(by-ay)*.46-3,started=performance.now();
  source.classList.add('cue-icon-launched');
@@ -1189,10 +1198,16 @@ async function placeTrapCue(record,event,notice,duration){
   landed.style.removeProperty('visibility');landed.dataset.trapHandoff='true';
   try{
    if(remaining>0&&fly.getAnimations().length){
-    const motion=animateOnce(record,real,[{transform:'translate3d('+dx+'px,'+dy+'px,0)',opacity:travelOpacity},{transform:'translate3d(0,0,0)',opacity:travelOpacity}],{duration:remaining,easing:'linear',fill:'both'},null);
+    const motion=animateOnce(record,landed,[{transform:'translate3d('+dx+'px,'+dy+'px,0)'},{transform:'translate3d(0,0,0)'}],{duration:remaining,easing:'linear',fill:'both'},null);
     const startRect=real.getBoundingClientRect();
     landed.dataset.handoffCenterError=String(Math.hypot(from.left+from.width/2-startRect.left-startRect.width/2,from.top+from.height/2-startRect.top-startRect.height/2));
     landed.dataset.handoffSizeError=String(Math.max(Math.abs(from.width-startRect.width),Math.abs(from.height-startRect.height)));
+    if(badge){
+     const num=badge.getBoundingClientRect();
+     landed.dataset.handoffBadgeOffset=JSON.stringify([num.left-startRect.left,num.top-startRect.top]);
+     const clone=fly.querySelector('.trap-flight-counter')?.getBoundingClientRect();
+     if(clone)landed.dataset.handoffBadgeError=String(Math.hypot(clone.left+clone.width/2-num.left-num.width/2,clone.top+clone.height/2-num.top-num.height/2));
+    }
     fly.style.visibility='hidden';
     // The tiny trap motif rides the real descending glyph and finishes at
     // its landing, rather than a second pulse growing behind the pawn.
@@ -1202,7 +1217,7 @@ async function placeTrapCue(record,event,notice,duration){
  };
  try{
   await Promise.all([animateOnce(record,source,[{opacity:1},{opacity:0,offset:.12},{opacity:0}],{duration:flight},timing),
-   animateOnce(record,fly,[{transform:tr(ax,ay,k0x,k0y),opacity:0},{transform:tr(ax,ay,k0x,k0y),opacity:travelOpacity,offset:.12},{transform:tr(wx,wy,k1x,k1y),opacity:travelOpacity,offset:arriveFraction},{transform:tr(bx,by,k1x,k1y),opacity:travelOpacity}],{duration:flight,easing:'linear',fill:'both'},timing),
+   animateOnce(record,fly,[{transform:tr(ax,ay,k0x,k0y),opacity:0},{transform:tr(ax,ay,k0x,k0y),opacity:1,offset:.12},{transform:tr(wx,wy,k1x,k1y),opacity:1,offset:arriveFraction},{transform:tr(bx,by,k1x,k1y),opacity:1}],{duration:flight,easing:'linear',fill:'both'},timing),
    handoff()]);
   if(generation!==record.generation)return;
   // No second post-landing accent: the real trap is already at final size.

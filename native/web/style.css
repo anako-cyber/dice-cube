@@ -1377,3 +1377,8 @@ body[data-motion-mode="full"] .effect-attachment[data-item="gravity"].visual-fad
 /* Match the reference counter silhouette and upper-right placement, while
    keeping the smaller number clear of the body of either trap. */
 #game-board .cell-dynamic>.board-item[data-armed] .board-item-badge{top:-.44em;bottom:auto;right:-.43em}
+
+/* A trap's counter uses the very same moving coordinate space as the glyph.
+   Foreground clone and live map node hand off together, never separately. */
+.trap-placement-flight .trap-flight-counter{display:inline-flex;align-items:center;justify-content:center;background:#333944;border:1px solid #d2d2d2;color:#ecedef;border-radius:100px;font-weight:900;line-height:1.04;pointer-events:none}
+.trap-placement-flight .trap-flight-glyph{display:block;line-height:1}
