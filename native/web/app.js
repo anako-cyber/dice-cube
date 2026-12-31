@@ -1217,6 +1217,14 @@ async function placeTrapCue(record,event,notice,duration){
   if(handoffTiming){if(!await waitForSharedMotion(handoffTiming,record,generation))return}
   else await new Promise(resolve=>setTimeout(resolve,arriveAt));
   if(generation!==record.generation)return;
+  // Match the previous placement's intended full-size waypoint. The
+  // server deadline can precede the browser's painted frame by 16 ms.
+  const flightAnim=fly.getAnimations()[0];
+  while(flightAnim&&Number(flightAnim.currentTime??0)<arriveAt&&generation===record.generation&&!document.hidden){
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+   if(flightAnim.playState==='finished'||flightAnim.playState==='idle')break;
+  }
+  if(generation!==record.generation)return;
   // Sample the *actual composited* foreground position. A slow frame can
   // move the clone beyond the ideal halfway waypoint, so use its real
   // screen coordinate rather than restarting from a stale calculated point.
