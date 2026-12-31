@@ -546,7 +546,10 @@ function clusteredPoint(record,id,pos){
  const base=posPoint(pos);const others=Array.from(record.visual).filter(([key,p])=>p===pos&&record.tokens.has(key)&&roomMember(record.players.find(x=>x.id===key))).map(([key])=>key).sort();
  if(others.length<=1)return{point:base,scale:1};
  const i=others.indexOf(id),cols=others.length>3?3:others.length,rows=Math.ceil(others.length/cols),row=Math.floor(i/cols),col=i%cols;
- return{point:{x:base.x+(col-(cols-1)/2)*30,y:base.y+(row-(rows-1)/2)*30},scale:others.length>3?.55:.69}
+ // Four to six pawns sharing a mined tile keep a narrow center gap
+ // so the enlarged centered mine is still recognizable without covering faces.
+ const rowGap=rows>1&&record.layer.parentElement?.id==='game-board'&&record.presentedItems?.bombs?.[pos]?48:30;
+ return{point:{x:base.x+(col-(cols-1)/2)*30,y:base.y+(row-(rows-1)/2)*rowGap},scale:others.length>3?.55:.69}
 }
 // Place name plates within the board, preferring directly under each pawn.
 // Avoid every pawn and already-placed plate, including a six-player cluster.
@@ -1230,7 +1233,9 @@ function presentEffectState(record,visual){
 }
 function presentBoardItems(record,items){
  if(!items)return;const key=JSON.stringify([items.boxes,items.bombs,items.freezeTraps]);
- if(record.itemKey===key)return;record.itemKey=key;record.presentedItems=items;renderBoardItems(record.cells,items,true);
+ if(record.itemKey===key)return;const prior=record.presentedItems;record.itemKey=key;record.presentedItems=items;renderBoardItems(record.cells,items,true);
+ // Relayout only a genuinely changed bomb occupancy in a crowded cell.
+ if(record.layer.parentElement?.id==='game-board'&&[...new Set([...Object.keys(prior?.bombs||{}),...Object.keys(items.bombs||{})])].some(pos=>!!prior?.bombs?.[pos]!==!!items.bombs?.[pos]&&[...record.visual.values()].filter(p=>p===Number(pos)).length>=4))positionAll(record);
 }
 function armDeparture(record,event){
  // Show only the trap at the owner's departure tile, not future chain results.
