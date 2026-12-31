@@ -1298,3 +1298,7 @@ body.in-room #start-tokens{padding-inline:8px}
 body.in-room .motion-notice.reward-use-private{max-width:min(74%,190px);gap:5px;z-index:10}
 .reward-map-label{display:grid;gap:2px;min-width:0}
 .reward-map-label small{font-size:clamp(8px,.85vw,10px);color:#e6c58f;line-height:1.1}
+
+/* Reserve a newly acquired private status's real slot until the second glyph lands. */
+.pawn-effect-badge.reward-receipt-badge-pending{visibility:hidden!important}
+.reward-receipt-flight.reward-use-badge-flight{pointer-events:none}

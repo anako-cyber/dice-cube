@@ -8,3 +8,10 @@ V14 stays production until the user reviews and approves the new preview.
 - In reduced-motion mode immediate effects use the existing static canonical notification; deferred receipts display their private label without the flying icon.
 - Observers receive no private receipt or gift morph animation, and see the same public map effect/movement and server-authoritative result. Keep remains sealed; Discard and known Inventory Use are unchanged.
 - Tests check the owner-only receipt geometry and morph, shared cue and final position, private queued item label, consecutive boxes, bounds on small and large screens, reduced motion, and existing real acknowledgement privacy.
+
+## Complete gift landings (follow-up)
+
+- Double Dice queued after a roll, Reverse Dice and Heavy Dice now continue from the private map notice into the measured existing badge slot. A newly acquired owner's badge reserves its layout invisibly until the glyph lands, then becomes visible in the correct pending/active style. Existing badges remain visible; if the compact status strip is full the private glyph lands on its +N group instead.
+- The Double Dice pre-first-roll activation is a canonical shared notice despite its different event text; the owner receipt connects to that real notice and continues to the bright active badge at the original server timing.
+- The private second flight cannot modify effect counters, player turns, server motion schedules or observer presentation. Reduced-motion or interrupted transitions immediately preserve the actual badge and remove temporary visuals.
+- The dedicated full-gift browser suite records 20 separate representative owner-visible outcomes (all 16 power-ups plus Freeze Self/Trap, Shield Trap protection variants, Double Dice before/after roll and Break Ladders variants), with the existing motion and effect assertions. The Mystery Box acquisition-only scene stays covered by the old power-up and gift suites.

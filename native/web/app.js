@@ -260,6 +260,10 @@ function updatePawnEffects(strip,player,global=0){
  for(const old of [...strip.children])if(!desired.has(old.dataset.effect))fadeRemove(old);
  for(const e of shown){let chip=[...strip.children].find(x=>x.dataset.effect===e.id);if(!chip){chip=effectBadge(e);chip.classList.add('pawn-effect-changed');strip.append(chip)}
   chip.classList.remove('visual-fading','badge-fracture','badge-thaw','badge-tumble','badge-expire-friendly-fire','badge-expire-anchor','badge-expire-lucky-charm');chip.querySelector('.freeze-melt-art')?.remove();chip.removeAttribute('aria-hidden');chip.dataset.pending=String(!!e.pending);chip.dataset.remaining=String(e.count);chip.title=effectDescription(e);chip.setAttribute('aria-label',chip.title);chip.querySelector('.pawn-effect-count').textContent=String(e.count);
+  // Only an owner's newly acquired delayed badge reserves its visual slot.
+  // Existing statuses and the ordinary observer rendering are unaffected.
+  const receipt=ownerRewardFlight;
+  if(receipt?.maskBadge&&receipt.playerId===player?.id&&receipt.badgeItem===e.id&&!receipt.badgeLanded){chip.classList.add('reward-receipt-badge-pending');receipt.hiddenBadges.add(chip)}
  }
  if(effects.length>3){const rest=ranked.slice(2);let more=strip.querySelector('[data-effect="more"]');if(!more){more=E('span','pawn-effect-more');more.dataset.effect='more';strip.append(more)}more.classList.remove('visual-fading');more.removeAttribute('aria-hidden');more.textContent='+'+rest.length;more.title=rest.map(effectDescription).join(' | ');more.setAttribute('aria-label',more.title)}
  strip.classList.remove('hidden'); // Empty overlay has no size and remaining nodes may fade out.
@@ -1958,7 +1962,7 @@ function cancelRewardReceiptTransition(){
 // The owner's single gift glyph morphs into the actual item after its ACK.
 // An immediate item lands in the original shared notice's reserved icon slot;
 // a queued item lands in a private, actor-anchored receipt, never an active cue.
-let ownerRewardFlight=null;
+var ownerRewardFlight=null;
 function connectRewardUseToNotice(event,notice){
  const flight=ownerRewardFlight;if(!flight)return;
  if(flight.privateNotice){flight.cleanup();return} // no two balloons overlap
@@ -1976,7 +1980,7 @@ function showRewardUseReveal(receipt,gate,next=null,source=null,fontSize=null){
  if(!info||!record?.layer||!playerId||document.hidden||selectedTab!=='play')return 0;
  ownerRewardFlight?.cleanup();
  const fresh=(next?.recentFrames||[]).filter(f=>f.seq>record.lastSeq);
- const frame=fresh.find(f=>{const e=noticeEvent(record,f);return e?.itemUse&&e.playerId===playerId&&e.notice[1]===info[1]&&f.motion});
+ const frame=fresh.find(f=>{const e=noticeEvent(record,f);const use=e?.itemUse||(f.effectCue?.item===receipt.item&&f.effectCue?.origin==='notice');return use&&e?.playerId===playerId&&e.notice[1]===info[1]&&f.motion});
  const shared=frame?noticeEvent(record,frame):null;
  // Reduced motion keeps the same single canonical notice for immediate items.
  if(shared&&gameMotionReduced())return 0;
@@ -1996,19 +2000,42 @@ function showRewardUseReveal(receipt,gate,next=null,source=null,fontSize=null){
  // Late frames use the ordinary authoritative notice immediately. The target
  // is never delayed just to make room for a local flourish.
  if(shared&&(!source||ms<145||ms>600))return 0;
- const prev=gate.cleanup,flight={seq:shared?.seq,playerId,tx,ty,privateNotice:shared?null:balloon,linked:null,arrived:false};
- let fly=null,animations=[],arriveTimer=null,hideTimer=null;
+ const before=state?.players.find(p=>p.id===playerId),after=next?.players.find(p=>p.id===playerId);
+ const delayedBadge=!shared&&['double-dice','reverse-dice','heavy-dice'].includes(receipt.item)&&activeEffects(after,next?.friendlyFire||0).some(e=>e.id===receipt.item);
+ const maskBadge=!!(delayedBadge&&source&&!gameMotionReduced()&&!activeEffects(before,state?.friendlyFire||0).some(e=>e.id===receipt.item));
+ const prev=gate.cleanup,flight={seq:shared?.seq,playerId,tx,ty,privateNotice:shared?null:balloon,linked:null,arrived:false,badgeItem:delayedBadge?receipt.item:null,maskBadge,badgeLanded:false,hiddenBadges:new Set()};
+ let fly=null,badgeFly=null,animations=[],arriveTimer=null,hideTimer=null,badgeTimer=null,badgeEndTimer=null;
+ const unmaskBadge=()=>{flight.badgeLanded=true;for(const badge of flight.hiddenBadges)badge.classList.remove('reward-receipt-badge-pending');flight.hiddenBadges.clear()};
  const cleanup=()=>{
-  clearTimeout(arriveTimer);clearTimeout(hideTimer);
+  clearTimeout(arriveTimer);clearTimeout(hideTimer);clearTimeout(badgeTimer);clearTimeout(badgeEndTimer);
   for(const a of animations)try{a.cancel()}catch{}
-  fly?.remove();balloon.remove();flight.linked?.classList.remove('reward-receipt-icon-pending');
+  fly?.remove();badgeFly?.remove();balloon.remove();flight.linked?.classList.remove('reward-receipt-icon-pending');unmaskBadge();
   if(ownerRewardFlight===flight)ownerRewardFlight=null;
  };
  flight.cleanup=cleanup;ownerRewardFlight=flight;gate.cleanup=()=>{cleanup();prev?.()};
  if(!shared){balloon.dataset.item=receipt.item;balloon.setAttribute('role','status');balloon.style.visibility='visible';}
+ // The private queued notice has no public transfer event yet. Continue its
+ // one glyph into the actual badge slot (or the +N group, if crowded) after
+ // a brief readable beat. The server count and due turn never change here.
+ const landPrivateBadge=()=>{
+  if(ownerRewardFlight!==flight||!balloon.isConnected)return;
+  const avatar=cueTarget(record,playerId),badge=avatar?.querySelector('.pawn-effect-badge[data-effect="'+receipt.item+'"]:not(.visual-fading)'),more=avatar?.querySelector('.pawn-effect-more:not(.visual-fading)');
+  const dest=badge?.querySelector('.pawn-effect-icon')||more;
+  if(!dest||gameMotionReduced()||document.hidden){unmaskBadge();return}
+  const a=target.getBoundingClientRect(),b=dest.getBoundingClientRect();
+  if(!a.width||!b.width){unmaskBadge();return}
+  badgeFly=E('span','reward-receipt-flight reward-use-badge-flight',info[0]);badgeFly.dataset.item=receipt.item;badgeFly.dataset.destination=badge?'badge':'more';badgeFly.setAttribute('aria-hidden','true');
+  const sx=a.left+a.width/2,sy=a.top+a.height/2,dx=b.left+b.width/2-sx,dy=b.top+b.height/2-sy;
+  Object.assign(badgeFly.style,{left:sx+'px',top:sy+'px',fontSize:getComputedStyle(target).fontSize});document.body.append(badgeFly);
+  const k=b.height/Math.max(1,badgeFly.getBoundingClientRect().height),tr=(x,y,scale)=>'translate(-50%,-50%) translate('+x+'px,'+y+'px) scale('+scale+')';
+  target.classList.add('reward-receipt-icon-pending');
+  animations.push(badgeFly.animate([{transform:tr(0,0,1)},{transform:tr(dx*.50,dy*.45-4,(1+k)/2),offset:.52},{transform:tr(dx,dy,k)}],{duration:310,easing:'ease-in-out',fill:'both'}));
+  badgeEndTimer=setTimeout(()=>{badgeFly?.remove();unmaskBadge();if(badge&&badge.isConnected)animations.push(badge.animate([{opacity:.6},{opacity:1}],{duration:110,easing:'ease-out'}));},310);
+ };
  const arrive=()=>{
   flight.arrived=true;fly?.remove();flight.linked?.classList.remove('reward-receipt-icon-pending');
   if(!shared)target.classList.remove('reward-receipt-icon-pending');
+  if(flight.badgeItem&&source&&!gameMotionReduced())badgeTimer=setTimeout(landPrivateBadge,260);
   // Public notice and its subsequent transfer use the original shared timing.
   if(shared&&ownerRewardFlight===flight)ownerRewardFlight=null;
  };

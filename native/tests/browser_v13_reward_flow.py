@@ -111,11 +111,13 @@ with sync_playwright() as pw:
             p.evaluate("""()=>{busy=false;state.pending={kind:'reward',playerId:session.playerId,number:1,remaining:0,source:'Board',item:null};renderReward();state.pending=null}""")
             assert p.locator('#reward-dialog').evaluate("e=>e.open")
             def decision():
-                p.evaluate("(outcome)=>beginRewardReceipt({outcome,item:outcome==='kept'?'sealed':'gravity',detail:'QA receipt',number:1,source:'Board'})",outcome)
+                # The 160 ms visual exit can finish between browser RPCs on
+                # a slow capture machine. Verify the original inert/no-click
+                # contract at creation in the same browser task.
+                assert p.evaluate("""outcome=>{beginRewardReceipt({outcome,item:outcome==='kept'?'sealed':'gravity',detail:'QA receipt',number:1,source:'Board'});const e=document.querySelector('.reward-exit-ghost');return !!e&&e.inert&&getComputedStyle(e).pointerEvents==='none'}""",outcome)
                 assert p.locator('#reward-dialog').evaluate("e=>!e.open")
                 assert p.locator('.reward-receipt-flight').count()==1
                 assert p.locator('.reward-receipt-flight').get_attribute('data-outcome')==outcome
-                assert p.locator('.reward-exit-ghost').evaluate("e=>e.inert&&getComputedStyle(e).pointerEvents==='none'")
                 if outcome=='used':
                     reveal=p.locator('.reward-use-reveal')
                     assert reveal.count()==1 and reveal.get_attribute('data-item')=='gravity'
@@ -135,18 +137,23 @@ with sync_playwright() as pw:
         # a future-turn effect is active. The next sealed box remains distinct.
         def deferred():
             p.evaluate("""()=>{busy=false;state.pending={kind:'reward',playerId:session.playerId,number:2,remaining:1,source:'Lucky',item:null};renderReward();
-            state.pending={kind:'reward',playerId:session.playerId,number:3,remaining:0,source:'Lucky',item:null};
-            beginRewardReceipt({outcome:'used',item:'double-dice',detail:'Double Dice · aktif pada giliran pribadi berikutnya',number:2,source:'Lucky',remaining:1})}""")
+            const n=structuredClone(state);n.pending={kind:'reward',playerId:session.playerId,number:3,remaining:0,source:'Lucky',item:null};
+            n.players.find(x=>x.id===session.playerId).extraNext=1;n.version++;
+            beginRewardReceipt({outcome:'used',item:'double-dice',detail:'Double Dice · aktif pada giliran pribadi berikutnya',number:2,source:'Lucky',remaining:1},n);applyState(n)}""")
             assert p.locator('.reward-use-private .motion-notice-title').inner_text()=='Double Dice'
             assert p.locator('.reward-use-private small').inner_text()=='Giliran berikutnya'
             assert not p.locator('#reward-dialog').evaluate('e=>e.open')
+            badge=p.locator('.motion-token[data-player-id="'+p.evaluate('qaId')+'"] .pawn-effect-badge[data-effect="double-dice"]')
+            assert badge.count()==1 and badge.get_attribute('data-pending')=='true'
+            assert badge.evaluate("e=>e.classList.contains('reward-receipt-badge-pending')&&!e.checkVisibility({checkVisibilityCSS:true})")
             wait(p,"!document.querySelector('.reward-use-reveal')&&!document.querySelector('.reward-use-private .motion-notice-icon').classList.contains('reward-receipt-icon-pending')")
-            p.wait_for_timeout(350)
-            assert p.locator('.reward-use-private').is_visible()
+            wait(p,"!!document.querySelector('.reward-use-badge-flight[data-item=double-dice][data-destination=badge]')")
+            wait(p,"!document.querySelector('.reward-use-badge-flight')&&!document.querySelector('.reward-receipt-badge-pending')")
+            assert badge.is_visible() and badge.get_attribute('data-remaining')=='1'
             if width==390:p.screenshot(path=str(out/'Dice-Cube-v15-use-double-dice-still.png'))
             wait(p,"!document.querySelector('.reward-use-reveal')&&!document.querySelector('.reward-use-private')&&!rewardReceiptTransition&&$('reward-dialog').open")
             assert p.locator('#reward-icon').inner_text()=='🎁'
-            p.evaluate("state.pending=null;renderReward()")
+            p.evaluate("()=>{const n=structuredClone(state);n.pending=null;n.players.find(x=>x.id===session.playerId).extraNext=0;n.version++;applyState(n)}")
         capture(p,'reward-used-deferred',deferred)
         # Reduced-motion keeps the textual receipt without a moving or fading
         # generic gift. No representation leaks before a confirmed receipt.

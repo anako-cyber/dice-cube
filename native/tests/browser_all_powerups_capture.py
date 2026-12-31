@@ -212,7 +212,9 @@ INIT_JS = """()=>{
    frames.push({seq:seq++,turn:n.turn,currentId:id,rollNumber:n.rollNumber,text,movement:move,motion,effectState:effects(),...(e.board?{boardItems:{boxes:n.boxes,bombs:n.bombs,freezeTraps:n.freezeTraps}}:{}),...(e.type==='notice'?{effectCue:{playerId:id,item:e.item,position,origin:e.origin}}:{})});
    at=Math.max(at,start+e.duration+(move?(e.settle??340):0));
   }
-  n.motionUntilMs=at;n.recentFrames=[...n.recentFrames,...frames].slice(-48);n.log=[...n.log,...frames.map(f=>f.text)].slice(-75);n.version+=frames.length+1;applyState(n);
+  n.motionUntilMs=at;n.recentFrames=[...n.recentFrames,...frames].slice(-48);n.log=[...n.log,...frames.map(f=>f.text)].slice(-75);n.version+=frames.length+1;
+  if(scene.receipt){n.pending=null;n.phase='pre_roll';beginRewardReceipt(scene.receipt,n)}
+  applyState(n);
  };
  window.qaSample=()=>{
   const r=boardCache.get($('game-board')),a=new Set(),board=$('game-board').getBoundingClientRect(),nodes=[...r.tokens.values()].map(t=>t.el),note=$('motion-notice');
