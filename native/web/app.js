@@ -572,7 +572,7 @@ function positionAll(record){
  layoutPawnNames(record,visible);syncStartTokens(record,record.running);
 }
 function snapMotion(record){record.visual=new Map(record.authoritative);positionAll(record)}
-function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();for(const pickup of record.layer.parentElement.querySelectorAll('.gift-pickup-ready'))pickup.classList.remove('gift-pickup-ready');for(const accent of record.layer.parentElement.querySelectorAll('.power-accent,.motion-power-trail'))accent.remove();for(const symbol of record.layer.parentElement?.querySelectorAll('.board-item-symbol[data-detonating]')||[]){symbol.textContent='💣';delete symbol.dataset.detonating}for(const a of [...record.layer.querySelectorAll('.effect-attachment,.effect-attachment-anchor'),...$('start-tokens').querySelectorAll('.effect-attachment,.effect-attachment-anchor')])a.remove();record.presentedEffects=null;if(record.layer.parentElement?.id==='game-board')hideMapNotice();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
+function cancelMotion(record,snap){stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();for(const pickup of record.layer.parentElement.querySelectorAll('.gift-pickup-ready'))pickup.classList.remove('gift-pickup-ready');for(const accent of record.layer.parentElement.querySelectorAll('.power-accent,.motion-power-trail'))accent.remove();for(const icon of [...record.layer.querySelectorAll('.badge-icon-animating'),...$('start-tokens').querySelectorAll('.badge-icon-animating')])icon.classList.remove('badge-icon-animating');for(const symbol of record.layer.parentElement?.querySelectorAll('.board-item-symbol[data-detonating]')||[]){symbol.textContent='💣';delete symbol.dataset.detonating}for(const a of [...record.layer.querySelectorAll('.effect-attachment,.effect-attachment-anchor'),...$('start-tokens').querySelectorAll('.effect-attachment,.effect-attachment-anchor')])a.remove();record.presentedEffects=null;if(record.layer.parentElement?.id==='game-board')hideMapNotice();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
 function animateOnce(record,element,keyframes,options,timing=null){
  if(!element.animate||gameMotionReduced()||document.hidden)return Promise.resolve();
  const elapsed=motionElapsed(timing);if(elapsed>=options.duration)return Promise.resolve();
@@ -930,7 +930,7 @@ const POWER_ACCENTS={
  'cleanse':['#dcf7ff','M12 2L14 9L21 12L14 15L12 22L10 15L3 12L10 9Z M3 4L6 7M18 17L21 20','cleanse']
 };
 function accentFrames(kind){
- const transform=(x=0,y=0,k=1,r=0)=>'translate(-50%,-50%) translate('+x+'px,'+y+'px) rotate('+r+'deg) scale('+k+')';
+ const transform=(x=0,y=0,k=1,r=0)=>'translate(-50%,-50%) translate('+Math.max(-4,Math.min(4,x))+'px,'+Math.max(-4,Math.min(4,y))+'px) rotate('+r+'deg) scale('+Math.min(1.08,k)+')';
  const frames=(a,b,c)=>[{opacity:0,transform:transform(...a)},{opacity:.95,transform:transform(...b),offset:.38},{opacity:0,transform:transform(...c)}];
  switch(kind){
   case 'ember':return frames([0,4,.55,-8],[0,-2,1,8],[1,-10,.6,15]);
@@ -951,12 +951,32 @@ function accentFrames(kind){
   default:return frames([0,-3,.65,0],[0,0,1,0],[0,0,1.05,0]);
  }
 }
-function powerAccent(record,cue,target,duration,timing){
+function powerAccent(record,cue,target,duration,timing,iconHost=null){
  const spec=POWER_ACCENTS[cue?.item];if(!spec||!target||gameMotionReduced()||document.hidden)return Promise.resolve();
- const [color,path,kind]=spec,svg=svgEl('svg',{class:'power-accent',viewBox:'0 0 24 24','aria-hidden':'true'});
+ const [color,path,kind]=spec,svg=svgEl('svg',{class:'power-accent'+(iconHost?' in-badge effect-attachment':''),viewBox:'0 0 24 24','aria-hidden':'true'});
  svg.dataset.item=cue.item;svg.dataset.kind=kind;
- svg.append(svgEl('path',{d:path,stroke:color,'stroke-width':1.7,fill:'none','stroke-linecap':'round','stroke-linejoin':'round'}));target.append(svg);
+ svg.append(svgEl('path',{d:path,stroke:color,'stroke-width':1.7,fill:'none','stroke-linecap':'round','stroke-linejoin':'round'}));
+ if(iconHost){
+  iconHost.classList.add('badge-icon-animating');iconHost.append(svg);
+  // Preserve the original badge box, count and glyph slot. A shape-specific
+  // mini animation stays within that slot instead of growing above the pawn.
+  const bounded=[{opacity:1,transform:'translate(-50%,-50%) scale(.94)'},{opacity:1,transform:'translate(-50%,-50%) scale(1)',offset:.22},{opacity:1,transform:'translate(-50%,-50%) scale(1)',offset:.74},{opacity:0,transform:'translate(-50%,-50%) scale(.92)'}];
+  return animateOnce(record,svg,bounded,{duration:Math.min(390,duration),easing:'ease-out'},timing).finally(()=>{svg.remove();iconHost.classList.remove('badge-icon-animating')});
+ }
+ target.append(svg);
  return animateOnce(record,svg,accentFrames(kind),{duration:Math.min(390,duration),easing:'ease-out'},timing).finally(()=>svg.remove());
+}
+// Measure a durable status's future slot in an inert, invisible copy of the
+// actual strip. No live badge/counter is introduced before the impact.
+function futureEffectIconRect(target,cue,visual){
+ const old=target.querySelector('.pawn-effects'),p=visual?.players?.find(x=>x.id===cue.playerId);
+ if(!old||!p||!activeEffects(p,visual.friendlyFire||0).some(e=>e.id===cue.item))return null;
+ const measure=old.cloneNode(false);delete measure.dataset.key;measure.classList.add('effect-measure-strip');measure.setAttribute('aria-hidden','true');measure.style.visibility='hidden';measure.style.pointerEvents='none';
+ updatePawnEffects(measure,p,visual.friendlyFire||0);
+ const icon=measure.querySelector('.pawn-effect-badge[data-effect="'+cue.item+'"] .pawn-effect-icon');
+ if(!icon)return null;
+ for(const node of measure.querySelectorAll('[data-effect]')){node.removeAttribute('data-effect');node.classList.remove('pawn-effect-changed');node.style.animation='none'}
+ target.append(measure);const b=icon.getBoundingClientRect();measure.remove();return b.width&&b.height?b:null;
 }
 async function transferEffectCue(record,event,notice,duration){
  const cue=event.effectCue;if(!cue||cue.origin==='blocked'||cue.item==='land-mine'||gameMotionReduced()||document.hidden)return;
@@ -985,7 +1005,8 @@ async function transferEffectCue(record,event,notice,duration){
  // position jump, even when six avatars are clustered or at the START rail.
  const attached=E('span','effect-attachment-anchor',icon);attached.dataset.item=cue.item;attached.setAttribute('aria-hidden','true');target.append(attached);
  const fly=E('span','effect-transfer',icon);fly.dataset.item=cue.item;fly.dataset.origin=source===noticeIcon?'notice':'tile';fly.setAttribute('aria-hidden','true');record.fx.append(fly);
- const bounds=record.fx.getBoundingClientRect(),a=source.getBoundingClientRect(),b=attached.getBoundingClientRect(),f=fly.getBoundingClientRect();
+ const iconRect=futureEffectIconRect(target,cue,event.effectState);
+ const bounds=record.fx.getBoundingClientRect(),a=source.getBoundingClientRect(),b=iconRect||attached.getBoundingClientRect(),f=fly.getBoundingClientRect();
  const ax=a.left+a.width/2-bounds.left,ay=a.top+a.height/2-bounds.top,bx=b.left+b.width/2-bounds.left,by=b.top+b.height/2-bounds.top;
  const k0=Math.max(.35,a.height/Math.max(1,f.height)),k1=Math.max(.35,b.height/Math.max(1,f.height));
  const tr=(x,y,k)=>'translate3d('+x+'px,'+y+'px,0) translate(-50%,-50%) scale('+k+')';
@@ -1001,15 +1022,17 @@ async function transferEffectCue(record,event,notice,duration){
    {transform:tr(bx,by,k1),opacity:1}
   ],{duration:flight,easing:'linear',fill:'both'},flightTiming)]);
   if(generation!==record.generation){attached.remove();return}
-  attached.classList.replace('effect-attachment-anchor','effect-attachment');presentEffectState(record,event.effectState);
-  // No abrupt replacement by a differently-sized glow. The transferred icon
-  // hands off at its exact final position; the real durable effect gets the
-  // matching tiny accent without inventing any gameplay state.
+  presentEffectState(record,event.effectState);
   const remain=Math.max(120,(event.motion?.startAtMs??serverNowMs())+duration-serverNowMs());
   const lateTiming=event.motion?{...event.motion,startAtMs:event.motion.startAtMs+lead+flight}:null;
-  powerAccent(record,cue,target,Math.min(390,remain),lateTiming);
-  const durable=target.querySelector('.pawn-effect-badge[data-effect="'+cue.item+'"]');
-  setTimeout(()=>fadeRemove(attached),Math.max(80,Math.min(remain,durable?180:remain)-110));
+  const durable=target.querySelector('.pawn-effect-badge[data-effect="'+cue.item+'"] .pawn-effect-icon');
+  if(iconRect&&durable){
+   attached.remove();powerAccent(record,cue,target,Math.min(390,remain),lateTiming,durable);
+  }else{
+   attached.classList.replace('effect-attachment-anchor','effect-attachment');
+   powerAccent(record,cue,target,Math.min(390,remain),lateTiming);
+   setTimeout(()=>fadeRemove(attached),Math.max(80,Math.min(remain,durable?180:remain)-110));
+  }
  }finally{fly.remove()}
 }
 // Placement uses the real authoritative trap from the same turn's next
