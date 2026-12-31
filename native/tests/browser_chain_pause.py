@@ -1,4 +1,4 @@
-"""Browser proof of 750ms chained landing beats and synchronized mine impact (local public fixtures).
+"""Browser proof of 150ms direct portal contact, 750ms chained beats and synchronized mine impact (local public fixtures).
 Uses authoritative frame timings equivalent to the Rust chain unit test.
 Captures actual compositor frames with measured durations, NOT sped-up GIFs.
 """
@@ -13,7 +13,7 @@ window.chainSetup=(pos,items={})=>{motionPreference='reduced';syncMotionPreferen
 window.chainInject=(stages)=>{let n=structuredClone(state),r=boardCache.get($('game-board')),at=serverNowMs()+320,seq=r.lastSeq+1;
  const frames=stages.map(f=>{let motion={startAtMs:at,durationMs:f.d,settleMs:f.gap||0};at+=f.d+(f.gap||0);if(f.move)n.players[0].position=f.to;return{seq:seq++,turn:n.turn,currentId:chainActor,rollNumber:n.rollNumber,text:f.text,motion,...(f.move?{movement:{playerId:chainActor,from:f.from,to:f.to,source:f.move}}:{}),...(f.cue?{effectCue:{playerId:chainActor,item:f.cue,position:f.pos,origin:f.origin||'trap'}}:{}),...(f.board?{boardItems:f.board}:{})}});
  n.motionUntilMs=at;n.recentFrames=[...n.recentFrames,...frames].slice(-48);n.log=[...n.log,...frames.map(x=>x.text)].slice(-75);n.version+=frames.length+1;
- window.chainTrace=[];const bomb=r.cells[48]?.querySelector('.bomb .board-item-symbol')?.getBoundingClientRect();window.mineCenter=bomb?{x:bomb.left+bomb.width/2,y:bomb.top+bomb.height/2}:null;clearInterval(window.chainSample);window.chainSample=setInterval(()=>{const token=r.tokens.get(chainActor).el,box=token.getBoundingClientRect(),row={t:performance.now(),source:token.dataset.motionSource||'',pos:r.visual.get(chainActor),live:$('latest-log').querySelector('.latest-highlight')?.innerText||'',notice:!$('motion-notice').classList.contains('hidden'),noticeTitle:$('motion-notice').querySelector('.motion-notice-title')?.textContent||'',noticeIcon:$('motion-notice').querySelector('.motion-notice-icon')?.textContent||'',burst:!!document.querySelector('.mine-burst'),burstWidth:document.querySelector('.mine-burst-ring')?.getBoundingClientRect().width||0,detonatingGlyph:!!document.querySelector('.bomb .board-item-symbol[data-detonating=true]'),burstCenter:(()=>{const b=document.querySelector('.mine-burst')?.getBoundingClientRect();return b?{x:b.x,y:b.y}:null})(),tileWidth:r.cells[48]?.getBoundingClientRect().width||0,mineAttached:!!document.querySelector('.effect-attachment[data-item=land-mine],.effect-transfer[data-item=land-mine]'),x:box.x,y:box.y};chainTrace.push(row);},16);applyState(n);
+ window.chainTrace=[];const bomb=r.cells[48]?.querySelector('.bomb .board-item-symbol')?.getBoundingClientRect();window.mineCenter=bomb?{x:bomb.left+bomb.width/2,y:bomb.top+bomb.height/2}:null;clearInterval(window.chainSample);window.chainSample=setInterval(()=>{const token=r.tokens.get(chainActor).el,box=token.getBoundingClientRect(),row={t:performance.now(),source:token.dataset.motionSource||'',pos:r.visual.get(chainActor),live:$('latest-log').querySelector('.latest-highlight')?.innerText||'',notice:!$('motion-notice').classList.contains('hidden'),noticeTitle:$('motion-notice').querySelector('.motion-notice-title')?.textContent||'',portalFx:r.fx.querySelector('.motion-fx')?.textContent||'',noticeIcon:$('motion-notice').querySelector('.motion-notice-icon')?.textContent||'',burst:!!document.querySelector('.mine-burst'),burstWidth:document.querySelector('.mine-burst-ring')?.getBoundingClientRect().width||0,detonatingGlyph:!!document.querySelector('.bomb .board-item-symbol[data-detonating=true]'),burstCenter:(()=>{const b=document.querySelector('.mine-burst')?.getBoundingClientRect();return b?{x:b.x,y:b.y}:null})(),tileWidth:r.cells[48]?.getBoundingClientRect().width||0,mineAttached:!!document.querySelector('.effect-attachment[data-item=land-mine],.effect-transfer[data-item=land-mine]'),x:box.x,y:box.y};chainTrace.push(row);},16);applyState(n);
 };}"""
 def timing(trace,prior_source,tile,next_source=None,next_notice=False,minimum=660,maximum=1000):
     i=next(i for i,x in enumerate(trace) if x['source']==prior_source)
@@ -29,15 +29,21 @@ with sync_playwright() as pw:
  for width in map(int,os.environ.get('QA_WIDTHS','390,320,1440').split(',')):
   h=844 if width<900 else 900;p=b.new_page(viewport={'width':width,'height':h},has_touch=width<900);errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
   p.goto(base);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu');p.locator('#mode-powerups').click();p.locator('#max-players').select_option('2');p.locator('#bots').select_option('1');p.locator('#turn-order-select').select_option('join');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(init)
-  for key in os.environ.get('QA_SCENES','gravity-tangga,bom-tangga,shield').split(','):
-   if key=='gravity-tangga':
+  for key in os.environ.get('QA_SCENES','dice-ular,dice-tangga,gravity-tangga,bom-tangga,shield').split(','):
+   if key=='dice-ular':
+    p.evaluate("chainSetup(52)");stages=[dict(move='dice',from_=52,to=54,text='Ayu: 52 → 54 (dice)',d=720,gap=150),dict(move='Ular',from_=54,to=34,text='Ayu: 54 → 34 (Ular)',d=1280,gap=340)]
+    checks=[('dice',54,'Ular',False,85,235)]
+   elif key=='dice-tangga':
+    p.evaluate("chainSetup(36)");stages=[dict(move='dice',from_=36,to=38,text='Ayu: 36 → 38 (dice)',d=720,gap=150),dict(move='Tangga',from_=38,to=57,text='Ayu: 38 → 57 (Tangga)',d=1100,gap=340)]
+    checks=[('dice',38,'Tangga',False,85,235)]
+   elif key=='gravity-tangga':
     p.evaluate("chainSetup(45)");stages=[dict(move='Gravity',from_=45,to=23,text='Ayu: 45 → 23 (Gravity)',d=945,gap=750),dict(move='Tangga',from_=23,to=45,text='Ayu: 23 → 45 (Tangga)',d=1280,gap=340)]
     checks=[('Gravity',23,'Tangga',False)]
    elif key=='bom-tangga':
     p.evaluate("chainSetup(46,{bombs:{48:{armed:true,ownerId:other,remainingHits:1}}})");stages=[dict(move='dice',from_=46,to=48,text='Ayu: 46 → 48 (dice)',d=720,gap=180),dict(text='Land Mine meledak di petak 48',cue='land-mine',pos=48,d=0,board={'boxes':[],'bombs':{},'freezeTraps':{}}),dict(move='Land Mine',from_=48,to=38,text='Ayu: 48 → 38 (Land Mine)',d=1435,gap=750),dict(move='Tangga',from_=38,to=57,text='Ayu: 38 → 57 (Tangga)',d=1100,gap=340)]
     checks=[('dice',48,None,True,125,245),('Land Mine',38,'Tangga',False)]
    else:
-    p.evaluate("chainSetup(52)");p.evaluate("let n=structuredClone(state);n.players[0].shield=1;n.version++;applyState(n)");stages=[dict(move='dice',from_=52,to=54,text='Ayu: 52 → 54 (dice)',d=720,gap=750),dict(text='Shield Ayu memblokir ular',cue='shield',pos=54,origin='blocked',d=1250)];checks=[('dice',54,None,True)]
+    p.evaluate("chainSetup(52)");p.evaluate("let n=structuredClone(state);n.players[0].shield=1;n.version++;applyState(n)");stages=[dict(move='dice',from_=52,to=54,text='Ayu: 52 → 54 (dice)',d=720,gap=150),dict(text='Shield Ayu memblokir ular',cue='shield',pos=54,origin='blocked',d=1250)];checks=[('dice',54,None,True,85,235)]
    stages=[{('from' if k=='from_' else k):v for k,v in f.items()} for f in stages]
    capture=[];cdp=None
    if width==390:
@@ -50,6 +56,8 @@ with sync_playwright() as pw:
    p.evaluate('chainInject',stages);wait(p,"!boardCache.get($('game-board')).running&&!sharedMotionLocked()")
    trace=p.evaluate("()=>{clearInterval(chainSample);return chainTrace}")
    measured=[timing(trace,*c) for c in checks]
+   if key in ('dice-ular','dice-tangga'):
+    source='Ular' if key=='dice-ular' else 'Tangga'; first=next(x for x in trace if x['source']==source); assert first['portalFx'],first
    if key=='bom-tangga':
     assert not any(x['mineAttached'] for x in trace), 'Mine icon travelled or attached to pawn'
     assert any(x['notice'] and x['noticeTitle']=='Bom meledak' and x['noticeIcon']=='💥' for x in trace), 'Wrong mine contact notice'

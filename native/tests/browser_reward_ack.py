@@ -40,6 +40,7 @@ with sync_playwright() as pw:
     owner=next(page for page in pages if page.evaluate('state.pending?.playerId===session.playerId'))
     observer=next(page for page in pages if page is not owner)
     wait(owner,"!sharedMotionLocked()&&$('reward-dialog').open")
+    assert owner.evaluate("state.pending.item===null&&$('reward-icon').textContent==='🎁'")
     assert observer.evaluate("state.pending.item===null&&state.pending.source===null&&state.pending.number===null")
     held=[]
     def capture(route):

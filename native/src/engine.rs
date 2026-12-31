@@ -439,6 +439,7 @@ const ROLL_LEAD_MS: u64 = 150;
 const EFFECT_NOTICE_MS: u64 = 1250;
 const MOVEMENT_SETTLE_MS: u64 = 340;
 const CHAIN_LANDING_PAUSE_MS: u64 = 750;
+const DICE_PORTAL_CONTACT_MS: u64 = 150;
 const MINE_CONTACT_MS: u64 = 180;
 const MINE_CUE_MS: u64 = 0;
 const RAIL_HOP_MS: u64 = 250;
@@ -858,17 +859,25 @@ impl Room {
         // the atomic action's snapshot is published, including a swap pair.
         if !new_roll && self.motion_until_ms > now_ms() {
             let prior = self.recent_frames.iter().rev().find(|f| f.motion.is_some())
-                .filter(|f| f.turn == self.turn && f.movement.is_some())
-                .and_then(|f| f.motion);
-            if let Some(t) = prior {
-                // A live mine has a short silent contact beat, not a long portal
-                // anticipation. Never shorten an extended podium rail budget.
+                .filter(|f| f.turn == self.turn)
+                .and_then(|f| Some((f.motion?, f.movement.as_ref()?)));
+            if let Some((t, landing)) = prior {
+                // A routine roll landing directly on a snake/ladder should
+                // trigger it promptly. A power-up arriving there retains the
+                // longer readable chain beat. The start rail cannot be shortened.
+                let direct_dice_portal = landing.source == "dice" &&
+                    (movement.is_some_and(|m| m.player_id == landing.player_id && m.from == landing.to &&
+                        ["Ular", "Tangga"].contains(&m.source.as_str())) ||
+                     (fx && (text.contains("memblokir ular") || text.contains("memblokir tangga"))));
                 let end = t.start_at_ms.saturating_add(t.duration_ms);
-                let next_settle = if mine_hit {
-                    if t.settle_ms == MOVEMENT_SETTLE_MS && self.motion_until_ms == end.saturating_add(t.settle_ms) { MINE_CONTACT_MS } else { t.settle_ms }
+                let short_contact = mine_hit || direct_dice_portal;
+                let next_settle = if short_contact {
+                    if t.settle_ms == MOVEMENT_SETTLE_MS && self.motion_until_ms == end.saturating_add(t.settle_ms) {
+                        if mine_hit { MINE_CONTACT_MS } else { DICE_PORTAL_CONTACT_MS }
+                    } else { t.settle_ms }
                 } else { t.settle_ms.max(CHAIN_LANDING_PAUSE_MS) };
                 if next_settle != t.settle_ms {
-                    self.motion_until_ms = if mine_hit { end.saturating_add(next_settle) } else { self.motion_until_ms.max(end.saturating_add(next_settle)) };
+                    self.motion_until_ms = if short_contact { end.saturating_add(next_settle) } else { self.motion_until_ms.max(end.saturating_add(next_settle)) };
                     let turn = self.turn;
                     let extend = |frame: &mut Frame| {
                         if frame.turn == turn && frame.movement.is_some() {
@@ -2788,6 +2797,22 @@ mod tests {
         assert_eq!(r.players[j].freeze, 1);
     }
     #[test]
+    fn blind_reward_animation_payload_identical_for_distinct_items() {
+        let mut r=room(true,false); r.settings.tactical_inventory=true;
+        let i=r.current; let owner=r.players[i].id.clone(); let other=r.players[(i+1)%2].id.clone();
+        r.queue.push_back(Reward{player:i,item:"shield".into(),source:"Board".into(),number:1});
+        r.phase="resolving".into();r.resume_roll=false;r.process_queue();
+        let shield_owner=r.snapshot_for(&owner);let shield_other=r.snapshot_for(&other);
+        r.pending.as_mut().unwrap().item="gravity".into();
+        let gravity_owner=r.snapshot_for(&owner);let gravity_other=r.snapshot_for(&other);
+        for (a,b) in [(shield_owner,gravity_owner),(shield_other,gravity_other)] {
+            assert_eq!(a["pending"],b["pending"]);
+            assert_eq!(a["recentFrames"],b["recentFrames"]);
+            assert_eq!(a["log"],b["log"]);
+            assert!(a["pending"]["item"].is_null());
+        }
+    }
+    #[test]
     fn blind_reward_and_clear_all_inventory() {
         let mut r = room(true, false);
         r.settings.tactical_inventory = true;
@@ -3048,6 +3073,30 @@ mod tests {
             assert_eq!(teleport.settle_ms,CHAIN_LANDING_PAUSE_MS);
             assert_eq!(notice.start_at_ms-teleport.start_at_ms-teleport.duration_ms,CHAIN_LANDING_PAUSE_MS);
             assert_eq!(notice.duration_ms,EFFECT_NOTICE_MS);
+        }
+    }
+    #[test]
+    fn direct_dice_portal_has_short_contact_not_chain_pause() {
+        for tempo in [Tempo::Fast, Tempo::Normal, Tempo::Relaxed] {
+            for (from,landing,to,portal) in [(52,54,34,"Ular"),(36,38,57,"Tangga")] {
+                let mut r=room(false,false); r.settings.tempo=tempo; let i=r.current;
+                r.players[i].position=from; r.map.snakes.clear();r.map.ladders.clear();
+                if portal=="Ular"{r.map.snakes.insert(landing,to);}else{r.map.ladders.insert(landing,to);}
+                r.move_to(i,landing,"dice");
+                let moves:Vec<_>=r.recent_frames.iter().filter(|f|f.movement.is_some()).collect();
+                let a=moves[moves.len()-2].motion.unwrap();let b=moves[moves.len()-1].motion.unwrap();
+                assert_eq!(a.settle_ms,DICE_PORTAL_CONTACT_MS);
+                assert_eq!(b.start_at_ms,a.start_at_ms+a.duration_ms+DICE_PORTAL_CONTACT_MS);
+                assert_eq!(moves.last().unwrap().movement.as_ref().unwrap().source,portal);
+                assert_eq!(r.replay.iter().find(|f|f.seq==moves[moves.len()-2].seq).unwrap().motion.unwrap().settle_ms,DICE_PORTAL_CONTACT_MS);
+            }
+            let mut r=room(false,false);r.settings.tempo=tempo;let i=r.current;
+            r.players[i].position=52;r.players[i].shield=1;r.map.snakes.clear();r.map.ladders.clear();r.map.snakes.insert(54,34);
+            r.move_to(i,54,"dice");
+            let last=r.recent_frames.back().unwrap();let notice=last.motion.unwrap();
+            let roll=r.recent_frames.iter().rev().find(|f|f.movement.as_ref().is_some_and(|m|m.source=="dice")).unwrap().motion.unwrap();
+            assert_eq!(roll.settle_ms,DICE_PORTAL_CONTACT_MS);
+            assert_eq!(notice.start_at_ms,roll.start_at_ms+roll.duration_ms+DICE_PORTAL_CONTACT_MS);
         }
     }
     #[test]

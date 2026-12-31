@@ -54,8 +54,14 @@ def patch(i,**fields):
 
 def scene(key,item,title,desc,positions=(32,46,55,64,74,85),effects=None,
           board=None,events=(),checks=(),capture=None):
+    extra=[]
+    for e in events:
+        if e['type']=='notice' and e.get('origin')!='blocked' and not (e['item']=='land-mine' and e.get('origin')=='trap') and not (e['item']=='freeze' and 'kehilangan' in e.get('text','')):
+            extra.append('accent:'+e['item'])
+        if e['type']=='move' and e.get('source') in ('Gravity','Dash','Swap','Teleport','Friendly Fire'):
+            extra.append('trail:'+{'Gravity':'gravity','Dash':'dash','Swap':'swap-place','Teleport':'teleport','Friendly Fire':'friendly-fire'}[e['source']])
     return dict(key=key,item=item,title=title,description=desc,positions=list(positions),
-                effects=effects or {},board=board or {},events=list(events),checks=list(checks),
+                effects=effects or {},board=board or {},events=list(events),checks=list(dict.fromkeys([*checks,*extra])),
                 capture=capture)
 
 def mine(owner,armed=True,hits=1):
@@ -195,6 +201,8 @@ INIT_JS = """()=>{
   if(document.querySelector('.mine-burst'))a.add('burst:land-mine');
   for(const e of document.querySelectorAll('.effect-transfer'))a.add('transfer:'+e.dataset.item);
   for(const e of document.querySelectorAll('.effect-attachment'))a.add('attachment:'+e.dataset.item);
+  for(const e of document.querySelectorAll('.power-accent'))a.add('accent:'+e.dataset.item);
+  for(const e of document.querySelectorAll('.motion-power-trail'))a.add('trail:'+e.dataset.item);
   for(const e of document.querySelectorAll('.protection-impact'))a.add('impact:'+e.dataset.item);
   for(const e of document.querySelectorAll('.pawn-effect-badge.visual-fading'))a.add('fade:'+e.dataset.effect);
   for(const [i,id] of qaIds.entries()){
