@@ -885,14 +885,16 @@ function sharedNotice(text){
 function noticeEvent(record,frame){
  const notice=sharedNotice(frame.text);if(!notice)return null;
  const used=frame.text.lastIndexOf(' menggunakan '),actor=used>=0?record.players.find(p=>profileText(p)===frame.text.slice(0,used)):null;
- return {type:'fx',notice,motion:frame.motion,playerId:frame.effectCue?.playerId||actor?.id||frame.currentId,itemUse:used>=0&&Object.hasOwn(names,frame.text.slice(used+13)),minePosition:/^Land Mine meledak di petak (\d+)$/.exec(frame.text)?.[1]};
+ return {type:'fx',seq:frame.seq,notice,motion:frame.motion,playerId:frame.effectCue?.playerId||actor?.id||frame.currentId,itemUse:used>=0&&Object.hasOwn(names,frame.text.slice(used+13)),minePosition:/^Land Mine meledak di petak (\d+)$/.exec(frame.text)?.[1]};
 }
 function hideMapNotice(){clearTimeout(staticNoticeTimer);staticNoticeTimer=null;$('motion-notice').classList.add('hidden')}
-function paintMapNotice(record,event){
- clearTimeout(staticNoticeTimer);staticNoticeTimer=null;
- const notice=$('motion-notice'),[icon,title,detail]=event.notice;
- const copy=E('b','motion-notice-title',title);notice.replaceChildren(E('span','motion-notice-icon',icon),copy);
+function fillMapNotice(notice,event,subtitle=''){
+ const [icon,title,detail]=event.notice,copy=E('b','motion-notice-title',title);
+ if(subtitle){const label=E('span','reward-map-label');label.append(copy,E('small',null,subtitle));notice.replaceChildren(E('span','motion-notice-icon',icon),label)}
+ else notice.replaceChildren(E('span','motion-notice-icon',icon),copy);
  notice.title=detail;notice.setAttribute('aria-label',title+' · '+detail);notice.classList.toggle('notice-compact',event.effectCue?.origin==='blocked'||detail.includes('memblokir'));notice.classList.remove('hidden');
+}
+function positionMapNotice(record,event,notice){
  const board=record.layer.getBoundingClientRect(),shell=notice.parentElement.getBoundingClientRect();
  const position=Number(event.minePosition)||(record.visual.get(event.playerId)??0);
  const point=posPoint(position),w=notice.offsetWidth,h=notice.offsetHeight;
@@ -903,6 +905,12 @@ function paintMapNotice(record,event){
  const preferred=y-h-13;
  notice.style.left=Math.max(left,Math.min(right,x-w/2))+'px';
  notice.style.top=Math.max(top,Math.min(bottom,preferred>=top?preferred:y+13))+'px';
+ return notice;
+}
+function paintMapNotice(record,event){
+ clearTimeout(staticNoticeTimer);staticNoticeTimer=null;
+ const notice=$('motion-notice');fillMapNotice(notice,event);positionMapNotice(record,event,notice);
+ connectRewardUseToNotice(event,notice);
  return notice;
 }
 function showStaticNotice(record,event){
@@ -1340,18 +1348,18 @@ function liveHealthy(){
  return realtime.ready&&realtime.socket?.readyState===WebSocket.OPEN&&performance.now()-realtime.lastPacket<18000;
 }
 let pendingAction=null,pendingChat=null;
-function acknowledgeAction(p,receipt=null){
+function acknowledgeAction(p,receipt=null,next=null){
  if(!p||p.session!==session)return;
  p.confirmed=true;
  clearPendingChat(p);
- if(receipt&&!p.receiptShown){p.receiptShown=true;beginRewardReceipt(receipt)}
+ if(receipt&&!p.receiptShown){p.receiptShown=true;beginRewardReceipt(receipt,next)}
 }
 function applyLiveState(next){
  if(!next||next.code!==session?.code||!Number.isSafeInteger(next.version))return;
  if(pendingChat&&pendingChat.session===session&&next.ackChatId===pendingChat.id)acknowledgeAction(pendingChat);
  if(busy){
   if(pendingAction&&pendingAction.session===session&&next.ackActionId===pendingAction.id){
-   acknowledgeAction(pendingAction,next.ackRewardReceipt);applyState(next);return;
+   acknowledgeAction(pendingAction,next.ackRewardReceipt,next);applyState(next);return;
   }
   // Chat-only snapshots cannot invalidate or preempt a gameplay request.
   if(next.gameplayVersion!==undefined&&next.gameplayVersion===state?.gameplayVersion){applyState(next);return}
@@ -1464,7 +1472,7 @@ async function act(action,trigger=null,label='Proses…'){
   const r=await api('/api/action/'+active.code,'POST',{actionId:p.id,matchId:state.matchId,version:state.version,action},true);
   if(session!==active)return false;
   if(r.left){resetSession();toast(inviteCode?'Undangan room '+inviteCode+' siap dibuka':'Kembali ke Home');return true}
-  acknowledgeAction(p,r.rewardReceipt??r.state?.ackRewardReceipt);applyState(r.state);return true;
+  acknowledgeAction(p,r.rewardReceipt??r.state?.ackRewardReceipt,r.state);applyState(r.state);return true;
  }catch(e){if(p.confirmed&&session===active)return true;if(session===active){showActionError(e.message);if(e.status===401||e.status===404){resetSession();toast(e.message,true)}}return false}
  finally{if(pendingAction===p){pendingAction=null;busy=false;flushLiveState()}clear();if(session&&state){refreshMotionControls();syncInventoryDetail()}poll()}
 }
@@ -1947,40 +1955,91 @@ let rewardReceiptTransition=null;
 function cancelRewardReceiptTransition(){
  if(rewardReceiptTransition){clearTimeout(rewardReceiptTransition.showTimer);clearTimeout(rewardReceiptTransition.nextTimer);rewardReceiptTransition.cleanup?.();rewardReceiptTransition=null}
 }
-// A blind Use revealed by the private server receipt should be readable,
-// even when reduced motion removes the flying gift. This replaces the brief
-// private exit glyph, not the authoritative shared in-map power-up cue.
-function showRewardUseReveal(receipt,gate){
- const info=Object.hasOwn(names,receipt.item)?names[receipt.item]:null;
- if(!info||document.hidden)return 0;
- const card=E('span','reward-receipt-flight reward-use-reveal');
- card.dataset.outcome='used';card.dataset.item=receipt.item;card.setAttribute('role','status');
- const icon=E('span','reward-use-reveal-icon',info[0]);icon.setAttribute('aria-hidden','true');
- const label=E('span','reward-use-reveal-label');
+// The owner's single gift glyph morphs into the actual item after its ACK.
+// An immediate item lands in the original shared notice's reserved icon slot;
+// a queued item lands in a private, actor-anchored receipt, never an active cue.
+let ownerRewardFlight=null;
+function connectRewardUseToNotice(event,notice){
+ const flight=ownerRewardFlight;if(!flight)return;
+ if(flight.privateNotice){flight.cleanup();return} // no two balloons overlap
+ if(event.seq!==flight.seq||event.playerId!==flight.playerId)return;
+ if(flight.arrived)return;
+ const icon=notice.querySelector('.motion-notice-icon');if(!icon)return;
+ // If the viewport changed during the short flight, use the real notice now
+ // rather than masking it behind a misplaced animation.
+ const r=icon.getBoundingClientRect();
+ if(Math.abs(r.left+r.width/2-flight.tx)>8||Math.abs(r.top+r.height/2-flight.ty)>8){flight.cleanup();return}
+ icon.classList.add('reward-receipt-icon-pending');flight.linked=icon;
+}
+function showRewardUseReveal(receipt,gate,next=null,source=null,fontSize=null){
+ const info=Object.hasOwn(names,receipt.item)?names[receipt.item]:null,record=boardCache.get($('game-board')),playerId=session?.playerId;
+ if(!info||!record?.layer||!playerId||document.hidden||selectedTab!=='play')return 0;
+ ownerRewardFlight?.cleanup();
+ const fresh=(next?.recentFrames||[]).filter(f=>f.seq>record.lastSeq);
+ const frame=fresh.find(f=>{const e=noticeEvent(record,f);return e?.itemUse&&e.playerId===playerId&&e.notice[1]===info[1]&&f.motion});
+ const shared=frame?noticeEvent(record,frame):null;
+ // Reduced motion keeps the same single canonical notice for immediate items.
+ if(shared&&gameMotionReduced())return 0;
  const deferred=/giliran pribadi berikutnya/i.test(receipt.detail||'');
- label.append(E('small',null,deferred?'GILIRAN BERIKUTNYA':'HADIAH DIPAKAI'),E('strong',null,info[1]));
- card.append(icon,label);document.body.append(card);
- const ms=940,previousCleanup=gate.cleanup;
- let animation=null;
- if(!gameMotionReduced())animation=card.animate([
-  {opacity:0,transform:'translate(-50%,5px)'},{opacity:1,transform:'translate(-50%,0)',offset:.11},
-  {opacity:1,transform:'translate(-50%,0)',offset:.88},{opacity:0,transform:'translate(-50%,3px)'}
- ],{duration:ms,easing:'linear',fill:'both'});
- const clear=()=>{animation?.cancel();card.remove()};
- const timer=setTimeout(clear,ms);
- gate.cleanup=()=>{clearTimeout(timer);clear();previousCleanup?.()};
- return ms;
+ const event=shared||{playerId,notice:[info[0],info[1],receipt.detail||'Hadiah dipakai']};
+ const shell=$('motion-notice').parentElement,balloon=E('span','motion-notice reward-use-private');
+ // Shared geometry is measured using the exact existing notice shape, but
+ // the temporary node never paints or interferes with the public balloon.
+ if(shared)balloon.classList.remove('reward-use-private');
+ balloon.style.visibility='hidden';shell.append(balloon);
+ fillMapNotice(balloon,event,shared?'':deferred?'Giliran berikutnya':(['reverse-dice','heavy-dice'].includes(receipt.item)?'Roll mendatang':'Hadiah dipakai'));
+ positionMapNotice(record,event,balloon);
+ const target=balloon.querySelector('.motion-notice-icon'),b=target.getBoundingClientRect(),tx=b.left+b.width/2,ty=b.top+b.height/2;
+ if(!b.width||!b.height){balloon.remove();return 0}
+ if(shared)balloon.remove();
+ const ms=shared?Math.max(0,Math.min(670,shared.motion.startAtMs+95-serverNowMs())):440;
+ // Late frames use the ordinary authoritative notice immediately. The target
+ // is never delayed just to make room for a local flourish.
+ if(shared&&(!source||ms<145||ms>600))return 0;
+ const prev=gate.cleanup,flight={seq:shared?.seq,playerId,tx,ty,privateNotice:shared?null:balloon,linked:null,arrived:false};
+ let fly=null,animations=[],arriveTimer=null,hideTimer=null;
+ const cleanup=()=>{
+  clearTimeout(arriveTimer);clearTimeout(hideTimer);
+  for(const a of animations)try{a.cancel()}catch{}
+  fly?.remove();balloon.remove();flight.linked?.classList.remove('reward-receipt-icon-pending');
+  if(ownerRewardFlight===flight)ownerRewardFlight=null;
+ };
+ flight.cleanup=cleanup;ownerRewardFlight=flight;gate.cleanup=()=>{cleanup();prev?.()};
+ if(!shared){balloon.dataset.item=receipt.item;balloon.setAttribute('role','status');balloon.style.visibility='visible';}
+ const arrive=()=>{
+  flight.arrived=true;fly?.remove();flight.linked?.classList.remove('reward-receipt-icon-pending');
+  if(!shared)target.classList.remove('reward-receipt-icon-pending');
+  // Public notice and its subsequent transfer use the original shared timing.
+  if(shared&&ownerRewardFlight===flight)ownerRewardFlight=null;
+ };
+ if(gameMotionReduced()||!source){
+  arrive();hideTimer=setTimeout(cleanup,900);return 900;
+ }
+ fly=E('span','reward-receipt-flight reward-use-reveal');fly.dataset.item=receipt.item;fly.dataset.outcome='used';fly.setAttribute('aria-label',info[1]);fly.setAttribute('role','status');
+ const gift=E('span','reward-morph-from','🎁'),power=E('span','reward-morph-to',info[0]);gift.setAttribute('aria-hidden','true');power.setAttribute('aria-hidden','true');fly.append(gift,power);
+ const sx=source.left+source.width/2,sy=source.top+source.height/2;
+ Object.assign(fly.style,{left:sx+'px',top:sy+'px',fontSize:fontSize||'34px'});document.body.append(fly);
+ if(!shared)target.classList.add('reward-receipt-icon-pending');
+ const rect=fly.getBoundingClientRect(),k=Math.min(1,Math.max(.18,b.height/Math.max(1,rect.height))),dx=tx-sx,dy=ty-sy;
+ const tr=(x,y,scale)=>'translate(-50%,-50%) translate('+x+'px,'+y+'px) scale('+scale+')';
+ const run=(node,frames,options)=>animations.push(node.animate(frames,options));
+ run(gift,[{opacity:1},{opacity:1,offset:.16},{opacity:0,offset:.34},{opacity:0}],{duration:ms,fill:'both'});
+ run(power,[{opacity:0},{opacity:0,offset:.16},{opacity:1,offset:.34},{opacity:1}],{duration:ms,fill:'both'});
+ run(fly,[{transform:tr(0,0,1)},{transform:tr(0,0,.76),offset:.25},{transform:tr(dx*.42,dy*.42-9,.85+(k-.85)*.42),offset:.58},{transform:tr(dx,dy,k)}],{duration:ms,easing:'linear',fill:'both'});
+ arriveTimer=setTimeout(arrive,ms);
+ if(!shared)hideTimer=setTimeout(cleanup,ms+780);
+ return shared?ms:ms+780;
 }
 // Private, server-confirmed receipt choreography. The real modal immediately
 // becomes noninteractive; the visual exit copy has no IDs, focus or clicks.
 // The acknowledged blind Use has a readable local reveal, and neither local
 // animation nor reveal modifies authoritative shared movement/deadlines.
-function animateRewardDecision(receipt,gate){
+function animateRewardDecision(receipt,gate,next=null){
  const reveal=receipt.outcome==='used'&&receipt.source!=='Inventory';
  if(document.hidden)return 0;
- if(gameMotionReduced())return reveal?showRewardUseReveal(receipt,gate):0;
+ if(gameMotionReduced())return reveal?showRewardUseReveal(receipt,gate,next):0;
  const dialog=['reward-dialog','item-dialog'].map($).find(d=>d.open);
- if(!dialog)return reveal?showRewardUseReveal(receipt,gate):0;
+ if(!dialog)return reveal?showRewardUseReveal(receipt,gate,next):0;
  const icon=dialog.querySelector('.reward-icon'),inner=dialog.querySelector('.modal-inner');
  if(!icon||!inner)return 0;
  const box=dialog.getBoundingClientRect(),r=icon.getBoundingClientRect(),skin=getComputedStyle(dialog),iconStyle=getComputedStyle(icon);
@@ -2003,7 +2062,7 @@ function animateRewardDecision(receipt,gate){
  const t=(x,y,k=1,rot=0)=>'translate(-50%,-50%) translate('+x+'px,'+y+'px) scale('+k+') rotate('+rot+'deg)';
  const outcome=receipt.outcome,ms=outcome==='kept'?520:outcome==='discarded'?330:220;
  run(ghost,[{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.985)'}],{duration:160,easing:'ease-out',fill:'both'}).then(()=>ghost.remove());
- if(reveal)return showRewardUseReveal(receipt,gate);
+ if(reveal)return showRewardUseReveal(receipt,gate,next,r,iconStyle.fontSize);
  let frames;
  if(outcome==='kept'){
   const mobile=$('mobile-inventory'),slots=$('inventory-slots'),count=state?.players.find(p=>p.id===me)?.inventory?.length||0;
@@ -2024,10 +2083,10 @@ function animateRewardDecision(receipt,gate){
  run(fly,frames,{duration:ms,easing:'cubic-bezier(.3,.1,.25,1)',fill:'both'}).then(()=>fly.remove());
  return ms;
 }
-function beginRewardReceipt(receipt){
- cancelRewardReceiptTransition();hideRewardFeedback();
+function beginRewardReceipt(receipt,next=null){
+ ownerRewardFlight?.cleanup();cancelRewardReceiptTransition();hideRewardFeedback();
  const current=session,gate={showTimer:null,nextTimer:null};rewardReceiptTransition=gate;
- const transitionMs=animateRewardDecision(receipt,gate);
+ const transitionMs=animateRewardDecision(receipt,gate,next);
  // Successful server acknowledgement: remove the resolved box before any toast or next box.
  for(const id of ['reward-dialog','item-dialog']){const dialog=$(id);if(dialog.open){dialog.close();dialog.classList.add('receipt-resolved')}}
  gate.showTimer=setTimeout(()=>{

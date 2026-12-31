@@ -1289,11 +1289,12 @@ body.in-room #start-tokens{padding-inline:8px}
 /* Queued roll effects retain their count, with a quiet dashed badge. */
 .pawn-effect-badge[data-pending="true"],.effect[data-pending="true"]{border:1px dashed #a0a8bc;filter:saturate(.45);opacity:.74;box-shadow:none}
 
-/* The committed blind reward reveal occupies the lower UI rail, not the map. */
-.reward-receipt-flight.reward-use-reveal{left:50%;bottom:calc(22px + env(safe-area-inset-bottom,0px));top:auto;transform:translate(-50%,0);display:inline-flex;align-items:center;gap:9px;max-width:calc(100vw - 28px);border:1px solid #d4ad69;border-radius:13px;padding:8px 14px 8px 10px;background:#30271fee;color:#fff1d1;filter:none;box-shadow:0 4px 14px #0005;line-height:1.12}
-.reward-use-reveal-icon{display:grid;place-items:center;flex:none;height:35px;width:35px;border-radius:8px;background:#fff3d514;font-size:24px}
-.reward-use-reveal-label{display:grid;gap:4px;text-align:left;min-width:0}
-.reward-use-reveal-label small{font-size:9px;font-weight:800;letter-spacing:.08em;color:#e5c185}
-.reward-use-reveal-label strong{font-size:16px;font-weight:850;overflow-wrap:anywhere}
-@media(max-width:899px){.reward-receipt-flight.reward-use-reveal{bottom:calc(78px + env(safe-area-inset-bottom,0px))}}
-@media(prefers-reduced-motion:reduce){.reward-receipt-flight.reward-use-reveal{display:inline-flex!important}}
+/* A single owner-only receipt transforms the sealed gift at its original
+   modal position and lands in the actual in-map notification icon slot. */
+.reward-receipt-flight.reward-use-reveal{display:grid;place-items:center;line-height:1;pointer-events:none}
+.reward-morph-from,.reward-morph-to{grid-area:1/1}
+.reward-morph-to{opacity:0}
+.reward-receipt-icon-pending{visibility:hidden!important}
+body.in-room .motion-notice.reward-use-private{max-width:min(74%,190px);gap:5px;z-index:10}
+.reward-map-label{display:grid;gap:2px;min-width:0}
+.reward-map-label small{font-size:clamp(8px,.85vw,10px);color:#e6c58f;line-height:1.1}

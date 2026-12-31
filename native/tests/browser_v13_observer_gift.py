@@ -94,10 +94,9 @@ with sync_playwright() as pw:
             try:cdp.send('Page.screencastFrameAck',{'sessionId':e['sessionId']})
             except Exception:pass
         cdp.on('Page.screencastFrame',on);cdp.send('Page.startScreencast',{'format':'jpeg','quality':85,'maxWidth':390,'maxHeight':844,'everyNthFrame':1})
-    a.wait_for_timeout(160);start=a.evaluate('serverNowMs()+170')
+    a.wait_for_timeout(160);start=a.evaluate('serverNowMs()+280')
     use_snapshot="""({actor,start})=>{
       const n=structuredClone(state),r=boardCache.get($('game-board')),seq=r.lastSeq+1,owner=session.playerId===actor;
-      if(owner)beginRewardReceipt({outcome:'used',item:'gravity',source:'Lucky',number:1,remaining:0,detail:'Posisi akhir: petak 31'});
       n.phase='pre_roll';n.pending=null;n.currentId=actor;n.players.find(x=>x.id===actor).position=31;
       n.motionUntilMs=start+680+760+340;n.deadline=Math.floor(n.motionUntilMs/1000)+30;
       const effectState={players:n.players,friendlyFire:n.friendlyFire};
@@ -105,18 +104,22 @@ with sync_playwright() as pw:
        {seq,turn:n.turn,currentId:actor,rollNumber:n.rollNumber,text:'Ayu menggunakan gravity',motion:{startAtMs:start,durationMs:680},effectCue:{playerId:actor,item:'gravity',position:34,origin:'notice'},effectState},
        {seq:seq+1,turn:n.turn,currentId:actor,rollNumber:n.rollNumber,text:'Ayu: 34 → 31 (Gravity)',movement:{playerId:actor,from:34,to:31,source:'Gravity'},motion:{startAtMs:start+680,durationMs:760,settleMs:340},effectState}
       ];
-      n.recentFrames=[...n.recentFrames,...frames].slice(-48);n.version++;applyState(n);
+      n.recentFrames=[...n.recentFrames,...frames].slice(-48);n.version++;
+      if(owner)beginRewardReceipt({outcome:'used',item:'gravity',source:'Lucky',number:1,remaining:0,detail:'Posisi akhir: petak 31'},n);
+      applyState(n);
     }"""
     for p in pages:p.evaluate(use_snapshot,dict(actor=actor,start=start))
-    wait(a,"document.querySelector('.reward-use-reveal strong')?.textContent==='Gravity'")
-    assert not b.locator('.reward-use-reveal').count()
-    a.wait_for_timeout(280)
-    assert a.locator('.reward-use-reveal').is_visible()
-    a.screenshot(path=str(out/'Dice-Cube-v15-use-gravity-motion-still.png'))
+    wait(a,"document.querySelector('.reward-use-reveal')?.dataset.item==='gravity'")
+    assert a.evaluate("ownerRewardFlight?.seq!==undefined && !ownerRewardFlight.privateNotice")
+    assert a.locator('.reward-use-reveal .reward-morph-from').inner_text()=='🎁' and a.locator('.reward-use-reveal .reward-morph-to').inner_text()=='↕️'
+    assert not b.locator('.reward-use-reveal').count() and not b.locator('.reward-use-private').count()
+    assert not a.locator('.reward-use-private').count()
     for p in pages:wait(p,"!$('motion-notice').classList.contains('hidden')&&$('motion-notice').textContent.includes('Gravity')")
+    wait(a,"!document.querySelector('.reward-use-reveal')&&!$('motion-notice').querySelector('.motion-notice-icon').classList.contains('reward-receipt-icon-pending')")
+    a.screenshot(path=str(out/'Dice-Cube-v15-use-gravity-motion-still.png'))
     for p in pages:wait(p,"!sharedMotionLocked()&&!boardCache.get($('game-board'))?.running")
     assert all(p.evaluate("boardCache.get($('game-board')).visual.get(giftActor)===31") for p in pages)
-    assert not a.locator('.reward-use-reveal').count() and not b.locator('.reward-use-reveal').count()
+    assert not a.locator('.reward-use-reveal,.reward-use-private').count() and not b.locator('.reward-use-reveal,.reward-use-private').count()
     a.wait_for_timeout(260)
     for cdp in cdps:cdp.send('Page.stopScreencast');cdp.detach()
     for side,track in zip(('owner','observer'),captures):

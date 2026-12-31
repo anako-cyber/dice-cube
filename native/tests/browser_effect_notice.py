@@ -32,9 +32,9 @@ with sync_playwright() as pw:
     for p in pages:
         p.evaluate("""()=>{
           window.effectTrace=[];window.duplicateUseToast=false;window.effectReceipt=null;window.useReveals=[];
-          new MutationObserver(entries=>{for(const entry of entries)for(const el of entry.addedNodes)if(el.nodeType===1&&el.matches('.reward-use-reveal'))window.useReveals.push({item:el.dataset.item,title:el.querySelector('strong')?.textContent})}).observe(document.body,{childList:true});
+          new MutationObserver(entries=>{for(const entry of entries)for(const el of entry.addedNodes)if(el.nodeType===1&&el.matches('.reward-use-reveal,.reward-use-private'))window.useReveals.push({item:el.dataset.item,kind:el.classList.contains('reward-use-private')?'private':'flight',title:el.getAttribute('aria-label')})}).observe(document.body,{childList:true,subtree:true});
           const receipt=beginRewardReceipt;
-          beginRewardReceipt=function(r){window.effectReceipt=structuredClone(r);return receipt(r)};
+          beginRewardReceipt=function(r,n){window.effectReceipt=structuredClone(r);return receipt(r,n)};
           new MutationObserver(()=>{if(!$('reward-feedback').classList.contains('hidden')&&$('reward-feedback').dataset.outcome==='used')window.duplicateUseToast=true}).observe($('reward-feedback'),{attributes:true,attributeFilter:['class','data-outcome']});
           const animate=Element.prototype.animate;
           Element.prototype.animate=function(frames,options){
@@ -66,9 +66,13 @@ with sync_playwright() as pw:
         wait(owner,"window.effectReceipt!==null&&!busy")
         receipt=owner.evaluate("window.effectReceipt")
         if receipt['outcome']=='used':
-            wait(owner,"window.useReveals.length===1")
-            reveal=owner.evaluate("window.useReveals[0]")
-            assert reveal['item']==receipt['item'] and reveal['title'],reveal
+            reveals=owner.evaluate("window.useReveals")
+            assert all(x['item']==receipt['item'] and x['title'] for x in reveals),reveals
+            assert sum(x['kind']=='flight' for x in reveals)<=1 and sum(x['kind']=='private' for x in reveals)<=1,reveals
+            # A late frame may skip the private flight, but immediate items
+            # must still use the unchanged shared map cue below.
+            if receipt['item'] in ('double-dice','reverse-dice','heavy-dice'):
+                assert any(x['kind']=='private' for x in reveals),reveals
         else:assert owner.evaluate("window.useReveals.length===0")
         assert observer.evaluate("window.useReveals.length===0")
         if receipt['outcome']=='used' and receipt['item'] not in ('double-dice','reverse-dice','heavy-dice'):

@@ -119,10 +119,12 @@ with sync_playwright() as pw:
                 if outcome=='used':
                     reveal=p.locator('.reward-use-reveal')
                     assert reveal.count()==1 and reveal.get_attribute('data-item')=='gravity'
-                    assert reveal.locator('strong').inner_text()=='Gravity'
-                    assert p.evaluate("()=>{const e=document.querySelector('.reward-use-reveal'),b=e.getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight&&getComputedStyle(e).pointerEvents==='none'}")
+                    assert reveal.locator('.reward-morph-from').inner_text()=='🎁' and reveal.locator('.reward-morph-to').inner_text()=='↕️'
+                    assert p.locator('.reward-use-private .motion-notice-title').inner_text()=='Gravity'
+                    assert p.evaluate("()=>{const e=document.querySelector('.reward-use-private'),b=e.getBoundingClientRect(),board=$('game-board').getBoundingClientRect();return b.left>=board.left-1&&b.right<=board.right+1&&b.top>=board.top-1&&b.bottom<=board.bottom+1&&getComputedStyle(e).pointerEvents==='none'}")
+                    wait(p,"!document.querySelector('.reward-use-reveal')&&!document.querySelector('.reward-use-private .motion-notice-icon').classList.contains('reward-receipt-icon-pending')")
                     p.wait_for_timeout(350)
-                    assert reveal.is_visible() and float(reveal.evaluate("e=>getComputedStyle(e).opacity"))>.95
+                    assert p.locator('.reward-use-private').is_visible()
                     if width==390:p.screenshot(path=str(out/'Dice-Cube-v15-use-gravity-still.png'))
                 wait(p,"!document.querySelector('.reward-receipt-flight')&&!rewardReceiptTransition")
                 assert p.locator('.reward-exit-ghost').count()==0
@@ -135,13 +137,14 @@ with sync_playwright() as pw:
             p.evaluate("""()=>{busy=false;state.pending={kind:'reward',playerId:session.playerId,number:2,remaining:1,source:'Lucky',item:null};renderReward();
             state.pending={kind:'reward',playerId:session.playerId,number:3,remaining:0,source:'Lucky',item:null};
             beginRewardReceipt({outcome:'used',item:'double-dice',detail:'Double Dice · aktif pada giliran pribadi berikutnya',number:2,source:'Lucky',remaining:1})}""")
-            assert p.locator('.reward-use-reveal strong').inner_text()=='Double Dice'
-            assert p.locator('.reward-use-reveal small').inner_text()=='GILIRAN BERIKUTNYA'
+            assert p.locator('.reward-use-private .motion-notice-title').inner_text()=='Double Dice'
+            assert p.locator('.reward-use-private small').inner_text()=='Giliran berikutnya'
             assert not p.locator('#reward-dialog').evaluate('e=>e.open')
+            wait(p,"!document.querySelector('.reward-use-reveal')&&!document.querySelector('.reward-use-private .motion-notice-icon').classList.contains('reward-receipt-icon-pending')")
             p.wait_for_timeout(350)
-            assert p.locator('.reward-use-reveal').is_visible()
+            assert p.locator('.reward-use-private').is_visible()
             if width==390:p.screenshot(path=str(out/'Dice-Cube-v15-use-double-dice-still.png'))
-            wait(p,"!document.querySelector('.reward-use-reveal')&&!rewardReceiptTransition&&$('reward-dialog').open")
+            wait(p,"!document.querySelector('.reward-use-reveal')&&!document.querySelector('.reward-use-private')&&!rewardReceiptTransition&&$('reward-dialog').open")
             assert p.locator('#reward-icon').inner_text()=='🎁'
             p.evaluate("state.pending=null;renderReward()")
         capture(p,'reward-used-deferred',deferred)
@@ -150,9 +153,10 @@ with sync_playwright() as pw:
         p.evaluate("motionPreference='reduced';syncMotionPreference();busy=false;state.pending={kind:'reward',playerId:session.playerId,number:4,remaining:0,source:'Board',item:null};renderReward()")
         assert p.locator('.reward-use-reveal').count()==0
         p.evaluate("state.pending=null;beginRewardReceipt({outcome:'used',item:'gravity',detail:'Posisi akhir: petak 23',number:4,source:'Board'})")
-        assert p.locator('.reward-use-reveal').is_visible() and p.locator('.reward-use-reveal strong').inner_text()=='Gravity'
-        assert p.locator('.reward-use-reveal').evaluate('e=>e.getAnimations().length')==0
-        wait(p,"!document.querySelector('.reward-use-reveal')&&!rewardReceiptTransition")
+        assert p.locator('.reward-use-private').is_visible() and p.locator('.reward-use-private .motion-notice-title').inner_text()=='Gravity'
+        assert p.locator('.reward-use-private').evaluate('e=>e.getAnimations().length')==0
+        assert p.locator('.reward-use-reveal').count()==0
+        wait(p,"!document.querySelector('.reward-use-private')&&!rewardReceiptTransition")
         p.evaluate("motionPreference='full';syncMotionPreference()")
         # Use-to-tile is also one continuous UI cue and never sticks to the
         # pawn. Test both trap kinds without changing the server's arming rule.
