@@ -290,6 +290,11 @@ pub struct Player {
     pub anchor: bool,
     pub charm: u8,
     pub heavy: u8,
+    // Presentation-only: one start notice for each uninterrupted roll effect.
+    #[serde(skip)]
+    reverse_notice_pending: bool,
+    #[serde(skip)]
+    heavy_notice_pending: bool,
     #[serde(skip)]
     pub lucky_chance: f64,
     pub rolls: u32,
@@ -351,6 +356,8 @@ impl Player {
             anchor: false,
             charm: 0,
             heavy: 0,
+            reverse_notice_pending: false,
+            heavy_notice_pending: false,
             lucky_chance: 0.15,
             rolls: 0,
             turns: 0,
@@ -416,6 +423,7 @@ pub struct Movement {
 // Server epoch schedule is shared by all viewers; it contains no secret or RNG.
 const MOTION_LEAD_MS: u64 = 280;
 const EFFECT_NOTICE_MS: u64 = 900;
+const DOUBLE_DICE_ACTIVATION: &str = "Double Dice: kesempatan roll ekstra aktif";
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MotionTiming {
@@ -790,12 +798,15 @@ impl Room {
                 || text.starts_with("Land Mine meledak")
                 || text.starts_with("Friendly Fire aktif pada")
                 || text.ends_with(" kehilangan satu giliran karena Freeze")
-                || text.starts_with("Double Dice: kesempatan roll ekstra")
+                || text == DOUBLE_DICE_ACTIVATION
                 || text.starts_with("Reverse Dice aktif")
                 || text.starts_with("Heavy Dice aktif")
                 || text
                     .rsplit_once(" menggunakan ")
-                    .is_some_and(|(_, item)| ITEMS.contains(&item)));
+                    .is_some_and(|(_, item)| {
+                        !["double-dice", "reverse-dice", "heavy-dice"].contains(&item)
+                            && ITEMS.contains(&item)
+                    }));
         if !new_roll && movement.is_none() && !fx {
             return None;
         }
@@ -1019,6 +1030,8 @@ impl Room {
             p.anchor = false;
             p.charm = 0;
             p.heavy = 0;
+            p.reverse_notice_pending = false;
+            p.heavy_notice_pending = false;
             p.lucky_chance = 0.15;
             p.rolls = 0;
             p.turns = 0;
@@ -1178,7 +1191,8 @@ impl Room {
         let p = &mut self.players[self.current];
         p.extra = std::mem::take(&mut p.extra_next).min(8);
         if p.extra > 0 {
-            self.note("Double Dice: kesempatan roll ekstra aktif".into());
+            let i = self.current;
+            self.effect_note(i, "double-dice", "notice", DOUBLE_DICE_ACTIVATION.into());
         }
     }
     fn end_turn(&mut self) {
@@ -1420,14 +1434,14 @@ impl Room {
         });
         self.phase = "resolving".into();
         self.acted = true;
-        if heavy > 0 {
-            self.note(format!(
+        if heavy > 0 && std::mem::take(&mut self.players[i].heavy_notice_pending) {
+            self.effect_note(i, "heavy-dice", "notice", format!(
                 "Heavy Dice aktif · {}",
                 self.players[i].profile.nickname
             ));
         }
-        if reverse > 0 && !locked {
-            self.note(format!(
+        if reverse > 0 && !locked && std::mem::take(&mut self.players[i].reverse_notice_pending) {
+            self.effect_note(i, "reverse-dice", "notice", format!(
                 "Reverse Dice aktif · {}",
                 self.players[i].profile.nickname
             ));
@@ -1471,6 +1485,12 @@ impl Room {
         player.break_ladder = player.break_ladder.saturating_sub(1);
         player.charm = player.charm.saturating_sub(1);
         player.heavy = player.heavy.saturating_sub(1);
+        if player.reverse == 0 {
+            player.reverse_notice_pending = false;
+        }
+        if player.heavy == 0 {
+            player.heavy_notice_pending = false;
+        }
         self.resume_roll = true;
         self.process_queue();
     }
@@ -1535,7 +1555,9 @@ impl Room {
             if self.players[self.current].extra > 0 {
                 self.players[self.current].extra -= 1;
                 self.set_pre_roll();
-                self.note("Double Dice: kesempatan roll ekstra".into());
+                // This is an available roll in the already activated bonus,
+                // not a fresh activation or another map notification.
+                self.note("Roll tambahan Double Dice tersedia".into());
             } else {
                 self.end_turn();
             }
@@ -1663,6 +1685,38 @@ impl Room {
             return;
         }
         self.players[i].used += 1;
+        if item == "double-dice" {
+            // Acquiring/using the item queues a bonus, but activation occurs
+            // only at the start of the next non-frozen personal turn.
+            self.players[i].extra_next = self.players[i].extra_next.saturating_add(1).min(8);
+            self.note(format!(
+                "{} menyiapkan Double Dice untuk giliran berikutnya",
+                self.players[i].profile.nickname
+            ));
+            return;
+        }
+        if item == "reverse-dice" || item == "heavy-dice" {
+            let p = &mut self.players[i];
+            let name = if item == "reverse-dice" {
+                // Refreshing a running status only changes its remaining count.
+                if p.reverse == 0 {
+                    p.reverse_notice_pending = true;
+                }
+                p.reverse = p.reverse.max(2);
+                "Reverse Dice"
+            } else {
+                if p.heavy == 0 {
+                    p.heavy_notice_pending = true;
+                }
+                p.heavy = p.heavy.max(1);
+                "Heavy Dice"
+            };
+            self.note(format!(
+                "{} menyiapkan {name} untuk roll berikutnya",
+                self.players[i].profile.nickname
+            ));
+            return;
+        }
         self.effect_note(i, item, "notice", format!(
             "{} menggunakan {}",
             self.players[i].profile.nickname, item
@@ -1768,10 +1822,6 @@ impl Room {
                     }
                 }
             }
-            "reverse-dice" => self.players[i].reverse = self.players[i].reverse.max(2),
-            "double-dice" => {
-                self.players[i].extra_next = self.players[i].extra_next.saturating_add(1).min(8);
-            }
             "land-mine" => {
                 if p == 0
                     || p == 100
@@ -1809,12 +1859,13 @@ impl Room {
                 self.players[i].anchor_birth = self.players[i].turns;
             }
             "lucky-charm" => self.players[i].charm = self.players[i].charm.max(2),
-            "heavy-dice" => self.players[i].heavy = self.players[i].heavy.max(1),
             "cleanse" => {
                 let p = &mut self.players[i];
                 p.reverse = 0;
                 p.break_ladder = 0;
                 p.heavy = 0;
+                p.reverse_notice_pending = false;
+                p.heavy_notice_pending = false;
                 p.freeze = p.freeze.saturating_sub(1);
             }
             _ => {}
@@ -2162,6 +2213,16 @@ mod tests {
             r.apply_item(i, item, Some("trap"));
             let frames: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > seq).collect();
             let notice = frames.first().unwrap();
+            if ["double-dice", "reverse-dice", "heavy-dice"].contains(&item) {
+                let ending = match item {
+                    "double-dice" => "menyiapkan Double Dice untuk giliran berikutnya",
+                    "reverse-dice" => "menyiapkan Reverse Dice untuk roll berikutnya",
+                    _ => "menyiapkan Heavy Dice untuk roll berikutnya",
+                };
+                assert!(notice.text.ends_with(ending));
+                assert!(notice.motion.is_none() && notice.effect_cue.is_none());
+                continue;
+            }
             assert!(
                 notice.text.ends_with(&format!(" menggunakan {item}")),
                 "{item}"
@@ -2385,6 +2446,122 @@ mod tests {
         assert_eq!(r.current, i);
         assert_eq!(r.players[i].extra, 1);
         assert_eq!(r.players[i].extra_next, 0);
+    }
+    #[test]
+    fn double_dice_notifies_once_on_playable_turn_not_per_roll() {
+        let mut r = room(true, false);
+        let i = r.current;
+        let id = r.players[i].id.clone();
+        let before = r.version;
+        // A pair of items acquired during a frozen turn is retained for the
+        // next playable personal turn. Use/queue frames are history only.
+        r.apply_item(i, "double-dice", None);
+        r.apply_item(i, "double-dice", None);
+        r.apply_item(i, "freeze", Some("self"));
+        assert_eq!(r.players[i].extra_next, 2);
+        assert_eq!(r.players[i].extra, 0);
+        let queued: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > before && f.text.contains("menyiapkan Double Dice")).collect();
+        assert_eq!(queued.len(), 2);
+        assert!(queued.iter().all(|f| f.motion.is_none() && f.effect_cue.is_none()));
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).count(), 0);
+        r.end_turn();
+        r.end_turn(); // Freeze consumes this player's next opportunity.
+        assert_ne!(r.current, i);
+        assert_eq!(r.players[i].skipped, 1);
+        assert_eq!(r.players[i].extra_next, 2);
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).count(), 0);
+        r.end_turn();
+        assert_eq!(r.current, i);
+        assert_eq!(r.players[i].extra, 2);
+        assert_eq!(r.players[i].extra_next, 0);
+        let activation = r.recent_frames.iter().find(|f| f.seq > before && f.text == DOUBLE_DICE_ACTIVATION).unwrap();
+        assert_eq!(activation.motion.unwrap().duration_ms, EFFECT_NOTICE_MS);
+        assert_eq!(activation.effect_cue.as_ref().unwrap().item, "double-dice");
+        assert_eq!(activation.effect_cue.as_ref().unwrap().player_id, id);
+        assert_eq!(activation.effect_state.as_ref().unwrap()["players"][i]["extra"], 2);
+
+        // Deterministically finish each of the three roll resolutions, without
+        // relying on random Mystery Box rolls or potential chain movement.
+        for expected in [1, 0] {
+            r.resume_roll = true;
+            r.process_queue();
+            assert_eq!(r.current, i);
+            assert!(r.can_roll(i));
+            assert_eq!(r.players[i].extra, expected);
+        }
+        r.resume_roll = true;
+        r.process_queue();
+        assert_ne!(r.current, i);
+        let events: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > before).collect();
+        assert_eq!(events.iter().filter(|f| f.text == DOUBLE_DICE_ACTIVATION).count(), 1);
+        let available: Vec<_> = events.iter().filter(|f| f.text == "Roll tambahan Double Dice tersedia").collect();
+        assert_eq!(available.len(), 2);
+        assert!(available.iter().all(|f| f.motion.is_none() && f.effect_cue.is_none()));
+        assert_eq!(r.players[i].extra, 0);
+    }
+    #[test]
+    fn roll_effects_notify_first_applicable_roll_not_every_roll() {
+        let mut r = room(true, false);
+        let i = r.current;
+        let id = r.players[i].id.clone();
+        r.map.ladders.clear();
+        r.map.snakes.clear();
+        r.boxes.clear();
+        r.bombs.clear();
+        r.freeze_traps.clear();
+        let before = r.version;
+        r.apply_item(i, "reverse-dice", None);
+        r.apply_item(i, "heavy-dice", None);
+        assert_eq!(r.players[i].reverse, 2);
+        assert_eq!(r.players[i].heavy, 1);
+        assert!(r.recent_frames.iter().filter(|f| f.seq > before).all(|f| f.motion.is_none() && f.effect_cue.is_none()));
+        // Forced dice results verify presentation without relying on RNG.
+        // Discard any incidental lucky reward rather than applying its effect.
+        r.settings.tactical_inventory = true;
+        let finish_roll = |r: &mut Room| {
+            while r.pending.is_some() {
+                let recipient = r.idx(&r.pending.as_ref().unwrap().player_id).unwrap();
+                r.decide(recipient, "discard").unwrap();
+            }
+        };
+        r.players[i].position = 40;
+        r.players[i].extra = 3;
+        r.roll_inner(i, Some(3));
+        finish_roll(&mut r);
+        assert_eq!(r.players[i].position, 37);
+        assert_eq!(r.players[i].reverse, 1);
+        assert_eq!(r.players[i].heavy, 0);
+        assert!(!r.players[i].reverse_notice_pending && !r.players[i].heavy_notice_pending);
+        // Refresh an ongoing reverse effect: no second activation popup.
+        r.apply_item(i, "reverse-dice", None);
+        r.roll_inner(i, Some(3));
+        finish_roll(&mut r);
+        assert_eq!(r.players[i].position, 34);
+        r.roll_inner(i, Some(3));
+        finish_roll(&mut r);
+        assert_eq!(r.players[i].position, 31);
+        assert_eq!(r.players[i].reverse, 0);
+        let activations: Vec<_> = r.recent_frames.iter().filter(|f| f.seq > before &&
+            (f.text.starts_with("Heavy Dice aktif") || f.text.starts_with("Reverse Dice aktif"))).collect();
+        assert_eq!(activations.len(), 2);
+        assert!(activations.iter().all(|f| f.motion.unwrap().duration_ms == EFFECT_NOTICE_MS
+            && f.effect_cue.as_ref().unwrap().player_id == id));
+        assert_eq!(activations[0].effect_cue.as_ref().unwrap().item, "heavy-dice");
+        assert_eq!(activations[1].effect_cue.as_ref().unwrap().item, "reverse-dice");
+
+        // A new effect after expiry is a distinct activation, while a pending
+        // one cleared before applying emits no start cue.
+        r.apply_item(i, "reverse-dice", None);
+        r.apply_item(i, "heavy-dice", None);
+        r.apply_item(i, "cleanse", None);
+        assert!(!r.players[i].reverse_notice_pending && !r.players[i].heavy_notice_pending);
+        r.apply_item(i, "reverse-dice", None);
+        assert!(r.players[i].reverse_notice_pending);
+        let second = r.version;
+        r.roll_inner(i, Some(1));
+        finish_roll(&mut r);
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > second && f.text.starts_with("Reverse Dice aktif")).count(), 1);
+        assert_eq!(r.recent_frames.iter().filter(|f| f.seq > second && f.text.starts_with("Heavy Dice aktif")).count(), 0);
     }
     #[test]
     fn board_item_timeline_records_arming_at_owner_departure() {

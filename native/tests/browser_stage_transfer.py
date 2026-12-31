@@ -79,11 +79,19 @@ with sync_playwright() as pw:
             wait(p,"!!document.querySelector('.effect-transfer[data-item=gift]')")
             wait(p,"!!document.querySelector('.motion-token .effect-attachment[data-item=gift]')")
             wait(p,"!boardCache.get($('game-board')).running")
-            p.evaluate("""()=>{setup(13,2);const n=structuredClone(state);n.players[0].extraNext=1;inject([{text:state.players[0].profile.nickname+' menggunakan double-dice',d:900,frame:{effectCue:{playerId:actor,item:'double-dice',position:13,origin:'notice'},effectState:fixtureStatus(n)}}],n=>n.players[0].extraNext=1)}""")
+            # Queuing a deferred bonus shows only the status badge/history.
+            p.evaluate("""()=>{setup(13,2);const n=structuredClone(state);n.players[0].extraNext=1;inject([{text:state.players[0].profile.nickname+' menyiapkan Double Dice untuk giliran berikutnya',d:0,frame:{motion:null,effectState:fixtureStatus(n)}}],n=>n.players[0].extraNext=1)}""")
+            wait(p,"!boardCache.get($('game-board')).running")
+            assert p.locator('#motion-notice').is_hidden()
+            assert p.evaluate("!!document.querySelector('.motion-token [data-effect=double-dice]')")
+            # Activation is a single event, followed by the available extra
+            # roll log with NO duplicate map notification.
+            p.evaluate("""()=>{const n=structuredClone(state);n.players[0].extra=1;n.players[0].extraNext=0;inject([{text:'Double Dice: kesempatan roll ekstra aktif',d:900,frame:{effectCue:{playerId:actor,item:'double-dice',position:13,origin:'notice'},effectState:fixtureStatus(n)}},{text:'Roll tambahan Double Dice tersedia',d:0,frame:{motion:null,effectState:fixtureStatus(n)}}],n=>{n.players[0].extra=1;n.players[0].extraNext=0})}""")
             wait(p,"!!document.querySelector('.effect-transfer[data-item=double-dice]')")
             wait(p,"!!document.querySelector('.motion-token .effect-attachment[data-item=double-dice]')")
-            assert p.evaluate("!!document.querySelector('.motion-token [data-effect=double-dice]')")
             wait(p,"!boardCache.get($('game-board')).running")
+            assert p.locator('#motion-notice').is_hidden()
+            assert p.evaluate("sharedNotice('Player menggunakan double-dice')===null&&sharedNotice('Double Dice: kesempatan roll ekstra')===null&&sharedNotice('Roll tambahan Double Dice tersedia')===null")
         # Protection notification differs for each kind and anchors to victim.
         notice_widths=[]
         for item,txt,title in [('shield','Shield Player memblokir ular','Shield aktif'),('break-ladders','Break Ladders Player memblokir tangga','Tangga gagal'),('shield-trap','Shield Trap memblokir Land Mine','Bom tertahan'),('shield-trap','Shield Trap memblokir Freeze Trap','Freeze tertahan')]:

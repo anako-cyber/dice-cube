@@ -117,7 +117,37 @@ async function api(url,method='GET',body=null,authorized=false){
 function uniqueId(){if(crypto.randomUUID)return crypto.randomUUID();const arr=new Uint8Array(16);crypto.getRandomValues(arr);return Array.from(arr,x=>x.toString(16).padStart(2,'0')).join('')}
 function roomMaps(){return [...config.maps,...customMaps,...(randomMap?[randomMap]:[])]}
 function selectedMap(){return roomMaps().find(m=>m.id===$('map-select').value)||config.maps[0]}
-function syncRoomClass(){const active=selectedTab==='play'&&!!session&&!!state;document.body.classList.toggle('in-room',active);document.body.classList.toggle('game-active',active&&state.phase!=='lobby');if(active){document.body.dataset.mapTheme=themeFor(state.map).type}else{delete document.body.dataset.mapTheme;document.body.classList.remove('drawer-inventory','drawer-chat')}}
+const ROOM_DRAWERS=['drawer-inventory','drawer-chat','drawer-players','drawer-history'];
+function syncDrawerButtons(){
+ const body=document.body;
+ for(const [id,cls] of [['mobile-inventory','drawer-inventory'],['mobile-chat','drawer-chat'],['mobile-players','drawer-players'],['mobile-lobby-history','drawer-history']])$(id)?.setAttribute('aria-expanded',String(body.classList.contains(cls)));
+}
+function closeRoomDrawers(){document.body.classList.remove(...ROOM_DRAWERS);syncDrawerButtons()}
+function toggleRoomDrawer(name,force=false){
+ const cls='drawer-'+name,opening=force||!document.body.classList.contains(cls);
+ if(!ROOM_DRAWERS.includes(cls))return;
+ closeRoomDrawers();if(opening)document.body.classList.add(cls);
+ syncDrawerButtons();
+}
+function syncLobbyDock(active,lobby){
+ const small=matchMedia('(max-width:899px)').matches;
+ // Relocate original action nodes instead of creating a second handler:
+ // server validation, loading state and host/guest visibility stay identical.
+ const destination=active&&lobby&&small?$('mobile-lobby-actions'):$('lobby-banner');
+ for(const id of ['ready','start'])if($(id).parentElement!==destination)destination.append($(id));
+ if(!small)closeRoomDrawers();
+}
+function syncRoomClass(){
+ const active=selectedTab==='play'&&!!session&&!!state,lobby=active&&state.phase==='lobby';
+ const wasActive=document.body.classList.contains('game-active');
+ document.body.classList.toggle('in-room',active);document.body.classList.toggle('game-active',active&&!lobby);
+ if(active){
+  document.body.dataset.mapTheme=themeFor(state.map).type;
+  if(wasActive===!!lobby)closeRoomDrawers();
+ }else{delete document.body.dataset.mapTheme;closeRoomDrawers()}
+ syncLobbyDock(active,lobby);
+}
+
 function setTab(tab){if(session&&tab!=='play'){toast('Keluar dari room dahulu untuk membuka fitur lain.');return false}selectedTab=tab;document.querySelectorAll('nav button').forEach(b=>{const locked=!!session&&b.dataset.tab!=='play';b.disabled=locked;b.title=locked?'Keluar dari room dahulu':'';b.classList.toggle('navactive',b.dataset.tab===tab);if(b.dataset.tab===tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});$('home').classList.toggle('hidden',tab!=='play'||!!session||!!inviteCode);$('invite-screen').classList.toggle('hidden',tab!=='play'||!!session||!inviteCode);$('room-screen').classList.toggle('hidden',tab!=='play'||!session);$('editor-screen').classList.toggle('hidden',tab!=='editor');$('codex-screen').classList.toggle('hidden',tab!=='codex');$('guide-screen').classList.toggle('hidden',tab!=='guide');if(tab==='editor')previewEditor();if(tab!=='play'){const r=boardCache.get($('game-board'));if(r?.layer)cancelMotion(r,true)}syncRoomClass();window.scrollTo(0,0)}
 function option(el,value,label=value){const op=E('option',null,label);op.value=value;el.append(op)}
 function setMode(mode){roomMode=mode;$('mode-classic').setAttribute('aria-pressed',String(mode==='classic'));$('mode-powerups').setAttribute('aria-pressed',String(mode==='powerups'));$('mode-classic').classList.toggle('selected',mode==='classic');$('mode-powerups').classList.toggle('selected',mode==='powerups');$('power-options').classList.toggle('hidden',mode==='classic');$('bomb-limit-label').classList.toggle('hidden',!$('bomb-opt').checked);if(config&&$('map-select').value)renderHomeBoard()}
@@ -754,7 +784,11 @@ function refreshMotionControls(){
 }
 function sharedNotice(text){
  const used=text.lastIndexOf(' menggunakan '),id=used>=0?text.slice(used+13):'';
- if(Object.hasOwn(names,id))return [names[id][0],names[id][1],text.slice(0,used)+' memakai power-up'];
+ if(Object.hasOwn(names,id)){
+  // Deferred roll effects are only announced at their actual activation.
+  if(['double-dice','reverse-dice','heavy-dice'].includes(id))return null;
+  return [names[id][0],names[id][1],text.slice(0,used)+' memakai power-up'];
+ }
  if(text.includes('Mystery Box')&&text.includes('memperoleh'))return ['🎁','Mystery Box',text];
  if(text.includes('Freeze Trap aktif')||(text.endsWith(' kehilangan satu roll karena Freeze')||text.endsWith(' kehilangan satu giliran karena Freeze')))return ['🧊','Freeze',text];
  if(text.startsWith('🔓'))return ['🔓','Hardcore terbuka',text];
@@ -765,7 +799,7 @@ function sharedNotice(text){
  if(text.includes('memblokir'))return ['🛡️','Efek perlindungan',text];
  if(text.startsWith('Land Mine meledak'))return ['💥','Land Mine',text];
  if(text.startsWith('Friendly Fire aktif pada'))return ['🔥','Friendly Fire',text];
- if(text.startsWith('Double Dice: kesempatan roll ekstra'))return ['🎲','Double Dice',text];
+ if(text==='Double Dice: kesempatan roll ekstra aktif')return ['🎲','Double Dice',text];
  if(text.startsWith('Reverse Dice aktif'))return ['↩️','Reverse Dice',text];
  if(text.startsWith('Heavy Dice aktif'))return ['🧱','Heavy Dice',text];
  return null;
@@ -1226,8 +1260,8 @@ function powerPresentation(){
 function renderRoom(){
  if(!state||!session)return;const visualPower=powerPresentation();syncRoomClass();const me=state.players.find(x=>x.id===session.playerId);if(!me){resetSession();return}const lobby=state.phase==='lobby',end=state.phase==='game_over',isHost=state.hostId===me.id,myTurn=state.currentId===me.id&&state.phase==='pre_roll'&&!me.winner&&!me.forfeited;const members=state.players.filter(roomMember),out=state.players.filter(p=>!roomMember(p));
  $('room-title').textContent='Room '+state.code;$('room-mode').textContent=state.settings.mode==='classic'?'CLASSIC':'POWER UPS';$('board-mode').textContent=$('room-mode').textContent;$('room-sub').textContent=state.map.name+' · '+levelLabel(state.map.difficulty)+' · '+members.length+'/'+state.settings.maxPlayers+' players · '+(TEMPO_LABEL[state.settings.tempo]||'Santai')+(state.settings.hardcore?' · HARDCORE':'');
- $('lobby-banner').classList.toggle('hidden',!lobby);$('edit-profile').classList.toggle('hidden',!lobby);setButtonLabel($('ready'),me.ready?'✓ Ready':'Ready');$('ready').classList.toggle('hidden',isHost);$('start').classList.toggle('hidden',!isHost);$('start').disabled=state.players.length<2||state.players.some(p=>p.id!==state.hostId&&!p.ready);$('lobby-message').textContent=(state.players.length<2?'Butuh minimal dua pemain.':state.players.every(p=>p.ready||p.id===state.hostId)?'Semua siap. Host dapat mulai.':'Tunggu semua pemain non-host ready.')+(state.continuedSession?' · Lanjutan ronde sebelumnya':'')+(me.inventory.length?' · 🎁 '+me.inventory.length+' hadiah dibawa':'');
- $('player-count').textContent=members.length+'/'+state.settings.maxPlayers;$('players').replaceChildren();$('out-players').classList.toggle('hidden',!out.length);$('out-players').textContent=out.length?'OUT · '+out.map(p=>p.profile.nickname).join(', '):'';
+ $('lobby-banner').classList.toggle('hidden',!lobby);$('edit-profile').classList.toggle('hidden',!lobby);setButtonLabel($('ready'),me.ready?'✓ Ready':'Ready');$('ready').classList.toggle('hidden',isHost);$('start').classList.toggle('hidden',!isHost);$('start').disabled=state.players.length<2||state.players.some(p=>p.id!==state.hostId&&!p.ready);$('lobby-message').textContent=(state.players.length<2?'Butuh minimal dua pemain.':state.players.every(p=>p.ready||p.id===state.hostId)?'Semua siap. Host dapat mulai.':(members.filter(p=>p.ready||p.id===state.hostId).length+'/'+members.length+' siap · Menunggu pemain lain.'))+(state.continuedSession?' · Lanjutan ronde sebelumnya':'')+(me.inventory.length?' · 🎁 '+me.inventory.length+' hadiah dibawa':'');
+ $('player-count').textContent=members.length+'/'+state.settings.maxPlayers;setButtonLabel($('mobile-players'),'♟ Pemain '+members.length+'/'+state.settings.maxPlayers);$('players').replaceChildren();$('out-players').classList.toggle('hidden',!out.length);$('out-players').textContent=out.length?'OUT · '+out.map(p=>p.profile.nickname).join(', '):'';
  for(const [seat,p] of [...members].sort((a,b)=>Number(b.id===state.hostId)-Number(a.id===state.hostId)||(a.joinOrder||0)-(b.joinOrder||0)).entries()){const card=E('div','player-card'+(p.id===state.currentId?' current':'')+(p.winner?' winner':'')+(p.locked?' hardcore-locked':''));const seatNumber=E('span','seat-number'+(p.id===state.hostId?' seat-host':''),String(seat+1));seatNumber.title=p.id===state.hostId?'Host room':'Urutan bergabung';card.append(seatNumber,hardcoreAvatar(p.profile,!!p.locked));const info=E('div','info');const name=E('b',null,profileText(p)+(p.id===me.id?' (You)':'')+(p.bot?' 🤖':''));name.title=profileText(p);info.append(name);const playerStatus=E('small','player-status');if(p.id===state.hostId)playerStatus.append(E('span','host-badge','HOST'));if(p.locked)playerStatus.append(E('span','hardcore-status','🔒 Terkunci'));playerStatus.append(E('span',null,p.winner?'🏆 Spectator':lobby?(p.id===state.hostId?'':p.ready?'✓ Ready':'Waiting'):'Petak '+p.position+' · '+p.rolls+' roll'));info.append(playerStatus);const ef=E('div','effects');for(const effect of effectList(p.winner?p:visualPower.players.find(x=>x.id===p.id)||p,visualPower.friendlyFire))ef.append(effect);info.append(ef);card.append(info,winBadge(p));if(lobby&&isHost&&p.id!==me.id){const kick=E('button','ghost','×');kick.title='Kick '+p.profile.nickname;kick.addEventListener('click',()=>act({type:'kick',player_id:p.id},kick,''));card.append(kick)}$('players').append(card)}
  $('ranking').replaceChildren();if(!state.rankings.length)$('ranking').append(E('small','muted','Belum ada pemenang.'));state.rankings.forEach((id,i)=>{const p=state.players.find(x=>x.id===id);if(p){const r=E('div','rank-item');r.append(E('span',null,['🥇','🥈','🥉'][i]||'#'+(i+1)),token(p.profile),E('span',null,p.profile.nickname+(end&&!p.winner?(i===0?' · Menang WO':' · Kalah'):'') ));$('ranking').append(r)}});for(const id of [...(state.forfeitRank||[])].reverse()){const p=state.players.find(x=>x.id===id);if(p)$('ranking').append(E('div','rank-item',p.profile.nickname+' · OUT (Forfeit)'))}if(end){const details=E('div','tip');for(const p of state.players){details.append(E('b',null,p.profile.nickname),E('p',null,p.rolls+' roll · '+p.boxes+' box · '+p.used+' item · '+p.snakes+' ular · '+p.ladders+' tangga · '+p.traps+' trap · '+p.skipped+' skip'))}$('ranking').append(details)}
  $('rematch').classList.toggle('hidden',!end||me.forfeited||me.continuing||!state.continueDeadline);$('match-result-open').classList.toggle('hidden',!end);$('replay-open').disabled=!state.replayCount||isButtonBusy($('replay-open'));
@@ -2007,13 +2041,13 @@ function editProfile(){const p=state.players.find(p=>p.id===session.playerId).pr
 function requestRoll(){
  const me=state?.players.find(p=>p.id===session?.playerId),r=boardCache.get($('game-board'));
  if(!me||state.phase!=='pre_roll'||state.currentId!==me.id||me.winner||me.forfeited||busy||r?.running||sharedMotionLocked()||document.querySelector('dialog[open]')||$('roll').disabled)return false;
- document.body.classList.remove('drawer-chat','drawer-inventory');
+ closeRoomDrawers();
  const pending=startRollAnticipation();
  return act({type:'roll'},null).finally(()=>{if(rollAnticipation===pending){stopRollAnticipation(pending);refreshMotionControls()}});
 }
 function handleRollShortcut(event){
  if(event.code!=='Space'||event.defaultPrevented||event.isComposing||event.ctrlKey||event.altKey||event.metaKey||event.shiftKey)return;
- if(!session||!state||selectedTab!=='play'||document.querySelector('dialog[open]')||document.body.classList.contains('drawer-chat')||document.body.classList.contains('drawer-inventory'))return;
+ if(!session||!state||selectedTab!=='play'||document.querySelector('dialog[open]')||ROOM_DRAWERS.some(cls=>document.body.classList.contains(cls)))return;
  const target=event.target;
  // Respect text entry and native keyboard activation of focused controls.
  if(target instanceof Element&&(target.isContentEditable||target.closest('input,textarea,select,button,a[href],summary,[role="button"],[role="textbox"]')))return;
@@ -2030,7 +2064,7 @@ function bind(){
  document.addEventListener('keydown',handleRollShortcut);
  $('guide-back').onclick=()=>setTab('play');$('home-guide').onclick=()=>setTab('guide');
  document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));document.querySelector('.brand').addEventListener('click',event=>{if(session){event.preventDefault();setTab('play')}});$('mode-classic').onclick=()=>setMode('classic');$('mode-powerups').onclick=()=>setMode('powerups');$('max-players').onchange=refreshBots;$('map-select').onchange=renderHomeBoard;$('random-map').onclick=generateRandomMap;$('map-level').onchange=generateRandomMap;$('random-theme').onchange=generateRandomMap;$('editor-level').onchange=updateEditorLevel;$('editor-generate').onclick=generateEditorLevel;$('map-preview-jump').onclick=()=>$('home-board').scrollIntoView({behavior:reducedMotion()?'instant':'smooth',block:'center'});$('bomb-opt').onchange=()=> $('bomb-limit-label').classList.toggle('hidden',!$('bomb-opt').checked);$('bomb-limit').oninput=()=>$('bomb-value').value=$('bomb-limit').value;$('create').onclick=createRoom;$('join').onclick=()=>joinRoom();$('invite-form').addEventListener('submit',e=>{e.preventDefault();joinRoom(true)});$('save-preset').onclick=savePreset;$('preset-select').onchange=loadPreset;
- $('roll').onclick=requestRoll;$('mobile-roll').onclick=requestRoll;$('dice').onclick=requestRoll;$('mobile-inventory').onclick=()=>{document.body.classList.remove('drawer-chat');document.body.classList.toggle('drawer-inventory')};$('mobile-chat').onclick=()=>{document.body.classList.remove('drawer-inventory');document.body.classList.toggle('drawer-chat')};document.querySelectorAll('[data-close-drawer]').forEach(b=>b.addEventListener('click',()=>document.body.classList.remove('drawer-chat','drawer-inventory')));$('ready').onclick=()=>{const me=state?.players.find(x=>x.id===session?.playerId);if(state?.phase==='lobby'&&me&&!me.ready&&me.id!==state.hostId&&!$('ready').disabled)act({type:'ready',ready:true},$('ready'),'Memproses…')};$('start').onclick=()=>act({type:'start'},$('start'),'Mulai…');$('leave').onclick=openLeaveDialog;$('rematch').onclick=()=>act({type:'continue'},$('rematch'),'Menunggu…');$('clear-inventory').onclick=()=>{if(confirm('Hapus semua item?'))act({type:'clear_inventory'},$('clear-inventory'),'Menghapus…')};
+ $('roll').onclick=requestRoll;$('mobile-roll').onclick=requestRoll;$('dice').onclick=requestRoll;$('mobile-inventory').onclick=()=>toggleRoomDrawer('inventory');$('mobile-chat').onclick=()=>toggleRoomDrawer('chat');$('mobile-players').onclick=()=>toggleRoomDrawer('players');$('mobile-lobby-history').onclick=()=>toggleRoomDrawer('history',true);$('mobile-history-back').onclick=()=>toggleRoomDrawer('players',true);document.querySelectorAll('[data-close-drawer]').forEach(b=>b.addEventListener('click',closeRoomDrawers));matchMedia('(max-width:899px)').addEventListener('change',syncRoomClass);document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]')&&ROOM_DRAWERS.some(cls=>document.body.classList.contains(cls)))closeRoomDrawers()});$('ready').onclick=()=>{const me=state?.players.find(x=>x.id===session?.playerId);if(state?.phase==='lobby'&&me&&!me.ready&&me.id!==state.hostId&&!$('ready').disabled)act({type:'ready',ready:true},$('ready'),'Memproses…')};$('start').onclick=()=>act({type:'start'},$('start'),'Mulai…');$('leave').onclick=openLeaveDialog;$('rematch').onclick=()=>act({type:'continue'},$('rematch'),'Menunggu…');$('clear-inventory').onclick=()=>{if(confirm('Hapus semua item?'))act({type:'clear_inventory'},$('clear-inventory'),'Menghapus…')};
  $('copy-room').onclick=()=>withButtonBusy($('copy-room'),'Menyalin…',async()=>{const link=location.origin+'/?room='+state.code;try{await navigator.clipboard.writeText(link);toast('Invite link disalin')}catch{prompt('Copy invite link:',link)}});
  $('send-chat').onclick=sendChat;$('editor-preview').onclick=()=>withButtonBusy($('editor-preview'),'Memeriksa…',previewEditor);$('editor-save').onclick=()=>withButtonBusy($('editor-save'),'Menyimpan…',saveCustom);$('replay-open').onclick=()=>withButtonBusy($('replay-open'),'Memuat…',openReplay);$('replay-close').onclick=()=>{$('replay-dialog').close();stopReplay()};$('replay-dialog').addEventListener('close',stopReplay);$('replay-slider').oninput=drawReplay;$('replay-play').onclick=toggleReplay;$('replay-download').onclick=downloadReplay;$('edit-profile').onclick=editProfile;$('profile-cancel').onclick=()=>$('profile-dialog').close();$('profile-save').onclick=async()=>{if(await act({type:'update_profile',profile:{nickname:$('edit-name').value,avatar:$('edit-avatar').value,color:$('edit-color').value,shape:$('edit-shape').value}},$('profile-save'),'Menyimpan…')){profile={...state.players.find(p=>p.id===session.playerId).profile};if(profile.color!==$('edit-color').value)toast('Warna pilihan sudah dipakai; pion disesuaikan');$('nickname').value=profile.nickname;$('shape').value=profile.shape;writeLocal('rung-profile',profile);renderProfile();$('profile-dialog').close()}};
 }

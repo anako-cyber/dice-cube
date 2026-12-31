@@ -115,15 +115,15 @@ def make_scenes():
         positions=(45,46,55,64,74,85),
         events=[notice("gravity"),move(0,45,23,"Gravity",760),move(0,23,45,"Tangga",920)],
         checks=["notice:Gravity","move:0:Gravity","move:0:Tangga","pos:0:45","event:Gravity","event:Tangga"],capture="move:0:Gravity"),
-      scene("11-reverse-dice","reverse-dice","Reverse Dice","Roll mundur dari 32 ke 28.",
-        events=[notice("reverse-dice",effects=patch(0,reverse=2)),
-                notice("reverse-dice",text="Reverse Dice aktif · Ayu"),move(0,32,28,duration=850,effects=patch(0,reverse=1))],
-        checks=["transfer:reverse-dice","badge:0:reverse-dice","move:0:dice","pos:0:28"],capture="move:0:dice"),
+      scene("11-reverse-dice","reverse-dice","Reverse Dice","Dua roll mundur, satu notif aktivasi.",
+        events=[log("Ayu menyiapkan Reverse Dice untuk roll berikutnya",effects=patch(0,reverse=2)),
+                notice("reverse-dice",text="Reverse Dice aktif · Ayu"),move(0,32,28,duration=850,effects=patch(0,reverse=1)),move(0,28,25,duration=650,effects=patch(0,reverse=0))],
+        checks=["transfer:reverse-dice","badge:0:reverse-dice","move:0:dice","pos:0:25","fade:reverse-dice"],capture="move:0:dice"),
       scene("12-double-dice","double-dice","Double Dice","Bonus tersimpan; aktif di giliran berikutnya.",
-        events=[notice("double-dice",effects=patch(0,extraNext=1)),log("Giliran pribadi berikutnya"),
+        events=[log("Ayu menyiapkan Double Dice untuk giliran berikutnya",effects=patch(0,extraNext=1)),log("Giliran pribadi berikutnya"),
                 notice("double-dice",text="Double Dice: kesempatan roll ekstra aktif",effects=patch(0,extraNext=0,extra=1)),
-                move(0,32,34,duration=620,effects=patch(0,extra=0))],
-        checks=["transfer:double-dice","badge:0:double-dice","pending-extra","active-extra","fade:double-dice"],capture="pending-extra"),
+                move(0,32,34,duration=620,effects=patch(0,extra=0)),log("Roll tambahan Double Dice tersedia"),move(0,34,36,duration=620)],
+        checks=["transfer:double-dice","badge:0:double-dice","pending-extra","active-extra","fade:double-dice","pos:0:36"],capture="pending-extra"),
       scene("13-land-mine","land-mine","Land Mine: pasang dan kena","Bom redup, menyala, menempel, korban mundur 10.",
         positions=(52,50,55,64,74,85),
         events=[notice("land-mine"),log("Land Mine di 52, durability 1 (belum armed)",board={"bombs":{"52":mine(0,False)}}),
@@ -144,7 +144,7 @@ def make_scenes():
                 notice("gift",text="Ayu memperoleh Lucky Mystery Box",origin="notice",effects=patch(0,charm=1))],
         checks=["transfer:lucky-charm","badge:0:lucky-charm","notice:Mystery Box","transfer:gift","attachment:gift"],capture="notice:Mystery Box"),
       scene("17-heavy-dice","heavy-dice","Heavy Dice","Dadu berat satu roll; efek memudar setelah roll.",
-        events=[notice("heavy-dice",effects=patch(0,heavy=1)),
+        events=[log("Ayu menyiapkan Heavy Dice untuk roll berikutnya",effects=patch(0,heavy=1)),
                 notice("heavy-dice",text="Heavy Dice aktif · Ayu"),
                 move(0,32,34,duration=620,effects=patch(0,heavy=0))],
         checks=["transfer:heavy-dice","badge:0:heavy-dice","move:0:dice","fade:heavy-dice"],capture="badge:0:heavy-dice"),
@@ -160,8 +160,10 @@ def make_scenes():
 
 INIT_JS = """()=>{
  busy=true;stopLive();motionPreference='reduced';syncMotionPreference();
+ const originalMapNotice=paintMapNotice;
+ window.qaNoticeTrace=[];paintMapNotice=(record,event)=>{qaNoticeTrace.push(event.notice[1]);return originalMapNotice(record,event)};
  window.qaSetup=(scene)=>{
-  hideMapNotice();motionPreference='reduced';syncMotionPreference();let n=structuredClone(state);
+  hideMapNotice();window.qaNoticeTrace=[];motionPreference='reduced';syncMotionPreference();let n=structuredClone(state);
   n.players.forEach((p,i)=>Object.assign(p,{position:scene.positions[i],locked:false,winner:false,departed:false,forfeited:false,shield:0,trapShield:0,reverse:0,breakLadder:0,freeze:0,extra:0,extraNext:0,anchor:false,charm:0,heavy:0,profile:{...p.profile,nickname:['Ayu','Bima','Cici','Deni','Eka','Fani'][i]}},scene.effects[i]||{}));
   window.qaIds=n.players.map(p=>p.id);
   const board=(data)=>{const o={...data};for(const k of ['bombs','freezeTraps'])if(o[k])o[k]=Object.fromEntries(Object.entries(o[k]).map(([tile,t])=>[tile,{...t,ownerId:qaIds[t.owner]}]));return o};window.qaBoard=board;
@@ -289,6 +291,11 @@ def main():
       if missing:
         print("FAIL",sc["key"],"missing",sorted(missing),"marks",sorted(all_marks),flush=True)
         raise AssertionError(sc["key"]+" missing "+str(sorted(missing)))
+      if sc["item"] in ["double-dice","reverse-dice","heavy-dice"]:
+        expected={"double-dice":"Double Dice","reverse-dice":"Reverse Dice","heavy-dice":"Heavy Dice"}[sc["item"]]
+        trace=page.evaluate("qaNoticeTrace")
+        assert trace.count(expected)==1,(sc["key"],trace)
+        all_marks.add("exactly-one-map-notice:"+expected)
       assert selected is not None,sc["key"]
       (OUT/(sc["key"]+".png")).write_bytes(selected)
       selected_composite.save(OUT/(sc["key"]+"-detail.png"))
