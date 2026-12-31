@@ -44,6 +44,8 @@ with sync_playwright() as pw:
         wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'")
         p.evaluate("""()=>{busy=true;stopLive();polling=true;motionPreference='reduced';syncMotionPreference();
           const n=structuredClone(state);Object.assign(n,{phase:'pre_roll',openingUntilMs:0,motionUntilMs:0,pending:null,boxes:[],bombs:{},freezeTraps:{}});
+          // Randomized opening may put a bot first; the receipt fixture always uses the actual authenticated owner.
+          n.players.sort((a,b)=>Number(b.id===session.playerId)-Number(a.id===session.playerId));
           n.players.forEach((x,i)=>{x.position=i===0?34:44;x.locked=false;x.winner=false;x.departed=false;x.forfeited=false});n.currentId=session.playerId;n.version++;applyState(n);
           window.rec=boardCache.get($('game-board'));window.qaId=n.players[0].id;
           window.qaItems=boxes=>({boxes,bombs:{},freezeTraps:{}});
