@@ -76,8 +76,8 @@ def make_scenes():
         positions=(32,34,55,64,74,85),
         events=[notice("friendly-fire",globalPower=5),move(0,32,34,duration=620),
                 notice("friendly-fire",actor=1,text="Friendly Fire aktif pada Bima",origin="collision",duration=0),
-                move(1,34,0,"Friendly Fire",740)],
-        checks=["banner:friendly-fire","collision:friendly-fire","badge:0:friendly-fire","move:1:Friendly Fire","pos:1:0"],capture="move:1:Friendly Fire"),
+                move(1,34,0,"Friendly Fire",740),log("Giliran Ayu selesai · Friendly Fire tersisa 4",globalPower=4)],
+        checks=["banner:friendly-fire","global-ff:4","collision:friendly-fire","badge:0:friendly-fire","move:1:Friendly Fire","pos:1:0"],capture="move:1:Friendly Fire"),
       scene("02-shield","shield","Shield","Ular tertahan; efek pecah melekat pada Ayu.",
         positions=(52,46,55,64,74,85),
         events=[notice("shield",effects=patch(0,shield=1)),
@@ -222,7 +222,7 @@ INIT_JS = """()=>{
   if(!note.classList.contains('hidden'))a.add('notice:'+note.querySelector('b')?.textContent);
   if(document.querySelector('.mine-burst'))a.add('burst:land-mine');
   if(document.querySelector('.friendly-fire-contact'))a.add('collision:friendly-fire');
-  if(!$('ff').classList.contains('hidden'))a.add('banner:friendly-fire');
+  if(!$('ff').classList.contains('hidden')){a.add('banner:friendly-fire');const count=$('ff').textContent.match(/(\d+) turn tersisa/);if(count)a.add('global-ff:'+count[1])}
   for(const e of document.querySelectorAll('[data-refreshed]'))a.add('refresh:'+e.dataset.refreshed);
   for(const e of document.querySelectorAll('.effect-transfer'))a.add('transfer:'+e.dataset.item);
   for(const e of document.querySelectorAll('.effect-attachment'))a.add('attachment:'+e.dataset.item);

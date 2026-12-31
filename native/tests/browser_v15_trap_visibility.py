@@ -1,0 +1,20 @@
+"""A trap placed in an occupied cell remains recognizable, even in a cluster."""
+import os
+from playwright.sync_api import sync_playwright
+from browser_all_powerups_capture import BASE,OUT,INIT_JS,wait,mine
+with sync_playwright() as pw:
+    b=pw.chromium.launch(executable_path=os.environ['CHROMIUM_EXECUTABLE'],args=['--no-sandbox','--disable-dev-shm-usage'])
+    for w in (320,390,1440):
+        p=b.new_page(viewport={'width':w,'height':844},has_touch=w<900)
+        p.goto(BASE);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Ayu')
+        p.locator('#mode-powerups').click();p.locator('#max-players').select_option('6');p.locator('#bots').select_option('5');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(INIT_JS)
+        for kind,field in [('bomb','bombs'),('freeze','freezeTraps')]:
+            for count in (1,6):
+                scene={'positions':[52]*count+[45,55,65,75,85][:6-count],'effects':{},'board':{field:{'52':mine(0,False)}}}
+                p.evaluate('qaSetup',scene)
+                result=p.evaluate("""kind=>{const icon=document.querySelector('#game-board .cell[data-pos="52"] .'+kind+' .board-item-symbol'),cell=icon.closest('.cell'),b=icon.getBoundingClientRect(),c=cell.getBoundingClientRect();const pawns=[...document.querySelectorAll('#game-board .motion-token[data-position="52"]:not(.motion-hidden) > .token')].map(e=>e.getBoundingClientRect());let visible=0,total=0;for(let x=b.left+0.5;x<b.right;x+=1)for(let y=b.top+0.5;y<b.bottom;y+=1){total++;if(!pawns.some(a=>x>=a.left&&x<=a.right&&y>=a.top&&y<=a.bottom))visible++}return {visible,total,ratio:visible/total,inside:b.left>=c.left-1&&b.right<=c.right+1&&b.top>=c.top-1&&b.bottom<=c.bottom+1,pawns:pawns.length,opacity:getComputedStyle(icon).opacity}}""",kind)
+                assert result['inside'] and result['pawns']==count and result['ratio']>=.20,(w,kind,count,result)
+                if w==390 and kind=='bomb':p.screenshot(path=str(OUT/('bomb-visible-'+str(count)+'.png')))
+                print('PASS',w,kind,count,result,flush=True)
+        p.close()
+    b.close()

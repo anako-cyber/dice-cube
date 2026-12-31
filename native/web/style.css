@@ -1305,3 +1305,10 @@ body.in-room .motion-notice.reward-use-private{max-width:min(74%,190px);gap:5px;
 
 /* V15: small impact follows the victim, never a duplicate notification flight. */
 .friendly-fire-contact{position:absolute;left:50%;top:50%;font-size:clamp(10px,2.4vw,16px);line-height:1;pointer-events:none;z-index:5;transform:translate(-50%,-50%);filter:drop-shadow(0 0 2px #fdb453)}
+
+/* Traps belong to the cell, not its occupant. A sole trap sits near the
+   lower-left edge so the pawn can overlap it without hiding the whole glyph.
+   Multi-object cells keep the established shared-width layout. */
+#game-board .cell-dynamic[data-count="1"]:has(>.board-item.bomb,>.board-item.freeze){justify-content:flex-start;padding-left:4%}
+#game-board .cell-dynamic[data-count="1"]>.board-item.bomb,
+#game-board .cell-dynamic[data-count="1"]>.board-item.freeze{flex-basis:45%;font-size:clamp(.65rem,44cqw,1.8rem)}
