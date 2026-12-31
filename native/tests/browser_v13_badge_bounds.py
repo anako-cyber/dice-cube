@@ -36,6 +36,7 @@ with sync_playwright() as pw:
     wait(p,"!!document.querySelector('.effect-transfer[data-item="+item+"]')")
     assert p.locator('.motion-token [data-effect="'+item+'"]').count()==0
    wait(p,"!!document.querySelector('.power-accent.in-badge[data-item="+item+"]')")
+   assert p.evaluate("item=>{const x=[...document.querySelectorAll('.power-accent.in-badge')].find(e=>e.dataset.item===item);return x?.dataset.glyphMotion===item&&x.firstElementChild.getAnimations().length>0}",item)
    data=p.evaluate("""item=>{const a=document.querySelector('.power-accent.in-badge[data-item="'+item+'"]'),host=a.parentElement,b=host.closest('.pawn-effect-badge'),c=b.querySelector('.pawn-effect-count');const r=a.getBoundingClientRect(),h=host.getBoundingClientRect(),q=b.getBoundingClientRect();return{width:r.width,height:r.height,hostWidth:h.width,hostHeight:h.height,within:r.left>=q.left-1&&r.right<=q.right+1&&r.top>=q.top-1&&r.bottom<=q.bottom+1,count:c.textContent,countVisible:getComputedStyle(c).visibility==='visible',extra:document.querySelectorAll('.effect-attachment[data-item="'+item+'"]').length}}""",item)
    assert data['width']<=data['hostWidth']+1 and data['height']<=data['hostHeight']+1 and data['within'] and data['countVisible'] and data['extra']==1,(w,item,data)
    wait(p,"!document.querySelector('.power-accent.in-badge[data-item="+item+"]')")

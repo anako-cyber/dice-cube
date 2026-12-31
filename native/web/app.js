@@ -973,20 +973,46 @@ function accentFrames(kind){
   default:return frames([0,-3,.65,0],[0,0,1,0],[0,0,1.05,0]);
  }
 }
+// Animate the actual small glyph path inside its fixed icon window. The
+// outline's position/size is reserved, even when two or three badges coexist.
+function glyphCharacterFrames(item){
+ const f=(x=0,y=0,sx=1,sy=sx,r=0,brightness=1)=>({transform:'translate('+x+'px,'+y+'px) rotate('+r+'deg) scale('+sx+','+sy+')',filter:'brightness('+brightness+')'});
+ const beats=(a,b,c,d)=>[f(...a),{...f(...b),offset:.30},{...f(...c),offset:.68},f(...d)];
+ switch(item){
+  case 'shield':return beats([0,0,.82,.82,0,.9],[0,0,1,1,0,1.5],[0,0,.96,.96,0,1.12],[0,0,.9,.9]);
+  case 'shield-trap':return beats([0,0,.78,.78,-16],[0,0,.92,.92,10,1.5],[0,0,.94,.94,-5],[0,0,.94,.94]);
+  case 'freeze':return beats([0,0,.42,.42,-12],[0,0,.74,.74,8,1.4],[0,0,1,1,0,1.16],[0,0,.96,.96]);
+  case 'break-ladders':return beats([0,0,.82,.82,10],[0,0,.94,.94,-7,1.35],[0,0,.94,.94,5],[0,0,.94,.94]);
+  case 'reverse-dice':return beats([0,0,.72,.72,28],[0,0,.86,.86,-24],[0,0,.9,.9,-63,1.25],[0,0,.95,.95]);
+  case 'double-dice':return beats([0,1,.74,.74,-22],[0,-1,.87,.87,20,1.2],[0,0,.91,.91,-12],[0,0,.95,.95]);
+  case 'heavy-dice':return beats([0,-2,.82,.82],[0,1,.94,.75,0,1.25],[0,0,.88,1],[0,0,.96,.96]);
+  case 'anchor':return beats([0,-2,.76,.76],[0,1,.90,.85,0,1.28],[0,0,.88,.98],[0,0,.96,.96]);
+  case 'lucky-charm':return beats([0,0,.68,.68,-27],[0,0,.94,.94,18,1.6],[0,0,.89,.89,-6,1.25],[0,0,.96,.96]);
+  case 'friendly-fire':return beats([0,1,.78,.68,-7],[0,-1,.90,1,5,1.5],[0,0,.84,.9,-5,1.18],[0,-1,.92,.92]);
+  case 'gravity':return beats([0,-2,.82,.70],[0,1,.77,1,0,1.28],[0,2,.86,.86],[0,0,.96,.96]);
+  case 'swap-place':return beats([-2,0,.8,.8],[2,0,.9,.9,0,1.25],[-1,0,.9,.9],[0,0,.96,.96]);
+  case 'cleanse':return beats([-2,0,.60,.60],[0,0,1,1,10,1.45],[2,0,.85,.85,-10],[0,0,.95,.95]);
+  case 'land-mine':return beats([0,-2,.78,.78],[0,1,.94,.85,0,1.3],[0,0,.9,.9],[0,0,.96,.96]);
+  default:return null; // Teleport and Dash retain their approved portal/bolt choreography.
+ }
+}
 function powerAccent(record,cue,target,duration,timing,iconHost=null){
  const spec=POWER_ACCENTS[cue?.item];if(!spec||!target||gameMotionReduced()||document.hidden)return Promise.resolve();
  const [color,path,kind]=spec,svg=svgEl('svg',{class:'power-accent'+(iconHost?' in-badge effect-attachment':''),viewBox:'0 0 24 24','aria-hidden':'true'});
  svg.dataset.item=cue.item;svg.dataset.kind=kind;
  svg.append(svgEl('path',{d:path,stroke:color,'stroke-width':1.7,fill:'none','stroke-linecap':'round','stroke-linejoin':'round'}));
+ const glyphFrames=glyphCharacterFrames(cue.item),glyph=svg.firstElementChild;
+ if(glyphFrames){svg.dataset.glyphMotion=cue.item;glyph.style.transformBox='fill-box';glyph.style.transformOrigin='center'}
+ const animateGlyph=()=>glyphFrames?animateOnce(record,glyph,glyphFrames,{duration:Math.min(390,duration),easing:'ease-out',fill:'none'},timing):Promise.resolve();
  if(iconHost){
   iconHost.classList.add('badge-icon-animating');iconHost.append(svg);
   // Preserve the original badge box, count and glyph slot. A shape-specific
   // mini animation stays within that slot instead of growing above the pawn.
   const bounded=[{opacity:1,transform:'translate(-50%,-50%) scale(.94)'},{opacity:1,transform:'translate(-50%,-50%) scale(1)',offset:.22},{opacity:1,transform:'translate(-50%,-50%) scale(1)',offset:.74},{opacity:0,transform:'translate(-50%,-50%) scale(.92)'}];
-  return animateOnce(record,svg,bounded,{duration:Math.min(390,duration),easing:'ease-out'},timing).finally(()=>{svg.remove();iconHost.classList.remove('badge-icon-animating')});
+  return Promise.all([animateOnce(record,svg,bounded,{duration:Math.min(390,duration),easing:'ease-out'},timing),animateGlyph()]).finally(()=>{svg.remove();iconHost.classList.remove('badge-icon-animating')});
  }
  target.append(svg);
- return animateOnce(record,svg,accentFrames(kind),{duration:Math.min(390,duration),easing:'ease-out'},timing).finally(()=>svg.remove());
+ return Promise.all([animateOnce(record,svg,accentFrames(kind),{duration:Math.min(390,duration),easing:'ease-out'},timing),animateGlyph()]).finally(()=>svg.remove());
 }
 // Measure a durable status's future slot in an inert, invisible copy of the
 // actual strip. No live badge/counter is introduced before the impact.
