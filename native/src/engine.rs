@@ -715,12 +715,25 @@ impl Room {
         profile: &mut Profile,
         except: Option<usize>,
     ) -> Result<(), String> {
-        if self.players.iter().enumerate().any(|(i, x)| {
-            Some(i) != except
-                && x.member()
-                && x.profile.nickname.eq_ignore_ascii_case(&profile.nickname)
-        }) {
-            return Err("Nickname sudah digunakan".into());
+        // Room-scoped display names, allocated authoritatively under the room
+        // lock. Keep earlier participants' names reserved for event/replay logs.
+        let name_taken = |name: &str| {
+            let key = name.to_lowercase();
+            self.players.iter().enumerate().any(|(i, x)| {
+                Some(i) != except && x.profile.nickname.to_lowercase() == key
+            })
+        };
+        if name_taken(&profile.nickname) {
+            let base = profile.nickname.clone();
+            for number in 2.. {
+                let suffix = format!(" {number}");
+                let prefix = base.chars().take(20 - suffix.chars().count()).collect::<String>();
+                let candidate = format!("{}{suffix}", prefix.trim_end());
+                if !name_taken(&candidate) {
+                    profile.nickname = candidate;
+                    break;
+                }
+            }
         }
         let taken = |c: &str| {
             self.players
@@ -2351,6 +2364,32 @@ mod tests {
         r.join(p).unwrap();
         r.start(0).unwrap();
         r
+    }
+    #[test]
+    fn room_nickname_collisions_allocate_unique_suffixes() {
+        let mut r = room(false, false);
+        r.phase = "lobby".into();
+        r.players[0].profile.nickname = "Mochi".into();
+        r.players[1].profile.nickname = "Mochi 2".into();
+        let mut p = profile(2);
+        p.nickname = "mochi".into();
+        r.join(Player::new(p, false)).unwrap();
+        assert_eq!(r.players.last().unwrap().profile.nickname, "mochi 3");
+        let i = r.players.len() - 1;
+        let mut edit = r.players[i].profile.clone();
+        r.assign_profile(&mut edit, Some(i)).unwrap();
+        assert_eq!(edit.nickname, "mochi 3");
+        r.players[0].profile.nickname = "あ".repeat(20);
+        let mut long = profile(3);
+        long.nickname = "あ".repeat(20);
+        r.join(Player::new(long, false)).unwrap();
+        let assigned = &r.players.last().unwrap().profile.nickname;
+        assert_eq!(assigned, &format!("{} 2", "あ".repeat(18)));
+        assert_eq!(assigned.chars().count(), 20);
+        let mut other = profile(4);
+        other.nickname = "MOCHI 2".into();
+        r.assign_profile(&mut other, None).unwrap();
+        assert_eq!(other.nickname, "MOCHI 2 2");
     }
     #[test]
     fn join_order_host_humans_then_bots_and_legacy_random() {
