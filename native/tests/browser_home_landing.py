@@ -21,10 +21,12 @@ with sync_playwright() as pw:
             r=page.locator(sel).bounding_box()
             assert r and r['y']>=0 and r['y']+r['height']<=height,(label,sel,r)
         assert page.locator('#home-quick-name').inner_text()=='Ayu'
+        assert page.locator('#home-cover-board .cell').count()==100
+        assert page.locator('#home-cover-board [data-snake]').count()==8
         # No decorative layer may obscure the large primary button.
         assert page.locator('#home-quick-solo').evaluate("el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return el.contains(hit)}")
         if width<=740:
-            art=page.locator('.home-cover-art svg').bounding_box()
+            art=page.locator('.home-cover-art').bounding_box()
             action=page.locator('#home-quick-solo').bounding_box()
             assert art['y']+art['height']<=action['y']+1,(label,art,action)
         page.screenshot(path=str(out/f'01-home-{label}.png'))
