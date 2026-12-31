@@ -41,3 +41,5 @@ A capped known item remains in inventory. A capped sealed reward may still
 be kept or discarded; the generic rejection does not reveal its identity.
 The private inventory slot's server-supplied validation is displayed in the
 disabled Use button's explanation.
+
+Swap: both real swap participants receive a small transient icon at the same cue, animated during their paired movement and faded on landing; no icon for a failed swap. The existing movement paths remain unchanged.

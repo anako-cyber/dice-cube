@@ -585,7 +585,7 @@ function positionAll(record){
  layoutPawnNames(record,visible);syncStartTokens(record,record.running);
 }
 function snapMotion(record){record.visual=new Map(record.authoritative);positionAll(record)}
-function cancelMotion(record,snap){record.dashAttachment?.node.remove();record.dashAttachment=null;stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();for(const flight of record.layer.parentElement.parentElement.querySelectorAll('.cue-flight-foreground'))flight.remove();for(const pickup of record.layer.parentElement.querySelectorAll('.gift-pickup-ready'))pickup.classList.remove('gift-pickup-ready');for(const accent of record.layer.parentElement.querySelectorAll('.power-accent,.motion-power-trail'))accent.remove();for(const icon of [...record.layer.querySelectorAll('.badge-icon-animating'),...$('start-tokens').querySelectorAll('.badge-icon-animating')])icon.classList.remove('badge-icon-animating');for(const symbol of record.layer.parentElement?.querySelectorAll('.board-item-symbol[data-detonating]')||[]){symbol.textContent='💣';delete symbol.dataset.detonating}for(const a of [...record.layer.querySelectorAll('.effect-attachment,.effect-attachment-anchor'),...$('start-tokens').querySelectorAll('.effect-attachment,.effect-attachment-anchor')])a.remove();record.presentedEffects=null;if(record.layer.parentElement?.id==='game-board')hideMapNotice();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
+function cancelMotion(record,snap){record.dashAttachment?.node.remove();record.dashAttachment=null;for(const node of record.swapAttachments?.values()||[])node.remove();record.swapAttachments?.clear();stopRollAnticipation();record.generation++;record.queue.length=0;for(const a of record.animations){try{a.cancel()}catch{}}record.animations.clear();for(const t of record.tokens.values()){t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource}record.running=false;record.startTransfers?.clear();record.layer.parentElement?.classList.remove('start-flight');record.layer.parentElement?.removeAttribute('data-motion-running');record.fx.replaceChildren();for(const flight of record.layer.parentElement.parentElement.querySelectorAll('.cue-flight-foreground'))flight.remove();for(const pickup of record.layer.parentElement.querySelectorAll('.gift-pickup-ready'))pickup.classList.remove('gift-pickup-ready');for(const accent of record.layer.parentElement.querySelectorAll('.power-accent,.motion-power-trail'))accent.remove();for(const icon of [...record.layer.querySelectorAll('.badge-icon-animating'),...$('start-tokens').querySelectorAll('.badge-icon-animating')])icon.classList.remove('badge-icon-animating');for(const symbol of record.layer.parentElement?.querySelectorAll('.board-item-symbol[data-detonating]')||[]){symbol.textContent='💣';delete symbol.dataset.detonating}for(const a of [...record.layer.querySelectorAll('.effect-attachment,.effect-attachment-anchor'),...$('start-tokens').querySelectorAll('.effect-attachment,.effect-attachment-anchor')])a.remove();record.presentedEffects=null;if(record.layer.parentElement?.id==='game-board')hideMapNotice();if(snap){snapMotion(record);if(state&&record.matchId===state.matchId){const last=[...(state.recentFrames||[])].reverse().find(f=>f.dice!=null);renderDie(state.phase==='lobby'?null:last?.dice??state.dice??null)}}refreshMotionControls()}
 function animateOnce(record,element,keyframes,options,timing=null){
  if(!element.animate||gameMotionReduced()||document.hidden)return Promise.resolve();
  const elapsed=motionElapsed(timing);if(elapsed>=options.duration)return Promise.resolve();
@@ -729,10 +729,13 @@ async function moveToken(record,event,speed,generation,timing=null){
  const t=record.tokens.get(event.playerId);if(!t)return;
  const dashAttachment=event.source==='Dash'&&record.dashAttachment?.id===event.playerId?record.dashAttachment.node:null;
  if(dashAttachment&&dashAttachment.parentElement!==t.el)t.el.append(dashAttachment);
+ const swapAttachment=event.source==='Swap'?record.swapAttachments?.get(event.playerId):null;
+ if(swapAttachment&&swapAttachment.parentElement!==t.el)t.el.append(swapAttachment);
  const isBoard=record.layer.parentElement?.id==='game-board',fromStart=isBoard&&event.from===0,toStart=isBoard&&event.to===0;
  const fallback=movementPoints(record,event),visualDuration=timing?.durationMs??Math.max(65,fallback.duration*speed*(record.tempoFactor||1.75));
  if(timing&&motionElapsed(timing)>=visualDuration){
   if(dashAttachment){dashAttachment.remove();if(record.dashAttachment?.node===dashAttachment)record.dashAttachment=null}
+  if(swapAttachment){swapAttachment.remove();record.swapAttachments?.delete(event.playerId)}
   if(fromStart&&motionElapsed(timing)<visualDuration+(timing.settleMs||0)){
    syncStartTokens(record);record.startTransfers.set(event.playerId,'out');
    record.railTiming=timing;record.railLeadMs=firstBoardLandingMs(event,visualDuration);syncStartTokens(record,true);
@@ -777,6 +780,7 @@ async function moveToken(record,event,speed,generation,timing=null){
  try{await animateOnce(record,t.el,keyframes,{duration:visualDuration,easing:['dice','Land Mine','Gravity','Dash','Swap','Friendly Fire'].includes(event.source)?'linear':event.source==='Ular'?'cubic-bezier(.38,.08,.65,.98)':'cubic-bezier(.32,.05,.25,1)',fill:'none'},timing)}
  finally{clearTimeout(armTimer);if(generation===record.generation)armDeparture(record,event);tracking=false;cancelAnimationFrame(raf);t.el.style.removeProperty('--moving-tag-x');t.el.style.removeProperty('--moving-tag-y')}
  if(dashAttachment){fadeRemove(dashAttachment,260);if(record.dashAttachment?.node===dashAttachment)record.dashAttachment=null}
+ if(swapAttachment){fadeRemove(swapAttachment,260);if(record.swapAttachments?.get(event.playerId)===swapAttachment)record.swapAttachments.delete(event.playerId)}
  if(generation!==record.generation)return;record.startTransfers.delete(event.playerId);if(!record.startTransfers.size)record.layer.parentElement.classList.remove('start-flight');record.visual.set(event.playerId,event.to);t.el.classList.remove('motion-moving');delete t.el.dataset.motionSource;t.el.style.opacity='1';positionAll(record);
 }
 // The six permanent cube faces have opposite values summing to seven. Rotate a rigid
@@ -1046,12 +1050,29 @@ function pulseExistingBadge(record,cue,target,duration,timing){
  badge.dataset.refreshed=cue.item;const pulse=animateOnce(record,badge,[{filter:'brightness(1)'},{filter:'brightness(1.45)',offset:.4},{filter:'brightness(1)'}],{duration:Math.min(360,duration),easing:'ease-out'},timing);
  return Promise.all([pulse,powerAccent(record,cue,target,duration,timing,icon)]).finally(()=>delete badge.dataset.refreshed);
 }
+function showSwapPairIcons(record,event){
+ // Only real, opposite server-authored movements may identify the second
+ // player. No inferred target, status, or icon on a failed/invalid Swap.
+ const actor=event.effectCue?.playerId;
+ const ix=record.queue.findIndex(e=>e.movement?.source==='Swap'&&e.movement?.playerId===actor);
+ const first=record.queue[ix],second=record.queue[ix+1],a=first?.movement,b=second?.movement;
+ if(ix<0||!a||!b||b.source!=='Swap'||a.playerId===b.playerId||a.from!==b.to||a.to!==b.from)return;
+ const targets=[cueTarget(record,a.playerId),cueTarget(record,b.playerId)];if(targets.some(t=>!t))return;
+ record.swapAttachments??=new Map();
+ for(const [i,e] of [first,second].entries()){
+  const id=e.movement.playerId;record.swapAttachments.get(id)?.remove();
+  const node=E('span','effect-attachment swap-side-icon',names['swap-place'][0]);node.dataset.item='swap-place';node.dataset.swapRole=i===0?'initiator':'target';node.setAttribute('aria-hidden','true');
+  targets[i].append(node);record.swapAttachments.set(id,node);
+  const deadline=(e.motion?.startAtMs||serverNowMs())+(e.motion?.durationMs||800)+180;
+  setTimeout(()=>{if(record.swapAttachments?.get(id)===node){record.swapAttachments.delete(id);fadeRemove(node)}},Math.max(100,deadline-serverNowMs()));
+ }
+}
 async function transferEffectCue(record,event,notice,duration){
  const cue=event.effectCue;if(!cue||cue.origin==='blocked'||cue.item==='land-mine'||gameMotionReduced()||document.hidden)return;
  if(cue.item==='freeze'&&cue.origin==='notice')return; // expiry or trap placement is not a self-attachment
  const target=cueTarget(record,cue.playerId);if(!target)return;
  if(cue.item==='friendly-fire'){presentEffectState(record,event.effectState);if(cue.origin==='collision')return;return pulseExistingBadge(record,cue,target,Math.min(360,duration),event.motion)}
- if(DIRECT_POWER_FX.has(cue.item)){presentEffectState(record,event.effectState);return powerAccent(record,cue,target,Math.min(390,duration),event.motion)}
+ if(DIRECT_POWER_FX.has(cue.item)){presentEffectState(record,event.effectState);if(cue.item==='swap-place')showSwapPairIcons(record,event);return powerAccent(record,cue,target,Math.min(390,duration),event.motion)}
  const old=record.presentedEffects?.players?.find(p=>p.id===cue.playerId);
  if(cue.item!=='gift'&&activeEffects(old,record.presentedEffects?.friendlyFire||0).some(e=>e.id===cue.item)){
   if(cue.item==='freeze'&&cue.origin==='trap')presentBoardItems(record,event.boardItems);

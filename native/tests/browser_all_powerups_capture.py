@@ -96,7 +96,7 @@ def make_scenes():
         checks=["impact:shield-trap","pos:0:52","absent:freeze:52","no-badge:0:freeze","fade:shield-trap"],capture="impact:shield-trap"),
       scene("05-swap-place","swap-place","Swap Place","Ayu dan Bima bertukar petak serentak.",
         events=[notice("swap-place"),move(0,32,46,"Swap",750,pair=True),move(1,46,32,"Swap",750)],
-        checks=["notice:Swap Place","move:0:Swap","move:1:Swap","pos:0:46","pos:1:32","swap-together"],capture="swap-together"),
+        checks=["notice:Swap Place","swap-icons-before","swap-icons-moving","swap-icons-small","swap-icons-cleared","move:0:Swap","move:1:Swap","pos:0:46","pos:1:32","swap-together"],capture="swap-together"),
       scene("06-teleport","teleport","Teleport","Ayu berpindah 32 ke 56.",
         events=[notice("teleport"),move(0,32,56,"Teleport",760)],
         checks=["notice:Teleport","move:0:Teleport","pos:0:56"],capture="move:0:Teleport"),
@@ -243,7 +243,10 @@ INIT_JS = """()=>{
   for(const k of ['bomb','freeze','gift'])if(!document.querySelector('#game-board .cell[data-pos="'+(k==='gift'?34:52)+'"] .'+k))a.add('absent:'+k+':'+(k==='gift'?34:52));
   const live=$('latest-log').querySelector('.latest-highlight')?.textContent||'';
   if(live.includes('Gravity'))a.add('event:Gravity');if(live.includes('Tangga'))a.add('event:Tangga');
-  if(nodes.filter(x=>x.dataset.motionSource==='Swap').length===2)a.add('swap-together');
+  const swaps=[...document.querySelectorAll('.swap-side-icon:not(.visual-fading)')];const movingSwap=nodes.filter(x=>x.dataset.motionSource==='Swap');
+  if(swaps.length===2&&new Set(swaps.map(x=>x.dataset.swapRole)).size===2){if(movingSwap.length===0)a.add('swap-icons-before');if(movingSwap.length===2&&swaps.every(x=>x.closest('.motion-token')?.dataset.motionSource==='Swap'))a.add('swap-icons-moving');if(swaps.every(x=>x.getBoundingClientRect().width<=15&&x.getBoundingClientRect().height<=15))a.add('swap-icons-small')}
+  if(!r.running&&!document.querySelector('.swap-side-icon'))a.add('swap-icons-cleared');
+  if(movingSwap.length===2)a.add('swap-together');
   const dashBolt=document.querySelector('.motion-token[data-motion-source=Dash] .effect-attachment[data-item=dash]:not(.visual-fading)');if(dashBolt){a.add('dash-attached-while-moving');if(getComputedStyle(dashBolt).animationName==='dash-bolt-charge'&&getComputedStyle(dashBolt,'::after').animationName==='dash-bolt-sparks')a.add('dash-bolt-energized')}
   const ex=r.presentedEffects?.players.find(p=>p.id===qaIds[0])||state.players[0];
   const ownerToken=r.tokens.get(qaIds[0]).el;
