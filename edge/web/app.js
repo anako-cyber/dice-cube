@@ -2,22 +2,22 @@
 const $=id=>document.getElementById(id);
 const E=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
 const names={
- 'friendly-fire':['🔥','Friendly Fire','Global 5–16 roll (termasuk roll bonus): mendarat dari roll pada pemain lain mengirim mereka ke 0.'],
- 'shield':['🛡️','Shield','Lindungi dari ular: 1–2 charge. Peluang 2 charge lebih besar di bawah. Berkurang setiap roll atau saat efek gerak terpisah menahan ular.'],
- 'shield-trap':['⚙️','Shield Trap','Lindungi dari Land Mine dan Freeze Trap: 1–2 charge. Peluang 2 charge lebih besar di bawah. Berkurang setiap roll atau saat efek gerak terpisah menahan trap.'],
- 'swap-place':['🔀','Swap Place','Tukar posisi dengan target acak yang sah. Peluang arah mengikuti petak: bawah cenderung maju, atas mundur. Winner dan Anchor tidak dipilih.'],
- 'teleport':['🌀','Teleport','Maju maksimal 30 atau mundur maksimal 50; tujuan maksimum 90. Peluang arah mengikuti posisi.'],
- 'freeze':['🧊','Freeze','Acak setelah dipakai: bawah lebih mungkin Freeze Trap, tengah 50:50, atas lebih mungkin Self Freeze (skip giliran pribadi berikutnya). Jika petak tidak sah, Self Freeze. Di kaki tangga, trap hanya kena jika pemain gagal naik.'],
- 'break-ladders':['🪜','Break Ladders','Langsung memblokir tangga. Jatah 2: berkurang setiap roll atau bila gerak item terpisah memblokir tangga; sekali per rangkaian.'],
- 'gravity':['↕️','Gravity','Arah dan jarak (1–35 petak) diacak saat dipakai: bawah cenderung maju, 41–59 seimbang, atas cenderung mundur.'],
- 'reverse-dice':['↩️','Reverse Dice','Dadu bergerak mundur selama 2 roll.'],
- 'double-dice':['🎲','Double Dice','Satu roll tambahan setelah roll utama dan seluruh event selesai. Sebelum roll pertama pada giliran sendiri: siapkan bonus untuk giliran ini. Setelah roll atau di luar giliran: tunggu giliran pribadi berikutnya yang bisa dimainkan.'],
- 'land-mine':['💣','Land Mine','Pasang bom di petak saat ini; siap untuk lawan setelah dadu berhenti atau lawan mendarat. Pemilik aman sampai roll sah atau meninggalkan petak; korban mundur 10. Kepala ular, START/FINISH tidak sah. Di kaki tangga, bom hanya kena jika pemain gagal naik.'],
- 'dash':['⚡','Dash','Maju 3–8 petak, makin pendek di atas 80 (3–6, 2–4, 1–3). Bisa mencapai FINISH. Tidak membuka Hardcore Lock.'],
- 'anchor':['⚓','Anchor','Cegah menjadi target Swap sampai awal giliran sendiri berikutnya.'],
- 'lucky-charm':['🍀','Lucky Charm','Tambahan 10 poin persentase Lucky Mystery Box untuk 2 roll berikutnya.'],
- 'heavy-dice':['🧱','Heavy Dice','75% peluang dadu 1–3 untuk satu roll berikutnya.'],
- 'cleanse':['✨','Cleanse','Hapus Reverse, Break Ladders, Heavy Dice, dan satu pending Freeze.']
+ 'friendly-fire':['🔥','Friendly Fire','Selama 5–16 lemparan semua pemain, lawan yang kamu darati lewat dadu kembali ke START.'],
+ 'shield':['🛡️','Shield','Melindungimu dari ular. Bertahan 1–2 lemparan atau berkurang saat menahan ular di luar lemparan.'],
+ 'shield-trap':['⚙️','Shield Trap','Melindungimu dari bom dan Freeze Trap. Bertahan 1–2 lemparan atau berkurang saat menahan jebakan di luar lemparan.'],
+ 'swap-place':['🔀','Swap Place','Tukar posisi dengan pemain lain secara acak. Pemain yang memakai Anchor tidak bisa ditukar.'],
+ 'teleport':['🌀','Teleport','Pindah secara acak, hingga 30 petak maju atau 50 petak mundur.'],
+ 'freeze':['🧊','Freeze','Bisa memasang jebakan es atau membuatmu melewatkan satu giliran berikutnya.'],
+ 'break-ladders':['🪜','Break Ladders','Membuatmu gagal naik tangga. Bertahan 2 lemparan atau berkurang saat menghalangi tangga di luar lemparan.'],
+ 'gravity':['↕️','Gravity','Bergerak maju atau mundur hingga 35 petak. Hati-hati, arah geraknya acak!'],
+ 'reverse-dice':['↩️','Reverse Dice','Bergerak mundur sesuai angka dadu selama 2 lemparan.'],
+ 'double-dice':['🎲','Double Dice','Lempar dadu sekali lagi setelah lemparan utama selesai. Jika dipakai setelah melempar, bonus menunggu giliran berikutnya.'],
+ 'land-mine':['💣','Land Mine','Pasang bom di petakmu. Pemain yang terkena bom mundur 10 petak.'],
+ 'dash':['⚡','Dash','Melaju hingga 8 petak. Makin dekat FINISH, makin pendek larinya. Bisa mencapai FINISH; tidak membuka Hardcore.'],
+ 'anchor':['⚓','Anchor','Lindungi posisimu dari Swap sampai giliranmu berikutnya.'],
+ 'lucky-charm':['🍀','Lucky Charm','Perbesar peluang mendapat Mystery Box selama 2 lemparan.'],
+ 'heavy-dice':['🧱','Heavy Dice','Dadu lebih sering menghasilkan angka 1–3 pada lemparan berikutnya.'],
+ 'cleanse':['✨','Cleanse','Hilangkan Reverse Dice, Break Ladders, Heavy Dice, dan satu giliran Freeze yang belum dilewati.']
 };
 const readLocal=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const writeLocal=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{toast('Penyimpanan lokal penuh',true)}};
@@ -220,7 +220,7 @@ function hardcoreAvatar(p,locked){const wrap=E('span','hardcore-avatar'+(locked?
 function pawnName(p,locked=false){const name=E('span','pawn-name'+(locked?' pawn-name-locked':''),p.nickname||'Player');name.title=(p.nickname||'Player')+(locked?' · Hardcore terkunci':'');name.setAttribute('aria-label',name.title);name.style.setProperty('--pawn-color',p.color);return name}
 const EFFECT_BADGES=[
  ['freeze','freeze','giliran pribadi berikutnya terlewati'],['reverse','reverse-dice','roll'],['breakLadder','break-ladders','roll'],
- ['heavy','heavy-dice','roll'],['shield','shield','charge'],['trapShield','shield-trap','charge'],
+ ['heavy','heavy-dice','roll'],['shield','shield','sisa perlindungan'],['trapShield','shield-trap','sisa perlindungan'],
  ['anchor','anchor','hingga awal giliran berikutnya'],['charm','lucky-charm','roll'],['extra','double-dice','roll tambahan']
 ];
 function activeEffects(player,global=0){
@@ -237,7 +237,10 @@ function activeEffects(player,global=0){
  }
  return effects;
 }
-function effectDescription({id,count,unit}){return names[id][1]+' · '+(id==='anchor'?unit:count+' '+unit)}
+function playerProtectionCopy(text=''){
+ return String(text??'').replace(/^(Shield(?: Trap)?(?: .*?)?: tersisa \d+|Perlindungan (?:ular|jebakan) aktif · \d+) charge$/,'$1 perlindungan');
+}
+function effectDescription({id,count,unit}){return names[id][1]+' · '+(id==='anchor'?unit:unit==='sisa perlindungan'?'Sisa '+count+' perlindungan':count+' '+unit)}
 function effectBadge(effect){
  const {id,count}=effect,el=E('span','pawn-effect-badge');
  el.dataset.effect=id;el.dataset.pending=String(!!effect.pending);el.dataset.remaining=String(count);el.title=effectDescription(effect);el.setAttribute('aria-label',el.title);
@@ -1668,7 +1671,7 @@ async function joinRoom(fromInvite=false){
 const realtime={socket:null,connecting:false,ready:false,retry:null,ping:null,deadline:null,generation:0,failures:0,lastPacket:0,seq:0,pendingPing:null,queued:null,lastRtt:0};
 function liveStatus(mode){
  const el=$('server-status');el.dataset.transport=mode;
- el.title=mode==='wss'?'Realtime WebSocket terenkripsi':'HTTP API · sinkronisasi fallback';
+ el.title='Status koneksi permainan';
 }
 function clearLiveTimers(){
  clearTimeout(realtime.deadline);clearInterval(realtime.ping);
@@ -1740,7 +1743,7 @@ async function connectLive(){
     realtime.lastPacket=performance.now();
     if(!realtime.ready){
      realtime.ready=true;realtime.failures=0;clearTimeout(realtime.deadline);realtime.deadline=null;
-     $('server-status').textContent='Rust online';liveStatus('wss');
+     $('server-status').textContent='Server online';liveStatus('wss');
      realtime.ping=setInterval(()=>pingLive(socket),5000);pingLive(socket);
     }
     const received=performance.now();syncServerClock(message.state.serverTimeMs,received-realtime.lastRtt,received,false);
@@ -1779,7 +1782,7 @@ async function poll(force=false){
  try{
   const res=await api('/api/state/'+active.code+(state?'?since='+state.version:''),'GET',null,true);
   if(session!==active)return;
-  $('server-status').textContent='Rust online';liveStatus(liveHealthy()?'wss':'http');applyLiveState(res.state);
+  $('server-status').textContent='Server online';liveStatus(liveHealthy()?'wss':'http');applyLiveState(res.state);
  }catch(e){
   if(session!==active)return;$('server-status').textContent='Reconnect…';
   if(e.status===401||e.status===404){const ended=state?.phase==='game_over'&&state.continueDeadline&&serverNowMs()>=state.continueDeadline*1000;resetSession();toast(ended?'Waktu Continue habis. Kembali ke Home.':e.message,!ended)}
@@ -1919,7 +1922,7 @@ function historyEvent(text,live=false,latest=false){
  else if(/continue|host|pertandingan/i.test(text)){icon='🏁';kind='status'}
  const row=E('div','history-entry history-'+kind+(live?' live-entry':'')+(latest?' latest-highlight':''));
  row.dataset.eventText=text;
- if(live)row.title=text;
+ if(live)row.title=playerProtectionCopy(text);
  if(icon){const glyph=E('span','history-icon',icon);glyph.setAttribute('aria-hidden','true');row.append(glyph)}
  const content=E('span','history-copy');row.append(content);
  if(roll){content.append(E('strong','history-name',roll[1]),document.createTextNode(' roll '),E('strong','history-number',roll[2]));return row}
@@ -1927,10 +1930,10 @@ function historyEvent(text,live=false,latest=false){
  if(item){content.append(E('strong','history-name',text.slice(0,used)),document.createTextNode(' memakai '),E('strong','history-number',item[1]));return row}
  const namesByLength=(state?.players||[]).map(p=>p.profile.nickname).filter(Boolean).sort((a,b)=>b.length-a.length);
  const name=namesByLength.find(n=>text.startsWith(n+' ')||text.startsWith(n+':'));
- if(name){content.append(E('strong','history-name',name),document.createTextNode(text.slice(name.length)));return row}
+ if(name){content.append(E('strong','history-name',name),document.createTextNode(playerProtectionCopy(text).slice(name.length)));return row}
  const turnPrefix='Giliran ',turnName=text.startsWith(turnPrefix)?text.slice(turnPrefix.length):null;
  if(turnName){content.append(document.createTextNode(turnPrefix),E('strong','history-name',turnName));return row}
- content.textContent=text;return row;
+ content.textContent=playerProtectionCopy(text);return row;
 }
 function renderActivityLog(){
  const feed=$('activity-log'),reader=historyReader(feed),items=state.log||[],key=state.code;
@@ -2286,7 +2289,7 @@ function updateTimer(){
  if(!deadline){timer.textContent='–';timer.classList.remove('timer-urgent');timer.removeAttribute('title');return}
  const shown=secondsRemaining(deadline);
  timer.textContent=shown+'s';timer.classList.toggle('timer-urgent',shown<=5);
- timer.title=serverClock?'Hitung mundur sinkron dengan server':'Menunggu sinkronisasi server';
+ timer.title=serverClock?'Sisa waktu giliran':'Menyesuaikan waktu giliran';
 }
 function hideRewardFeedback(){
  clearTimeout(rewardFeedbackTimer);const card=$('reward-feedback');card.classList.add('hidden');document.body.append(card);
@@ -2306,7 +2309,7 @@ function showRewardFeedback(receipt){
  const origin=receipt.number?' · #'+receipt.number+(receipt.source==='Lucky'?' Lucky':receipt.source==='Board'?' Petak':''):receipt.source==='Inventory'?' · Inventory':'';
  $('feedback-kicker').textContent=(({kept:'DISIMPAN',used:'DIPAKAI',discarded:'DIBUANG'})[receipt.outcome]||'HADIAH')+origin;
  $('feedback-title').textContent=kept?'Hadiah tersimpan':info[1];
- $('feedback-detail').textContent=receipt.detail+(receipt.remaining?' · '+receipt.remaining+' box lagi':'');
+ $('feedback-detail').textContent=playerProtectionCopy(receipt.detail)+(receipt.remaining?' · '+receipt.remaining+' box lagi':'');
  $('feedback-description').textContent='';
  card.classList.remove('hidden');placeRewardFeedback();
  if(!reducedMotion())card.animate([{opacity:0,transform:'translate(-50%,-6px)'},{opacity:1,transform:'translate(-50%,0)'}],{duration:150,easing:'ease-out'});
@@ -2343,7 +2346,7 @@ function showRewardUseReveal(receipt,gate,next=null,source=null,fontSize=null,fr
  // Reduced motion keeps the same single canonical notice for immediate items.
  if(shared&&gameMotionReduced())return 0;
  const deferred=/giliran pribadi berikutnya/i.test(receipt.detail||'');
- const event=shared||{playerId,notice:[info[0],info[1],receipt.detail||'Hadiah dipakai']};
+ const event=shared||{playerId,notice:[info[0],info[1],playerProtectionCopy(receipt.detail||'Hadiah dipakai')]};
  const shell=$('motion-notice').parentElement,balloon=E('span','motion-notice reward-use-private');
  // Shared geometry is measured using the exact existing notice shape, but
  // the temporary node never paints or interferes with the public balloon.
@@ -2527,7 +2530,7 @@ function syncInventoryDetail(){
  const invalid=mine?(tile===0||tile===100?'START/FINISH':Object.hasOwn(state.map.snakes||{},tile)?'kepala ular':!state.settings.bombLanding&&Object.hasOwn(state.bombs||{},tile)?'sudah berisi bom':''):'';
  const freezeBlocked=freeze&&(tile===0||tile===100||Object.hasOwn(state.freezeTraps||{},tile));
  const cap=state.inventoryUseProblems?.[inventoryDetail.slot]||'';
- $('item-use').disabled=!allowed||!!invalid||!!cap;$('item-use-help').textContent=!allowed?'Tunggu aksi dan gerakan selesai.':invalid?'Petak tidak valid ('+invalid+'). Land Mine tetap tersimpan.':cap?cap:freezeBlocked?'Freeze Trap tidak dapat dipasang di sini; jika hasilnya trap, berubah menjadi Self Freeze.':atFoot&&trap?'Kaki tangga: jebakan hanya kena jika pemain gagal naik.':'Pakai sekarang atau simpan untuk giliran berikutnya.';
+ $('item-use').disabled=!allowed||!!invalid||!!cap;$('item-use-help').textContent=!allowed?'Tunggu aksi dan gerakan selesai.':invalid?'Petak tidak valid ('+invalid+'). Land Mine tetap tersimpan.':cap?cap:freezeBlocked?'Di petak ini, Freeze akan membuatmu melewatkan giliran.':atFoot&&trap?'Kaki tangga: jebakan hanya kena jika pemain gagal naik.':'Pakai sekarang atau simpan untuk giliran berikutnya.';
 }
 function openInventoryDetail(slot){
  const me=state?.players.find(p=>p.id===session?.playerId);
@@ -2535,7 +2538,7 @@ function openInventoryDetail(slot){
  const item=me.inventory[slot],info=Object.hasOwn(names,item)?names[item]:null;if(!info)return;
  const origin=$('inventory-slots').children[slot]?.querySelector('b'),sourceRect=origin?.getBoundingClientRect();
  $('item-dialog').querySelector('.action-error')?.remove();inventoryDetail={slot,item,matchId:state.matchId,sourceRect};
- $('item-detail-icon').textContent=info[0];$('item-detail-title').textContent=info[1];$('item-detail-desc').textContent=({'land-mine':'Pasang bom di petak saat ini. Aktif setelah ditinggalkan; korban mundur 10 petak.','freeze':'50:50: Self Freeze (lewati giliran pribadi berikutnya) atau pasang Freeze Trap.'})[item]||info[2];syncInventoryDetail();
+ $('item-detail-icon').textContent=info[0];$('item-detail-title').textContent=info[1];$('item-detail-desc').textContent=info[2];syncInventoryDetail();
  if(inventoryDetail&&!$('item-dialog').open){const dialog=$('item-dialog');dialog.classList.remove('receipt-resolved');dialog.showModal();if(!gameMotionReduced()){dialog.animate([{opacity:0,transform:'translateY(8px) scale(.97)'},{opacity:1,transform:'none'}],{duration:200,easing:'ease-out'});const target=$('item-detail-icon'),b=target.getBoundingClientRect();if(sourceRect?.width&&b.width){const dx=sourceRect.left+sourceRect.width/2-b.left-b.width/2,dy=sourceRect.top+sourceRect.height/2-b.top-b.height/2;target.animate([{transform:'translate('+dx+'px,'+dy+'px) scale(.65)',opacity:.5},{transform:'none',opacity:1}],{duration:260,easing:'cubic-bezier(.2,.8,.3,1)'})}}}
 }
 $('item-dialog').addEventListener('close',()=>{if(!$('item-dialog').open)hideInventoryDetail()});
@@ -2591,8 +2594,8 @@ function renderReward(){
  if(!p||p.playerId!==session.playerId){if(dialog.open)dialog.close();placeRewardFeedback();return}
  closeDiceSettings();
  const blind=p.kind==='reward';
- const item=blind?['🎁','Mystery Box','Pilih aksi. Isi hadiah masih rahasia.']:(names[p.item]||['🧊','Freeze','Server mengacak efek Freeze.']);
- $('reward-icon').textContent=item[0];$('reward-title').textContent=item[1]+(p.kind==='freeze'?' — hasil acak':'');$('reward-desc').textContent=item[2];$('reward-origin').textContent=blind?(p.number?'HADIAH #'+p.number+' · ':'')+(p.source==='Lucky'?'Lucky Roll':p.source==='Board'?'Dari petak':'Mystery Box')+(' · '+(1+(p.remaining||0))+' box tersisa'):'HASIL ACAK SERVER';
+ const item=blind?['🎁','Mystery Box','Pilih aksi. Isi hadiah masih rahasia.']:(names[p.item]||['🧊','Freeze','Efek Freeze dipilih secara acak.']);
+ $('reward-icon').textContent=item[0];$('reward-title').textContent=item[1]+(p.kind==='freeze'?' — hasil acak':'');$('reward-desc').textContent=item[2];$('reward-origin').textContent=blind?(p.number?'HADIAH #'+p.number+' · ':'')+(p.source==='Lucky'?'Lucky Roll':p.source==='Board'?'Dari petak':'Mystery Box')+(' · '+(1+(p.remaining||0))+' box tersisa'):'HASIL ACAK';
  const inventory=state.players.find(x=>x.id===session.playerId)?.inventory||[];
  $('reward-capacity').classList.toggle('hidden',!blind);$('reward-capacity').textContent=inventory.length>=3?'Inventory 3/3 penuh · Keep tidak tersedia':'Inventory '+inventory.length+'/3 slot terisi';
  const key=p.kind+'-'+state.turn+'-'+state.rollNumber+'-'+(p.number||0)+'-'+inventory.length;
@@ -2815,7 +2818,7 @@ async function previewEditor(){
 }
 function refreshSavedMaps(){const el=$('saved-maps');el.replaceChildren();for(const m of customMaps){const row=E('div','saved-map-row');row.append(E('b',null,m.name));const btn=E('button','ghost','Hapus lokal');btn.addEventListener('click',()=>{customMaps=customMaps.filter(x=>x.id!==m.id);writeLocal('rung-maps',customMaps);refreshSavedMaps();refreshMaps()});row.append(btn);el.append(row)}}
 async function saveCustom(){try{const m=editorMap();const r=await api('/api/map/validate','POST',{map:m});customMaps.push(r.map);customMaps=customMaps.slice(-20);writeLocal('rung-maps',customMaps);refreshMaps();refreshSavedMaps();$('map-select').value=r.map.id;renderHomeBoard();$('editor-result').textContent='✓ Map valid, tersimpan di browser.';board($('editor-board'),r.map,[],previewArena(r.map,'powerups'));toast('Map baru berhasil disimpan')}catch(e){$('editor-result').textContent=e.message;toast(e.message,true)}}
-function buildCodex(){const grid=$('codex-grid');grid.replaceChildren();for(const item of config.powerups.items){const [icon,title,desc]=names[item.id];const card=E('article','panel codex-card');card.append(E('span','codex-icon',icon),E('h2',null,title),E('span','pill','Weight '+item.weight),E('p',null,desc));grid.append(card)}}
+function buildCodex(){const grid=$('codex-grid');grid.replaceChildren();for(const item of config.powerups.items){const [icon,title,desc]=names[item.id];const card=E('article','panel codex-card');card.append(E('span','codex-icon',icon),E('h2',null,title),E('p',null,desc));grid.append(card)}}
 async function openReplay(){try{replay=await api('/api/replay/'+session.code,'GET',null,true);if(!replay.frames.length)throw new Error('Replay belum tersedia');$('replay-slider').max=replay.frames.length-1;$('replay-slider').value=0;drawReplay();$('replay-dialog').showModal()}catch(e){toast(e.message,true)}}
 function drawReplay(){if(!replay)return;const frame=replay.frames[+$('replay-slider').value];if(!frame)return;const positions=new Map(frame.positions);board($('replay-board'),replay.map,replay.players.map(p=>({...p,position:positions.get(p.id)||0})));$('replay-label').textContent='Event '+(+ $('replay-slider').value+1)+'/'+replay.frames.length+' · Turn '+frame.turn+' · '+frame.text;}
 function stopReplay(){clearInterval(replayTimer);replayTimer=null;$('replay-play').textContent='Play'}
@@ -2868,5 +2871,5 @@ function bind(){
  $('copy-room').onclick=()=>withButtonBusy($('copy-room'),'Menyalin…',async()=>{const link=location.origin+'/?room='+state.code;try{await navigator.clipboard.writeText(link);toast('Invite link disalin')}catch{prompt('Copy invite link:',link)}});
  $('send-chat').onclick=sendChat;$('editor-preview').onclick=()=>withButtonBusy($('editor-preview'),'Memeriksa…',previewEditor);$('editor-save').onclick=()=>withButtonBusy($('editor-save'),'Menyimpan…',saveCustom);$('replay-open').onclick=()=>withButtonBusy($('replay-open'),'Memuat…',openReplay);$('replay-close').onclick=()=>{$('replay-dialog').close();stopReplay()};$('replay-dialog').addEventListener('close',stopReplay);$('replay-slider').oninput=drawReplay;$('replay-play').onclick=toggleReplay;$('replay-download').onclick=downloadReplay;$('edit-profile').onclick=editProfile;$('profile-cancel').onclick=()=>$('profile-dialog').close();$('profile-save').onclick=async()=>{const chosen=$('edit-name').value.trim(),previous=state.players.find(p=>p.id===session.playerId).profile.nickname,preferred=chosen===previous?profile.nickname:chosen;if(await act({type:'update_profile',profile:{nickname:$('edit-name').value,avatar:$('edit-avatar').value,color:$('edit-color').value,shape:$('edit-shape').value}},$('profile-save'),'Menyimpan…')){const assigned=state.players.find(p=>p.id===session.playerId).profile;profile={...assigned,nickname:preferred};const adjustments=[];if(assigned.nickname!==chosen)adjustments.push('Nama di room: '+assigned.nickname);if(assigned.color!==$('edit-color').value)adjustments.push('Warna pion disesuaikan');if(adjustments.length)toast(adjustments.join(' · '));$('nickname').value=profile.nickname;$('shape').value=profile.shape;writeLocal('rung-profile',profile);renderProfile();$('profile-dialog').close()}};
 }
-async function init(){ if(location.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname)){location.replace('https:'+location.href.slice(location.protocol.length));return} $('invite-home').onclick=()=>{clearInviteLink();$('join-code').value='';setTab('play')};$('invite-retry').onclick=()=>checkInvite(true);try{readInviteLink();if(inviteCode&&!session){setTab('play');checkInvite()}config=await api('/api/config');board($('home-cover-board'),config.maps[0],[],null);$('server-status').textContent='Rust online';initProfile();for(const m of config.maps)option($('random-theme'),m.id,m.name);updateEditorLevel();refreshMaps();refreshBots();refreshPresets();refreshSavedMaps();buildCodex();setupChat();bind();if(session){await poll(true);if(session&&state&&inviteCode===session.code)clearInviteLink();else if(session&&state&&inviteCode)toast('Keluar dari room sekarang untuk membuka undangan '+inviteCode+'.');setTab('play')}else setTab('play');document.addEventListener('visibilitychange',()=>{if(!document.hidden&&inviteCode&&!session&&!entryBusy)checkInvite()});setInterval(poll,650);setInterval(updateTimer,150);setInterval(()=>{if(!document.hidden&&selectedTab==='play'&&inviteCode&&!session&&!entryBusy&&!invitePending&&!['invalid','missing','closed'].includes(inviteStatus))checkInvite(false,true)},6000)}catch(e){$('server-status').textContent='Offline';toast('Server tidak tersedia: '+e.message,true)}}
+async function init(){ if(location.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname)){location.replace('https:'+location.href.slice(location.protocol.length));return} $('invite-home').onclick=()=>{clearInviteLink();$('join-code').value='';setTab('play')};$('invite-retry').onclick=()=>checkInvite(true);try{readInviteLink();if(inviteCode&&!session){setTab('play');checkInvite()}config=await api('/api/config');board($('home-cover-board'),config.maps[0],[],null);$('server-status').textContent='Server online';initProfile();for(const m of config.maps)option($('random-theme'),m.id,m.name);updateEditorLevel();refreshMaps();refreshBots();refreshPresets();refreshSavedMaps();buildCodex();setupChat();bind();if(session){await poll(true);if(session&&state&&inviteCode===session.code)clearInviteLink();else if(session&&state&&inviteCode)toast('Keluar dari room sekarang untuk membuka undangan '+inviteCode+'.');setTab('play')}else setTab('play');document.addEventListener('visibilitychange',()=>{if(!document.hidden&&inviteCode&&!session&&!entryBusy)checkInvite()});setInterval(poll,650);setInterval(updateTimer,150);setInterval(()=>{if(!document.hidden&&selectedTab==='play'&&inviteCode&&!session&&!entryBusy&&!invitePending&&!['invalid','missing','closed'].includes(inviteStatus))checkInvite(false,true)},6000)}catch(e){$('server-status').textContent='Offline';toast('Server tidak tersedia: '+e.message,true)}}
 init();

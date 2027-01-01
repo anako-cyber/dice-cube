@@ -27,7 +27,7 @@ try:
         errors=[]
         page.on('pageerror',lambda err:errors.append(str(err)))
         page.goto(url)
-        expect(page.locator('#server-status')).to_have_text('Rust online')
+        expect(page.locator('#server-status')).to_have_text('Server online')
         page.locator('#nickname').fill('Media QA')
         setup_players(page).locator('#max-players').select_option('2')
         page.locator('#bots').select_option('1')
