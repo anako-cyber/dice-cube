@@ -155,7 +155,7 @@ def make_scenes():
                 move(0,32,34,duration=620),
                 dict(type="pulse",text="Lucky Charm: peluang hadiah diperiksa",item="lucky-charm",origin="roll-check",duration=260),
                 notice("gift",text="Ayu memperoleh Lucky Mystery Box",origin="notice"),log("Lucky Charm tersisa 1",effects=patch(0,charm=1))],
-        checks=["transfer:lucky-charm","badge:0:lucky-charm","refresh:lucky-charm","notice:Mystery Box","transfer:gift","attachment:gift"],capture="notice:Mystery Box"),
+        checks=["transfer:lucky-charm","badge:0:lucky-charm","refresh:lucky-charm","notice:Lucky Roll","transfer:gift","attachment:gift"],capture="notice:Lucky Roll"),
       scene("17-heavy-dice","heavy-dice","Heavy Dice","Dadu berat satu roll; efek memudar setelah roll.",
         events=[log("Ayu menyiapkan Heavy Dice untuk roll berikutnya",effects=patch(0,heavy=1)),
                 notice("heavy-dice",text="Heavy Dice aktif · Ayu"),

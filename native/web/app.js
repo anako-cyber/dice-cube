@@ -947,6 +947,9 @@ function sharedNotice(text){
   if(['double-dice','reverse-dice','heavy-dice'].includes(id))return null;
   return [names[id][0],names[id][1],text.slice(0,used)+' memakai power-up'];
  }
+ // Distinguish a picked-up box from a separate Lucky Roll bonus.
+ if(text.endsWith(' memperoleh Board Mystery Box'))return ['✓','Hadiah Petak',text.replace(' memperoleh Board Mystery Box',' mengambil hadiah petak')];
+ if(text.endsWith(' memperoleh Lucky Mystery Box'))return ['🎁','Lucky Roll',text.replace(' memperoleh Lucky Mystery Box',' mendapat hadiah bonus')];
  if(text.includes('Mystery Box')&&text.includes('memperoleh'))return ['🎁','Mystery Box',text];
  if(text.includes('Freeze Trap aktif')||(text.endsWith(' kehilangan satu roll karena Freeze')||text.endsWith(' kehilangan satu giliran karena Freeze')))return ['🧊','Freeze',text];
  if(text.startsWith('🔓'))return ['🔓','Hardcore terbuka',text];
@@ -1154,6 +1157,10 @@ async function transferEffectCue(record,event,notice,duration){
  // launches the notification emoji. A freeze trap likewise leaves its tile.
  const kind=cue.item==='freeze'?'freeze':'gift';
  const boardSymbol=cue.origin==='trap'||cue.origin==='gift'?record.cells[cue.position]?.querySelector('.'+kind+' .board-item-symbol'):null;
+ // A picked-up map box has exactly one visual source. Never replay it
+ // from a notice if the board object was already consumed or removed by
+ // a late snapshot. Lucky bonuses deliberately keep their notice source.
+ if(cue.item==='gift'&&cue.origin==='gift'&&(!boardSymbol||boardSymbol.closest('.cue-collected,.visual-fading')))return;
  const source=boardSymbol&&(cue.origin==='trap'||cue.origin==='gift')?boardSymbol:noticeIcon;
  if(!source)return;
  const remaining=event.boardItems,consumed=boardSymbol&&remaining&&(kind==='freeze'?!remaining.freezeTraps?.[cue.position]:!remaining.boxes?.includes(cue.position));
