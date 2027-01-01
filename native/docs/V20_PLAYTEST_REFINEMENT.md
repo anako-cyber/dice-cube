@@ -33,7 +33,8 @@ candidate, not a release. Native and Edge gameplay/UI stay aligned.
   with a tiny winner bounce and rank label. Continue's clock starts after
   the final presentation. Existing exact-finish and rank rules remain.
 - Friendly Fire still sends the victim to **0**. The existing global
-  counter sits on the top rim, with small fire on all four edges.
+  counter sits on the top rim, with a continuous flame ring outside
+  all four edges and the corners, leaving the wooden border uncovered.
   A reserved gutter prevents layout shifts and protects every playable tile.
   Its actual first-landing decrement, collision, and bomb/swap effects
   are unmodified.
