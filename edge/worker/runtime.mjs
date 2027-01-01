@@ -8,6 +8,29 @@ const SEC={
 };
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{...SEC,'content-type':'application/json; charset=utf-8'}});
 const error=(message,status=400)=>json({error:message},status);
+// Short-lived per-object traffic budgets, not permanent player profiling.
+const SESSION_BUDGET={burst:32,perSecond:4},IP_BUDGET={burst:180,perSecond:60};
+export function makeAbuseGuard(){
+ const entries=new Map(),limit=4096,retention=120000,blockMs=60000;
+ let lastSweep=0;
+ const prune=now=>{for(const [key,b] of entries)if(b.blockedUntil<=now&&now-b.updated>=retention)entries.delete(key);lastSweep=now};
+ const blocked=(key,now)=>{const b=entries.get(key);return b?.blockedUntil>now?Math.ceil((b.blockedUntil-now)/1000):0};
+ function check(key,now,policy){
+  const wait=blocked(key,now);if(wait)return wait;
+  if(now-lastSweep>=10000||entries.size>=limit)prune(now);
+  let b=entries.get(key);
+  if(!b){if(entries.size>=limit)return 2;b={credit:policy.burst,updated:now,strikes:0,strikeUntil:0,blockedUntil:0};entries.set(key,b)}
+  if(b.blockedUntil){Object.assign(b,{credit:policy.burst,updated:now,strikes:0,strikeUntil:0,blockedUntil:0})}
+  b.credit=Math.min(policy.burst,b.credit+Math.max(0,now-b.updated)*policy.perSecond/1000);b.updated=now;
+  if(now>=b.strikeUntil)b.strikes=0;
+  if(b.credit>=1){b.credit--;return 0}
+  if(!b.strikes)b.strikeUntil=now+10000;
+  if(++b.strikes>=3){b.blockedUntil=now+blockMs;return 60}
+  return 1;
+ }
+ return{check,blocked,remove:key=>entries.delete(key)};
+}
+const limited=retryAfter=>json({error:'Terlalu banyak permintaan. Coba lagi sebentar.',retryAfter},429);
 const seconds=()=>Math.floor(Date.now()/1000);
 const hexCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(3)),x=>x.toString(16).padStart(2,'0')).join('').toUpperCase();
 function base64Bytes(data){const raw=atob(data),out=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);return out}
@@ -59,6 +82,7 @@ async function cleanup(env){
 export function makeWorker(module,assets,expiresAt,options={}){
  const roomTtl=options.roomTtl??3600;
  const run=makeRust(module);
+ const polls=makeAbuseGuard(),peers=makeAbuseGuard();
  const reply=r=>json(r.body,r.status);
  return {async fetch(req,env,ctx){
   try{
@@ -67,6 +91,10 @@ export function makeWorker(module,assets,expiresAt,options={}){
    if(method==='GET'&&Object.hasOwn(assets,path)){
     const a=assets[path],headers={...SEC,'content-type':a.type};
     return new Response(a.base64?base64Bytes(a.data):a.data,{headers})
+   }
+   if(path.startsWith('/api/')){
+    const ip=options.trustedProxy?req.headers.get('cf-connecting-ip'):(req.cf?req.headers.get('cf-connecting-ip'):null);
+    if(ip&&/^[0-9a-fA-F:.]{3,45}$/.test(ip)){const wait=peers.check(ip,Date.now(),IP_BUDGET);if(wait)return limited(wait)}
    }
    if(method==='GET'&&path==='/health')return new Response('ok',{headers:SEC});
    if(method==='GET'&&path==='/api/config')return reply(run({op:'config'}));
@@ -112,9 +140,21 @@ export function makeWorker(module,assets,expiresAt,options={}){
    if(op==='join'&&!await rate(env.DB,'join',200))return error('Terlalu banyak percobaan join',429);
    const body=method==='POST'?await readBody(req,op==='action'?MAX_ACTION_BODY:MAX_SMALL_BODY):null;
    const sinceValue=url.searchParams.get('since'),since=sinceValue!==null&&/^\d{1,16}$/.test(sinceValue)?Number(sinceValue):null;
+   let checkedSession=false,sessionKey=null;
    for(let attempt=0;attempt<5;attempt++){
     const row=await env.DB.prepare('SELECT revision,state,touched FROM rooms WHERE code=? AND touched>=?').bind(code,seconds()-roomTtl).first();
     if(!row)return op==='invite'?json({status:'missing'}):error('Room tidak ditemukan atau kedaluwarsa',404);
+    if(!checkedSession&&token&&(op==='state'||op==='action')){
+     // Use only authenticated room player IDs as limiter keys; arbitrary
+     // bearer strings cannot fill the budget table or block someone else.
+     const p=JSON.parse(row.state).room.players.find(p=>!p.bot&&!p.departed&&p.token===token);
+     if(p){sessionKey=code+':'+p.id;const now=Date.now();
+      const wait=op==='state'?polls.check(sessionKey,now,SESSION_BUDGET):
+       (body?.action?.type==='leave'?0:polls.blocked(sessionKey,now));
+      if(wait)return limited(wait);
+     }
+     checkedSession=true;
+    }
     const r=run({op,stored:row.state,token,body,since,mediaId});
     if(r.status!==200)return reply(r);
     const key=r.upload?code+'/'+r.upload:null;
@@ -140,6 +180,7 @@ export function makeWorker(module,assets,expiresAt,options={}){
      if(!object)return error('Media tidak ditemukan',404);
      return new Response(object.body,{headers:{...SEC,'content-type':r.mediaMime,'cache-control':'private, max-age=600'}})
     }
+    if(r.body?.left&&sessionKey)polls.remove(sessionKey);
     return reply(r)
    }
    return error('State berubah; sinkronkan dan coba kembali',409)

@@ -85,7 +85,7 @@ export function makeDurableClasses(Base,makeWorker,makeRust,module,assets,expire
    this.bindings={DB:makeSqlAdapter(sql),BUCKET:makeDurableBucket(env.MEDIA_STORE)};
    this.engine=makeRust(module);
    this.handler=makeWorker(module,{},expiresAt,{
-    roomTtl:ROOM_IDLE,managedCleanup:true,touchActive:true,
+    roomTtl:ROOM_IDLE,managedCleanup:true,touchActive:true,trustedProxy:true,
     reservedCode:code=>!!sql.exec('SELECT code FROM pending_media_cleanup WHERE code=?',code).toArray()[0]
    });
   }
@@ -232,6 +232,8 @@ export function makeDurableClasses(Base,makeWorker,makeRust,module,assets,expire
   if(Date.now()>expiresAt||!stateful){
    return stateless.fetch(req,{},ctx);
   }
-  return stubFor(env.GAME_STORE,'dice-cube-game-v1').fetch(req);
+  const forwarded=new Request(req);
+  if(!req.cf)forwarded.headers.delete('cf-connecting-ip');
+  return stubFor(env.GAME_STORE,'dice-cube-game-v1').fetch(forwarded);
  }}};
 }

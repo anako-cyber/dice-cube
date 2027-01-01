@@ -127,4 +127,26 @@ try{
  assert.equal(continued.phase,'lobby');
  assert(continued.chat.some(x=>x.text==='Keep this chat across Continue'));
  console.log('PASS workerd: two continuing players retain the lobby and chat rather than deleting it');
+
+ // New security QA uses a separate room and genuine session tokens. The
+ // ordinary player must remain unaffected when another player abuses polling.
+ const guardA=await request('/api/rooms',{profile:profile(2),settings:{...settings,maxPlayers:2},mapId:'emerald-meadow'});
+ const guardB=await request('/api/join/'+guardA.code,{profile:profile(3)});
+ const guardState='/api/state/'+guardA.code;
+ let banned=null;
+ for(let i=0;i<90;i++){
+  const res=await mf.dispatchFetch('http://worker.local'+guardState,{headers:{authorization:'Bearer '+guardA.token}});
+  const data=await res.json();if(res.status===429&&data.retryAfter>=50){banned=data;break}
+  assert([200,429].includes(res.status));
+ }
+ assert(banned,'excessive polling must trigger session cooldown');
+ const healthy=(await request(guardState,undefined,guardB.token)).state;
+ const sendGuard=(p,s,a,status=200)=>request('/api/action/'+guardA.code,{actionId:crypto.randomUUID(),matchId:s.matchId,version:s.version,action:a},p.token,status);
+ await sendGuard(guardA,healthy,{type:'start'},429);
+ const ready=(await sendGuard(guardB,healthy,{type:'ready',ready:true})).state;
+ await sendGuard(guardA,ready,{type:'leave'});
+ const remaining=(await request(guardState,undefined,guardB.token)).state;
+ await sendGuard(guardB,remaining,{type:'leave'});
+ await request(guardState,undefined,guardB.token,404);
+ console.log('PASS workerd: repeated polling blocked temporarily, other session works, leave and deletion preserved');
 }finally{await mf.dispose()}

@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {makeAbuseGuard} from '../worker/runtime.mjs';
+const guard=makeAbuseGuard(),policy={burst:32,perSecond:4};
+for(let i=0;i<120;i++)assert.equal(guard.check('normal',i*650,policy),0);
+for(let i=0;i<32;i++)assert.equal(guard.check('abuse',80000,policy),0);
+assert.equal(guard.check('abuse',80000,policy),1);
+assert.equal(guard.check('abuse',80000,policy),1);
+assert.equal(guard.check('abuse',80000,policy),60);
+assert.equal(guard.check('abuse',110000,policy),30);
+assert.equal(guard.check('normal',110000,policy),0);
+assert.equal(guard.check('abuse',140000,policy),0);
+guard.remove('abuse');assert.equal(guard.blocked('abuse',140000),0);
+const peer=makeAbuseGuard(),ip={burst:180,perSecond:60};
+for(let i=0;i<180;i++)assert.equal(peer.check('shared',0,ip),0);
+assert.equal(peer.check('shared',0,ip),1);assert.equal(peer.check('shared',0,ip),1);assert.equal(peer.check('shared',0,ip),60);
+assert.equal(peer.check('other',0,ip),0);
+console.log('PASS ordinary poll, burst tolerance, temporary session and IP budgets, isolation, fixed expiry');

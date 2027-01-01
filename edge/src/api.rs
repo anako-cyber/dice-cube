@@ -389,7 +389,7 @@ fn invite(room: &Room) -> Value {
     members.sort_by_key(|p|(p.id != room.host_id,p.join_order));
     let roster=members.iter().map(|p|json!({"nickname":p.profile.nickname,"avatar":p.profile.avatar,"color":p.profile.color,"shape":p.profile.shape,"bot":p.bot,"host":p.id==room.host_id})).collect::<Vec<_>>();
     let phase = match room.phase.as_str() { "lobby"=>"lobby", "game_over"=>"ended", _=>"playing" };
-    json!({"status":room.admission_status(),"room":{"mapName":room.map.name,"mode":room.settings.mode,"phase":phase,"maxPlayers":room.settings.max_players,"occupiedSlots":members.len(),"availableSlots":usize::from(room.settings.max_players).saturating_sub(members.len()),"players":roster}})
+    json!({"status":room.admission_status(),"room":{"mapName":room.map.name,"mapKind":if room.map.id.starts_with("custom-") {"custom"} else if room.map.id.starts_with("random-") {"random"} else {"preset"},"mode":room.settings.mode,"phase":phase,"maxPlayers":room.settings.max_players,"occupiedSlots":members.len(),"availableSlots":usize::from(room.settings.max_players).saturating_sub(members.len()),"players":roster}})
 }
 
 fn room_request(req: Request) -> Reply {

@@ -135,6 +135,43 @@ pub fn random_arena(request: &ArenaRequest) -> Result<Map, String> {
     Err("Belum menemukan layout yang valid; klik acak lagi".into())
 }
 
+// Custom maps may still be unusual, but must not turn the first
+// one or two ordinary dice throws into a guaranteed or lucky instant win.
+// The structural validator has already established valid, acyclic portals.
+fn validate_custom_pacing(map: &Map) -> Result<(), String> {
+    const MAX_LADDER_ADVANCE: u8 = 40;
+    if let Some((&a, &b)) = map.ladders.iter().find(|&(&a, &b)| b - a > MAX_LADDER_ADVANCE) {
+        return Err(format!("Tangga {a}>{b} terlalu panjang; maksimal {MAX_LADDER_ADVANCE} petak."));
+    }
+    let mut resolved = [0u8; 101];
+    for start in 0..=100u8 {
+        let mut p = start;
+        while let Some(&next) = map.ladders.get(&p).or_else(|| map.snakes.get(&p)) {
+            p = next;
+        }
+        resolved[start as usize] = p;
+    }
+    let mut reachable = HashSet::from([0u8]);
+    for roll in 1..=2 {
+        let mut next = HashSet::new();
+        for p in reachable {
+            for die in 1..=6 {
+                let destination = if p + die <= 100 {
+                    resolved[(p + die) as usize]
+                } else {
+                    p
+                };
+                if destination == 100 {
+                    return Err(format!("Layout dapat mencapai FINISH hanya dalam {roll} roll. Harus perlu minimal 3 roll, termasuk rantai ular/tangga."));
+                }
+                next.insert(destination);
+            }
+        }
+        reachable = next;
+    }
+    Ok(())
+}
+
 // Map Lab has a free manual mode and five exact-count templates. Never accept
 // client-supplied hazard coordinates; derive them from validated geometry.
 pub fn prepare_custom_map(map: &mut Map) -> Result<(), String> {
@@ -147,7 +184,8 @@ pub fn prepare_custom_map(map: &mut Map) -> Result<(), String> {
         .map(|d| format!("custom-{}", d.key()))
         .unwrap_or_else(|| "custom".into());
     map.validate()
-        .map_err(|e| format!("Map tidak valid: {e}"))?; // lint:allow contextual validation
+        .map_err(|e| format!("Map tidak valid: {e}"))?;
+    validate_custom_pacing(map)?; // lint:allow contextual validation
     if let Some(level) = level {
         if map.snakes.len() != level.snakes() {
             return Err(format!(
@@ -191,6 +229,35 @@ pub fn prepare_custom_map(map: &mut Map) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn custom_pacing_rejects_lucky_and_chained_shortcuts() {
+        let mut m = maps()[0].clone();
+        m.ladders.clear();
+        m.snakes.clear();
+        // Direct single lucky start roll.
+        m.ladders.insert(6, 100);
+        assert!(prepare_custom_map(&mut m).unwrap_err().contains("maksimal 40"));
+        // Chain of individually legal advances reaching FINISH in one roll.
+        m.ladders = [(6, 38), (38, 72), (72, 100)].into();
+        assert!(prepare_custom_map(&mut m).unwrap_err().contains("1 roll"));
+        // A possible two-roll shortcut, not necessarily every outcome.
+        m.ladders = [(6, 40), (46, 77), (77, 100)].into();
+        assert!(prepare_custom_map(&mut m).unwrap_err().contains("2 roll"));
+        // Snakes between ladders must also resolve, not bypass the guard.
+        m.ladders = [(6, 40), (30, 67), (67, 100)].into();
+        m.snakes = [(40, 30)].into();
+        assert!(prepare_custom_map(&mut m).unwrap_err().contains("1 roll"));
+        // Late-game ladder to finish and legal shorter pacing remain allowed.
+        m.ladders = [(6, 36), (42, 70), (76, 100)].into();
+        m.snakes.clear();
+        prepare_custom_map(&mut m).unwrap();
+        // Empty manual map is valid.
+        m.ladders.clear();
+        prepare_custom_map(&mut m).unwrap();
+        for mut standard in maps() {
+            prepare_custom_map(&mut standard).unwrap();
+        }
+    }
     #[test]
     fn all_levels_are_exact_and_varied() {
         let mut signatures = HashSet::new();

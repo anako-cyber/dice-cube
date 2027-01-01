@@ -1,10 +1,11 @@
 mod arena;
+mod abuse;
 mod chat_media;
 use arena::{prepare_custom_map, random_arena, ArenaRequest};
 mod engine;
 mod realtime;
 use axum::{
-    extract::{DefaultBodyLimit, Path, Query, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
@@ -27,6 +28,9 @@ struct Server {
     random_rate: VecDeque<u64>,
     invite_rate: VecDeque<u64>,
     live: realtime::LiveRegistry,
+    poll_guard: abuse::Guard,
+    ip_guard: abuse::Guard,
+    trust_cf_proxy: bool,
     changes: tokio::sync::broadcast::Sender<String>,
 }
 impl Default for Server {
@@ -40,6 +44,9 @@ impl Default for Server {
             random_rate: VecDeque::new(),
             invite_rate: VecDeque::new(),
             live: realtime::LiveRegistry::default(),
+            poll_guard: abuse::Guard::default(),
+            ip_guard: abuse::Guard::default(),
+            trust_cf_proxy: std::env::var("DICE_TRUST_CLOUDFLARE_PROXY").as_deref() == Ok("1"),
             changes,
         }
     }
@@ -86,6 +93,27 @@ fn authenticate(room: &mut Room, headers: &HeaderMap) -> Result<usize, (StatusCo
     room.players[i].last_seen = now();
     room.touched = now();
     Ok(i)
+}
+fn limited(seconds: u64) -> (StatusCode, Json<Value>) {
+    (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":"Terlalu banyak permintaan. Coba lagi sebentar.","retryAfter":seconds})))
+}
+fn session_key(a: &mut Server, code: &str, headers: &HeaderMap) -> Result<String, (StatusCode, Json<Value>)> {
+    let token = auth(headers)?;
+    let room = get_room(a, code)?;
+    let i = room.auth(token).ok_or_else(|| fail(StatusCode::UNAUTHORIZED,"Session tidak valid"))?;
+    Ok(room.players[i].id.clone())
+}
+async fn peer_guard(State(app): State<App>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    if req.uri().path().starts_with("/api/") {
+        let wait = {
+            let mut a = app.lock().unwrap();
+            let ip = req.extensions().get::<ConnectInfo<std::net::SocketAddr>>()
+                .and_then(|ConnectInfo(peer)| abuse::peer_ip(*peer, req.headers(), a.trust_cf_proxy));
+            ip.and_then(|ip| a.ip_guard.check(&ip.to_string(), now_ms(), abuse::IP_API).err())
+        };
+        if let Some(wait) = wait { return limited(wait).into_response(); }
+    }
+    next.run(req).await
 }
 fn success(room: &Room, i: usize) -> Json<Value> {
     Json(json!({"playerId":room.players[i].id,"state":room.snapshot_for(&room.players[i].id)}))
@@ -310,7 +338,7 @@ async fn invite(State(app): State<App>, Path(code): Path<String>) -> Api {
         _ => "playing",
     };
     Ok(Json(
-        json!({"status":room.admission_status(),"room":{"mapName":room.map.name,"mode":room.settings.mode,"phase":phase,"maxPlayers":room.settings.max_players,"occupiedSlots":members.len(),"availableSlots":usize::from(room.settings.max_players).saturating_sub(members.len()),"players":roster}}),
+        json!({"status":room.admission_status(),"room":{"mapName":room.map.name,"mapKind":if room.map.id.starts_with("custom-") {"custom"} else if room.map.id.starts_with("random-") {"random"} else {"preset"},"mode":room.settings.mode,"phase":phase,"maxPlayers":room.settings.max_players,"occupiedSlots":members.len(),"availableSlots":usize::from(room.settings.max_players).saturating_sub(members.len()),"players":roster}}),
     ))
 }
 #[derive(Deserialize)]
@@ -324,6 +352,8 @@ async fn state(
     headers: HeaderMap,
 ) -> Api {
     let mut a = app.lock().unwrap();
+    let key = session_key(&mut a, &code, &headers)?;
+    a.poll_guard.check(&key, now_ms(), abuse::SESSION_POLL).map_err(limited)?;
     let room = get_room(&mut a, &code)?;
     let i = authenticate(room, &headers)?;
     if query.since == Some(room.version) {
@@ -379,6 +409,10 @@ async fn action(
     } else {
         0
     };
+    let guard_key = session_key(&mut a, &code, &headers)?;
+    if !matches!(&req.action, Action::Leave {}) {
+        if let Some(wait) = a.poll_guard.blocked(&guard_key, now_ms()) { return Err(limited(wait)); }
+    }
     let room = get_room(&mut a, &code)?;
     let i = authenticate(room, &headers)?;
     let t = now();
@@ -520,6 +554,7 @@ async fn action(
         if room.human_members() == 0 {
             a.rooms.remove(&key);
         }
+        a.poll_guard.remove(&guard_key);
         a.publish(&key);
         return Ok(Json(json!({"left":true})));
     }
@@ -681,6 +716,8 @@ async fn main() {
                 keep
             });
             s.live.expire(t);
+            s.poll_guard.prune(now_ms());
+            s.ip_guard.prune(now_ms());
             s.generated_maps
                 .retain(|_, (_, created)| t.saturating_sub(*created) < 1800);
             for (code, r) in s.rooms.iter_mut() {
@@ -718,6 +755,7 @@ async fn main() {
         .route("/api/replay/{code}", get(replay))
         .route("/api/media/{code}/{id}", get(media))
         .layer(DefaultBodyLimit::max(850_000))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), peer_guard))
         .layer(axum::middleware::from_fn(security_headers))
         .with_state(app);
     let bind = std::env::var("BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
@@ -728,5 +766,5 @@ async fn main() {
         "DICE-CUBE V8 — http://localhost:{} (Rust server)",
         listener.local_addr().unwrap().port()
     );
-    axum::serve(listener, router).await.unwrap();
+    axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
 }

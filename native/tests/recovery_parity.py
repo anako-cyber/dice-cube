@@ -80,13 +80,14 @@ assert ok(x.req('GET','/api/invite/'+b.code))['status']=='ended'
 ok(b.act('leave'))
 assert ok(x.req('GET','/api/invite/'+b.code))['status']=='missing'
 print('PASS admission/Ready/profile/late join/forfeit/cleanup')
-# Continue: a deterministic test map finishes any first roll, without forged state.
+# Continue: legal deterministic test map finishes on any third personal roll,
+# without forged state or instant-win first-roll geometry.
 a,b,c,x=[Client(n) for n in ['A','B','C','X']]
-m={'id':'test','name':'QA Finish','difficulty':'manual','theme':'test','palette':['#ffffff','#eeeeee','#123456'],'ladders':{str(i):100 for i in range(1,7)},'snakes':{}}
+m={'id':'test','name':'QA Finish','difficulty':'manual','theme':'test','palette':['#ffffff','#eeeeee','#123456'],'ladders':{str(start+d):destination for start,destination in [(0,30),(30,60),(60,100)] for d in range(1,7)},'snakes':{}}
 d=ok(a.req('POST','/api/rooms',{'profile':a.profile(),'settings':{'mode':'classic','maxPlayers':4,'hardcore':False,'tacticalInventory':False,'bombLanding':False,'bombLandingLimit':20,'bots':0,'tempo':'fast'},'mapId':'test','customMap':m}))
 a.token,a.id,a.code=d['token'],d['playerId'],d['code']
 ok(b.join(a.code));ok(c.join(a.code));ok(b.act('ready',ready=True));ok(c.act('ready',ready=True));ok(a.act('start'))
-for _ in range(3):
+for _ in range(9):
  s=a.state()
  if s['phase']=='game_over':break
  time.sleep(max(0,(s.get('motionUntilMs',0)-time.time()*1000)/1000)+.08)

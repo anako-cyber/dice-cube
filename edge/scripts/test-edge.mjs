@@ -107,3 +107,30 @@ const linked=await api('/api/join/'+legacy.code,{profile:prof(1)});
 assert.equal(linked.state.players[0].id,legacy.playerId);
 assert.equal(linked.state.players.length,2);
 console.log('PASS: legacy V8 room schema resumes and preserves original identity and private token');
+
+// Local abuse regression with actual Rust/Wasm API and simulated time.
+const guardA=await api('/api/rooms',{profile:prof(0),settings:{...settings,maxPlayers:2},mapId:'emerald-meadow'});
+const guardB=await api('/api/join/'+guardA.code,{profile:prof(1)});
+const guardState='/api/state/'+guardA.code;
+let banned=null;
+for(let i=0;i<90;i++){
+ const r=await worker.fetch(new Request('https://test.invalid'+guardState,{headers:{authorization:'Bearer '+guardA.token}}),env,ctx);
+ const d=await r.json();assert([200,429].includes(r.status));
+ if(r.status===429&&d.retryAfter>=50){banned=d;break}
+}
+assert(banned);
+const healthy=(await api(guardState,undefined,guardB.token)).state;
+const sendGuard=(p,s,a,status=200)=>api('/api/action/'+guardA.code,{actionId:crypto.randomUUID(),matchId:s.matchId,version:s.version,action:a},p.token,status);
+await sendGuard(guardA,healthy,{type:'start'},429);
+await sendGuard(guardB,healthy,{type:'ready',ready:true});
+clockAdvance+=61000;
+const recovered=(await api(guardState,undefined,guardA.token)).state;
+assert(recovered);
+await sendGuard(guardA,recovered,{type:'leave'});
+const remaining=(await api(guardState,undefined,guardB.token)).state;
+await sendGuard(guardB,remaining,{type:'leave'});
+console.log('PASS Edge: temporary block applies to session and gameplay, unrelated player and recovery remain functional');
+const rig={...cfg.maps[0],id:'custom-draft',name:'Emerald Meadow',ladders:Object.fromEntries([1,2,3,4,5,6].map(n=>[n,100])),snakes:{}};
+await api('/api/map/validate',{map:rig},undefined,400);
+await api('/api/rooms',{profile:prof(0),settings,mapId:'emerald-meadow',customMap:rig},undefined,400);
+console.log('PASS Edge: rigged custom map rejected by validation and creation');
