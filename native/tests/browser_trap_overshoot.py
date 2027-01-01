@@ -65,21 +65,32 @@ with sync_playwright() as pw:
             trap=p.locator(f'#game-board .cell[data-pos="{tile}"] .{kind}')
             assert trap.get_attribute('data-armed')=='false'
             p.screenshot(path=str(out/f'{w}-{kind}-before.png'))
-            p.evaluate('overshoot',{'tile':tile,'kind':kind})
+            # A trap can be visibly armed for only 180ms. Playwright's
+            # locator retry backoff can skip that entire interval. Sample actual
+            # rendered frames in the browser from before the authoritative roll.
+            p.evaluate("""({tile,kind})=>{window.trapFrames=[];window.trapSampleActive=true;
+              const sample=()=>{if(!trapSampleActive)return;
+                const r=boardCache.get($('game-board')),cell=r.cells[tile],node=cell?.querySelector('.'+kind),
+                  rect=node?.getBoundingClientRect(),visible=!!rect&&rect.width>0&&rect.height>0&&getComputedStyle(node).visibility!=='hidden'&&getComputedStyle(node).display!=='none'&&Number(getComputedStyle(node).opacity)>0,
+                  token=r.tokens.get(actor)?.el;
+                trapFrames.push({armed:visible&&node.dataset.armed==='true',count:node?.querySelector('.trap-hit-count')?.textContent,pos:r.visual.get(actor),source:token?.dataset.motionSource||'',burst:!!document.querySelector('.mine-burst'),frozen:!!document.querySelector('.pawn-effect-badge[data-effect="freeze"]')});
+                requestAnimationFrame(sample);
+              };requestAnimationFrame(sample);overshoot({tile,kind});
+            }""",{'tile':tile,'kind':kind})
             assert trap.get_attribute('data-armed')=='false'
             wait(p,"boardCache.get($('game-board')).running")
             assert trap.get_attribute('data-armed')=='false'
-            # The armed state must become visibly present before the
-            # detonation/attachment, during the same authoritative roll.
-            trap.locator('xpath=..').locator(f'.{kind}[data-armed=true]').wait_for(state='visible')
-            assert trap.locator('.trap-hit-count').inner_text()=='1'
-            assert p.evaluate('tile=>boardCache.get($("game-board")).visual.get(actor)===tile',tile)
-            if kind=='bomb':
-                wait(p,"!!document.querySelector('.mine-burst')")
-                p.locator('.motion-token[data-motion-source="Land Mine"]').wait_for(state='visible')
-            else:
-                p.locator('.pawn-effect-badge[data-effect="freeze"]').wait_for(state='visible')
             wait(p,"!boardCache.get($('game-board')).running")
+            frames=p.evaluate("()=>{trapSampleActive=false;return trapFrames}")
+            armed=next((i for i,f in enumerate(frames) if f['armed']),None)
+            assert armed is not None,('trap never visibly armed',w,kind,frames[-8:])
+            assert frames[armed]['count']=='1' and frames[armed]['pos']==tile,frames[armed]
+            if kind=='bomb':
+                trigger=next((i for i,f in enumerate(frames) if f['burst'] and f['source']=='Land Mine'),None)
+            else:
+                trigger=next((i for i,f in enumerate(frames) if f['frozen']),None)
+            assert trigger is not None and armed<trigger,('armed frame must precede trigger',w,kind,armed,trigger)
+            assert not any(f['source']=='dice' for f in frames), 'stationary roll faked a hop'
             trap.wait_for(state='detached')
             expected=tile-10 if kind=='bomb' else tile
             assert p.evaluate('pos=>boardCache.get($("game-board")).visual.get(actor)===pos',expected)
