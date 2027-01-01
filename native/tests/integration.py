@@ -128,8 +128,12 @@ try:
  assert set(map(int,rs['freezeTraps']))==set(rand1['startingFreezeTraps'])
  assert all(t['armed'] for t in rs['bombs'].values())
  currentp=next(p for p in rs['players'] if p['id']==rs['currentId'])
- remaining=rs['deadline']-int(time.time())
- assert (7<=remaining<=9) if currentp['bot'] else (31<=remaining<=33)
+ # V20 shortened bot think time from six seconds to two (Relaxed).
+ # Check the budget AFTER the shared opening, not wall-clock/network delay;
+ # whole-second timestamps permit one second of rounding.
+ expected=2 if currentp['bot'] else 30
+ after_open=rs['deadline']-rs['openingUntilMs']//1000
+ assert expected<=after_open<=expected+1, (currentp['bot'], after_open, expected)
  rc=create(profile(1,'Random Classic'),2,'classic',1,map_id=rand2['id'],tempo='fast')
  cs=act(rc,{'type':'start'})['state'];assert not cs['bombs'] and not cs['freezeTraps'] and not cs['boxes']
  assert cs['settings']['tempo']=='fast'

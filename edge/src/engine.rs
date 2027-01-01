@@ -4588,6 +4588,8 @@ mod tests {
         r.settings.tactical_inventory=true;
         let i=r.current;
         r.players[i].position=99;
+        let other=(i+1)%2;
+        r.players[other].position=81;
         r.queue.push_back(Reward{player:i,item:"dash".into(),source:"Board".into(),number:1});
         r.phase="resolving".into();
         r.process_queue();
@@ -4596,6 +4598,19 @@ mod tests {
         assert_eq!(receipt.item,"dash");
         assert_eq!(r.players[i].position,100);
         assert!(r.players[i].winner);
+        // A finishing Dash in a two-person game ends the match. The last
+        // remaining player is ranked but must not receive a fake finish cue.
+        assert_eq!(r.phase,"game_over");
+        assert_eq!(r.rankings,vec![r.players[i].id.clone(),r.players[other].id.clone()]);
+        assert_eq!(r.players[other].position,81);
+        assert!(!r.players[other].winner);
+        let finish:Vec<_>=r.recent_frames.iter().filter(|f|f.effect_cue.as_ref().is_some_and(|c|c.origin=="finish")).collect();
+        assert_eq!(finish.len(),1);
+        assert_eq!(finish[0].effect_cue.as_ref().unwrap().player_id,r.players[i].id);
+        let movement=r.recent_frames.iter().find(|f|f.movement.as_ref().is_some_and(|m|m.source=="Dash"&&m.to==100)).unwrap();
+        let a=movement.motion.unwrap();let b=finish[0].motion.unwrap();
+        assert!(b.start_at_ms>=a.start_at_ms+a.duration_ms);
+        assert!(r.continue_deadline>=r.motion_until_ms.div_ceil(1000)+60);
     }
 
 
