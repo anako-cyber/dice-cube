@@ -570,6 +570,7 @@ function syncMotionPreference(){
  const button=$('motion-toggle'),full=!gameMotionReduced();document.body.dataset.motionMode=full?'full':'reduced';
  button.textContent=full?'Animasi ON':'Animasi ringan';button.setAttribute('aria-pressed',String(full));
  button.title=full?'Kurangi animasi permainan':'Aktifkan animasi penuh untuk dadu dan pion';
+ syncFriendlyFireFlames();
 }
 function toggleMotionPreference(){
  motionPreference=gameMotionReduced()?'full':'reduced';writeLocal('rung-motion',motionPreference);syncMotionPreference();
@@ -1397,9 +1398,74 @@ function publishMotionEvent(record,event){
  }
  if(record.liveTexts?.at(-1)!==text)paintLiveEvents(record,[...(record.liveTexts||[]),text]);
 }
+// Sample a clockwise rounded rectangle by arc length. Flames are built on
+// its outward normal, so a corner is the same continuous path as a flat edge.
+let ffRimGeometry='',ffRimObserver=null;
+const ffSvgNS='http://www.w3.org/2000/svg';
+function layoutFriendlyFireRing(){
+ const svg=$('ff-fire-ring'),board=$('game-board');
+ if(!svg||!board||!svg.closest('.board-shell')?.classList.contains('ff-active'))return;
+ const b=board.getBoundingClientRect(),s=svg.getBoundingClientRect();
+ if(!b.width||!s.width)return;
+ const pad=6.5,radius=parseFloat(getComputedStyle(board).borderTopLeftRadius)||10;
+ const l=b.left-s.left-pad,t=b.top-s.top-pad,r=b.right-s.left+pad,bt=b.bottom-s.top+pad,rad=radius+pad;
+ const key=[s.width,s.height,l,t,r,bt,rad].map(n=>n.toFixed(2)).join(',');
+ if(key===ffRimGeometry)return;ffRimGeometry=key;
+ svg.setAttribute('viewBox','0 0 '+s.width+' '+s.height);
+ const n=v=>Number(v.toFixed(2)),pair=p=>n(p.x)+' '+n(p.y);
+ const base=svg.querySelector('.ff-rim-base');
+ base.setAttribute('d',`M ${n(l+rad)} ${n(t)} H ${n(r-rad)} A ${rad} ${rad} 0 0 1 ${r} ${t+rad} V ${bt-rad} A ${rad} ${rad} 0 0 1 ${r-rad} ${bt} H ${l+rad} A ${rad} ${rad} 0 0 1 ${l} ${bt-rad} V ${t+rad} A ${rad} ${rad} 0 0 1 ${l+rad} ${t} Z`);
+ const segments=[],line=(x,y,dx,dy,nx,ny,len)=>segments.push({len,at:d=>({x:x+dx*d,y:y+dy*d,nx,ny,tx:dx,ty:dy})});
+ const arc=(x,y,a)=>segments.push({len:rad*Math.PI/2,at:d=>{const th=a+d/rad,c=Math.cos(th),sn=Math.sin(th);return{x:x+rad*c,y:y+rad*sn,nx:c,ny:sn,tx:-sn,ty:c}}});
+ line(l+rad,t,1,0,0,-1,r-l-2*rad);arc(r-rad,t+rad,-Math.PI/2);
+ line(r,t+rad,0,1,1,0,bt-t-2*rad);arc(r-rad,bt-rad,0);
+ line(r-rad,bt,-1,0,0,1,r-l-2*rad);arc(l+rad,bt-rad,Math.PI/2);
+ line(l,bt-rad,0,-1,-1,0,bt-t-2*rad);arc(l+rad,t+rad,Math.PI);
+ const total=segments.reduce((sum,q)=>sum+q.len,0);
+ function at(distance){let d=((distance%total)+total)%total;for(const q of segments){if(d<=q.len)return q.at(d);d-=q.len}return segments[0].at(0)}
+ const offset=(p,h,slide=0)=>({x:p.x+p.nx*h+p.tx*slide,y:p.y+p.ny*h+p.ty*slide});
+ const count=Math.round(total/15),step=total/count;
+ const values=Array.from({length:4},()=>({outer:['',''],inner:['','']}));
+ function tongue(start,end,height,lean){
+  const a=at(start),b=at(end),m=at((start+end)/2),u=at(start+(end-start)*.29),v=at(start+(end-start)*.68);
+  const tip=offset(v,height,lean);
+  // The lower body bulges, then curves into a narrow tilted tip. Different
+  // phase heights and curves give the flame a lively hand-drawn silhouette.
+  return 'M '+pair(a)+' C '+pair(offset(a,height*.38,-.5))+' '+pair(offset(u,height*.6,1))+' '+pair(offset(u,height*.44))+
+   ' C '+pair(offset(u,height*.84,-.7))+' '+pair(offset(v,height*.53,-lean))+' '+pair(tip)+
+   ' C '+pair(offset(v,height*.55,lean+1.2))+' '+pair(offset(b,height*.74,1))+' '+pair(b)+' Q '+pair(m)+' '+pair(a)+' Z ';
+
+ }
+ for(let i=0;i<count;i++){
+  const start=i*step,end=(i+1)*step,g=values[i%4],h=5.3+(i*17%13)*.40,lean=((i*7%9)-4)*.59;
+  for(let phase=0;phase<2;phase++){
+   const height=phase?h*.67:h,drift=phase?-lean:lean;
+   g.outer[phase]+=tongue(start,end,height,drift);
+   g.inner[phase]+=tongue(start+step*.21,end-step*.12,height*.55,drift*.72);
+  }
+ }
+ const flame=svg.querySelector('.ff-rim-flames');flame.replaceChildren();
+ for(const [i,g] of values.entries())for(const layer of ['outer','inner']){
+  const path=document.createElementNS(ffSvgNS,'path');path.classList.add('ff-rim-'+layer);path.setAttribute('d',g[layer][0]);path.dataset.alt=g[layer][1];path.dataset.phase=String(i);flame.append(path);
+ }
+ syncFriendlyFireFlames();
+}
+function syncFriendlyFireFlames(){
+ const svg=$('ff-fire-ring');if(!svg)return;
+ const active=svg.closest('.board-shell')?.classList.contains('ff-active'),full=active&&!gameMotionReduced();
+ for(const path of svg.querySelectorAll('.ff-rim-flames path')){
+  if(!full){path.getAnimations().forEach(a=>a.cancel());continue}
+  if(path.getAnimations().length)continue;
+  const phase=Number(path.dataset.phase),a=path.getAttribute('d'),b=path.dataset.alt;
+  const frames=CSS.supports('d','path("M 0 0 L 1 1")')?[{d:`path("${a}")`,opacity:1},{d:`path("${b}")`,opacity:.86},{d:`path("${a}")`,opacity:1}]:[{opacity:1},{opacity:.73},{opacity:1}];
+  path.animate(frames,{duration:780+phase*90,delay:-phase*210,iterations:Infinity,easing:'ease-in-out'});
+ }
+}
 function renderFriendlyFire(global){
  const banner=$('ff');if(!banner)return;const value=Number(global)||0,previous=Number(banner.dataset.rolls)||0;
  banner.closest('.board-shell')?.classList.toggle('ff-active',value>0);
+ if(!ffRimObserver&&typeof ResizeObserver==='function'){ffRimObserver=new ResizeObserver(layoutFriendlyFireRing);ffRimObserver.observe($('game-board'))}
+ if(value>0)layoutFriendlyFireRing();syncFriendlyFireFlames();
  if(banner.dataset.rolls===String(value))return;
  banner.dataset.rolls=String(value);banner.getAnimations().forEach(a=>a.cancel());
  let counter=banner.querySelector('.ff-count');if(!counter){counter=E('span','ff-count');counter.style.display='inline-block';counter.style.fontVariantNumeric='tabular-nums';banner.replaceChildren(document.createTextNode('🔥 Friendly Fire'),E('span','ff-active-word',' aktif'),document.createTextNode(' · '),counter,document.createTextNode(' roll tersisa'))}

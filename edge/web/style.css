@@ -1565,28 +1565,21 @@ body.in-room #timer.timer-status{font-size:.64rem;font-weight:700;color:#53655b!
 body.in-room .board-shell{--ff-frame-gap:24px;--ff-frame-side:16px;padding:var(--ff-frame-gap) var(--ff-frame-side) 16px}
 body.in-room .board-shell #ff{top:calc(var(--ff-frame-gap) - 21px);z-index:9;max-width:calc(100% - 26px);font-size:.68rem;padding:4px 10px;line-height:1.05;border-radius:8px 8px 5px 5px;color:#ffecc7;background:linear-gradient(#753b25,#4d231c);border:1px solid #dc9050;box-shadow:0 2px 0 #351b15, inset 0 1px 0 #ffde9b3d;pointer-events:none}
 body.in-room #ff .ff-active-word{display:none}
-.ff-fire-ring{position:absolute;inset:var(--ff-frame-gap) 0 0;pointer-events:none;z-index:5;opacity:0;transition:opacity .22s ease-out}
+/* A single curved SVG follows the rounded rim continuously, including corners. */
+.ff-fire-ring{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:5;opacity:0;transition:opacity .22s ease-out}
 .board-shell.ff-active .ff-fire-ring{opacity:1}
-.ff-fire-ring::before{content:"";position:absolute;inset:-7px 9px 9px;border:2px solid #ed8d3b;border-radius:15px;box-shadow:0 0 3px #ff9a425e;pointer-events:none}
-.ff-fire-ring i{position:absolute;display:block;pointer-events:none;filter:drop-shadow(0 0 2px #fb8b424d);background-repeat:repeat-x;will-change:transform}
-.ff-fire-top,.ff-fire-bottom{left:9px;right:9px;height:11px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2228%22%20height%3D%2211%22%20viewBox%3D%220%200%2028%2011%22%3E%3Cpath%20fill%3D%22%23d85c2c%22%20d%3D%22M0%2011V8q3%201%205-3%201%203%202%202%202-2%205-7-1%206%203%207%203-1%204-5%202%206%205%206%202-1%204-4%200%204%200%207Z%22%2F%3E%3Cpath%20fill%3D%22%23ffab42%22%20d%3D%22M0%2011V10q4%200%206-3%201%203%203%202%202-2%204-5-1%205%203%205%202%200%204-3%202%204%204%204%202%200%204-2v3Z%22%2F%3E%3Cpath%20fill%3D%22%23ffe0a1%22%20d%3D%22M3%2011q4-2%206-1%203-1%204-3%200%203%204%203%202%200%203-1%203%202%206%202Z%22%2F%3E%3C%2Fsvg%3E"); background-size:28px 11px;transform-origin:center bottom}
-.ff-fire-top{top:-17px}
-.ff-fire-bottom{bottom:0;transform:rotate(180deg);transform-origin:center center;background-position:13px 0}
-.ff-fire-left,.ff-fire-right{top:-7px;bottom:9px;width:11px;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2211%22%20height%3D%2228%22%20viewBox%3D%220%200%2011%2028%22%3E%3Cg%20transform%3D%22translate%280%2028%29%20rotate%28-90%29%22%3E%3Cpath%20fill%3D%22%23d85c2c%22%20d%3D%22M0%2011V8q3%201%205-3%201%203%202%202%202-2%205-7-1%206%203%207%203-1%204-5%202%206%205%206%202-1%204-4%200%204%200%207Z%22%2F%3E%3Cpath%20fill%3D%22%23ffab42%22%20d%3D%22M0%2011V10q4%200%206-3%201%203%203%202%202-2%204-5-1%205%203%205%202%200%204-3%202%204%204%204%202%200%204-2v3Z%22%2F%3E%3Cpath%20fill%3D%22%23ffe0a1%22%20d%3D%22M3%2011q4-2%206-1%203-1%204-3%200%203%204%203%202%200%203-1%203%202%206%202Z%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");background-size:11px 28px;background-repeat:repeat-y!important;transform-origin:right center}
-.ff-fire-left{left:0}
-.ff-fire-right{right:0;transform:scaleX(-1);transform-origin:center center;background-position:0 9px}
-.board-shell.ff-active .ff-fire-top{animation:ff-flame-top .88s ease-in-out infinite alternate}
-.board-shell.ff-active .ff-fire-bottom{animation:ff-flame-bottom 1.04s ease-in-out -.4s infinite alternate}
-.board-shell.ff-active .ff-fire-left{animation:ff-flame-left .98s ease-in-out -.22s infinite alternate}
-.board-shell.ff-active .ff-fire-right{animation:ff-flame-right .9s ease-in-out -.63s infinite alternate}
-@keyframes ff-flame-top{from{transform:scaleY(.79);filter:brightness(.9)}to{transform:scaleY(1);filter:brightness(1.13)}}
-@keyframes ff-flame-bottom{from{transform:rotate(180deg) scaleY(.78);filter:brightness(.92)}to{transform:rotate(180deg) scaleY(1);filter:brightness(1.12)}}
-@keyframes ff-flame-left{from{transform:scaleX(.8);filter:brightness(.92)}to{transform:scaleX(1);filter:brightness(1.1)}}
-@keyframes ff-flame-right{from{transform:scaleX(-.8);filter:brightness(.9)}to{transform:scaleX(-1);filter:brightness(1.12)}}
+.ff-rim-base{fill:none;stroke:#ee8c38;stroke-width:1.8;stroke-linejoin:round;filter:drop-shadow(0 0 2px #ff983b60)}
+.ff-rim-outer{fill:#e3682d;stroke:#f69b42;stroke-width:.3;stroke-linejoin:round}
+.ff-rim-inner{fill:#ffbf57}
 body[data-motion-mode="reduced"] .ff-fire-ring{transition:none}
-body[data-motion-mode="reduced"] .ff-fire-ring i{animation:none!important}
 @media(max-width:390px){body.in-room .board-shell #ff{font-size:.62rem;padding:4px 8px}}
 
 @media(min-width:900px){body.in-room #room-screen{--board-size:min(calc(100vw - var(--rail-left) - var(--rail-right) - 54px),calc(100dvh - 254px),690px)}}
 
 @media(max-width:899px){body.in-room .board-shell{width:calc(100% + 14px);margin-inline:-7px}}
+
+/* Align fixed START and opening overlay to the playable board, not the new
+   outer fire gutter. */
+body.in-room #start-tokens{padding-inline:21px}
+body.in-room .board-shell .turn-opening{width:min(calc(100% - 36px),340px)}
+@media(max-width:899px){body.in-room #start-tokens{padding-inline:13px}}
