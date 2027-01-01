@@ -5,7 +5,7 @@
  const check=(x,label)=>{if(!x)throw Error(label);out.textContent+='\nPASS '+label};
  const original=Object.fromEntries(['rung-profile','rung-maps','rung-session'].map(k=>[k,localStorage.getItem(k)]));
  try {
-  await wait(()=>config&&$('server-status').textContent==='Rust online'&&!session,'initialization');
+  await wait(()=>config&&$('server-status').textContent==='Server online'&&!session,'initialization');
   $('random-theme').value='volcanic-forge';
   for(const [key,level] of Object.entries(LEVELS)){
     $('map-level').value=key;await generateRandomMap();
