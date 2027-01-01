@@ -1553,3 +1553,12 @@ body.in-room .topbar .brand .logo{width:30px;height:30px}
 
 /* Hardcore: the failed pawn briefly travels above the waiting queue. */
 #start-tokens .start-pawn.rail-rotating{z-index:8;pointer-events:none}
+
+/* V20: keep global status out of the board and preserve the map's position. */
+body.in-room .board-top>div:first-child{min-width:0;flex:1}
+body.in-room .board-top #ff{position:static;left:auto;top:auto;transform:none;flex:0 1 auto;max-width:62%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;font-size:.66rem;padding:5px 8px;line-height:1.1}
+body.in-room .board-top:has(#ff:not(.hidden)) #board-mode{display:none}
+body.in-room #timer.timer-status{font-size:.64rem;font-weight:700;color:#53655b!important;background:#e5eadf!important;border-color:#a7b4a2!important}
+#mobile-inventory{position:relative}
+#mobile-inventory .inventory-count{display:inline-grid;place-items:center;min-width:17px;height:17px;border-radius:999px;background:#eac67b;color:#3c2c12;font-weight:800;padding:0 4px;font-size:.65rem;line-height:1;border:1px solid #c99c50;margin-left:3px;vertical-align:middle}
+@media(max-width:390px){body.in-room .board-top:has(#ff:not(.hidden)) .map-kicker,body.in-room #ff .ff-active-word{display:none}body.in-room .board-top #ff{font-size:.58rem;padding:4px 6px;max-width:64%}#mobile-inventory .inventory-count{min-width:14px;height:14px;margin-left:1px;padding:0 3px;font-size:.57rem}}

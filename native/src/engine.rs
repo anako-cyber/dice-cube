@@ -191,9 +191,9 @@ pub enum Tempo {
 impl Tempo {
     pub fn turn_seconds(self, bot: bool) -> u64 {
         match (self, bot) {
-            (Self::Relaxed, true) => 6,
-            (Self::Normal, true) => 4,
-            (Self::Fast, true) => 2,
+            (Self::Relaxed, true) => 2,
+            (Self::Normal, true) => 1,
+            (Self::Fast, true) => 1,
             (Self::Relaxed, false) => 30,
             (Self::Normal, false) => 30,
             (Self::Fast, false) => 30,
@@ -837,8 +837,10 @@ impl Room {
             && self.dice.is_some()
             && previous.is_none_or(|f| f.roll_number < self.roll_number);
         let lucky_check = movement.is_none() && text == "Lucky Charm: peluang hadiah diperiksa";
+        let finish = movement.is_none() && text.starts_with("🏆 ") && text.contains(" finis #");
+        let unusable = movement.is_none() && text.contains(" tidak berefek: ");
         let fx = movement.is_none()
-            && (lucky_check || text == "Swap gagal: target terlindungi Anchor" || (text.contains("Mystery Box") && text.contains("memperoleh"))
+            && (finish || unusable || lucky_check || text == "Swap gagal: target terlindungi Anchor" || (text.contains("Mystery Box") && text.contains("memperoleh"))
                 || text.contains("Freeze Trap aktif")
                 || text.starts_with("🔓")
                 || text.contains("memblokir")
@@ -889,7 +891,7 @@ impl Room {
         // leave a readable landing beat. Ordinary moves and next-turn rolls
         // retain the shorter settle. Extend the already-planned frame before
         // the atomic action's snapshot is published, including a swap pair.
-        if !new_roll && !lucky_check && self.motion_until_ms > now_ms() {
+        if !new_roll && !lucky_check && !finish && self.motion_until_ms > now_ms() {
             let prior = self.recent_frames.iter().rev().find(|f| f.motion.is_some())
                 .filter(|f| f.turn == self.turn)
                 .and_then(|f| Some((f.motion?, f.movement.as_ref()?)));
@@ -968,6 +970,10 @@ impl Room {
             .is_some_and(|(_, item)| INSTANT_NOTICE_ITEMS.contains(&item));
         let mut duration_ms = if rail_turn {
             RAIL_LEAD_MS + 2 * RAIL_ROTATE_MS + (waiting - 1) * (RAIL_HOP_MS + RAIL_GAP_MS)
+        } else if finish && !new_roll {
+            720
+        } else if unusable && !new_roll {
+            900
         } else if lucky_check && !new_roll {
             260
         } else if (mine_hit || collision) && !new_roll {
@@ -1022,12 +1028,15 @@ impl Room {
     fn public_effect_state(&self) -> serde_json::Value {
         serde_json::json!({
             "friendlyFire": self.friendly_fire,
+            "rankings": self.rankings,
             "players": self.players.iter().map(|p| serde_json::json!({
                 "id":p.id, "locked":p.locked, "shield":p.shield, "trapShield":p.trap_shield,
                 "reverse":p.reverse, "breakLadder":p.break_ladder, "freeze":p.freeze,
                 "extra":p.extra, "extraNext":p.extra_next, "extraReady":p.extra_ready, "anchor":p.anchor,
                 "charm":p.charm, "heavy":p.heavy, "winner":p.winner,
-                "forfeited":p.forfeited, "departed":p.departed
+                "forfeited":p.forfeited, "departed":p.departed,
+                "position":p.position, "rolls":p.rolls, "wins":p.wins,
+                "boxes":p.boxes, "used":p.used, "snakes":p.snakes, "ladders":p.ladders, "traps":p.traps, "skipped":p.skipped
             })).collect::<Vec<_>>()
         })
     }
@@ -1266,7 +1275,7 @@ impl Room {
         self.deadline = 0;
         self.pending = None;
         self.queue.clear();
-        self.continue_deadline = now() + 60;
+        self.continue_deadline = now().max(self.motion_until_ms.div_ceil(1000)) + 60;
         self.previous_participants = self
             .players
             .iter()
@@ -1420,7 +1429,7 @@ impl Room {
             self.players[i].wins += 1;
         }
         self.rankings.push(self.players[i].id.clone());
-        self.note(format!(
+        self.effect_note(i, "finish", "finish", format!(
             "🏆 {} finis #{}",
             self.players[i].profile.nickname,
             self.rankings.len()
@@ -1854,7 +1863,22 @@ impl Room {
             _ => false,
         }
     }
+    // An item with no legal movement must never fake an activation or consume
+    // a kept box. The blind reward remains pending for Keep/Discard; only its
+    // owner receives the rejection and reason.
+    fn movement_use_problem(&self, i: usize, item: &str) -> Option<&'static str> {
+        let p = &self.players[i];
+        match item {
+            "dash" if p.locked => Some("Dash tidak berefek: Hardcore Lock masih aktif"),
+            "dash" if p.position >= 94 => Some("Dash tidak berefek: maju langsung dibatasi sampai petak 94"),
+            "gravity" if p.locked => Some("Gravity tidak berefek: Hardcore Lock masih aktif"),
+            _ => None,
+        }
+    }
     fn inventory_use_problem(&self, i: usize, item: &str) -> Option<String> {
+        if let Some(reason) = self.movement_use_problem(i, item) {
+            return Some(format!("{reason}. Item tetap tersimpan."));
+        }
         if self.item_at_cap(i, item) {
             return Some("Efek sudah mencapai batas maksimum. Item tetap tersimpan.".into());
         }
@@ -1882,8 +1906,21 @@ impl Room {
         }
         // A blind gift is still sealed on an invalid attempt. Do not mutate
         // pending state, announce the item publicly, or consume inventory.
+        let fallback = if self.players[i].inventory.len() < 3 {
+            "pilih Keep atau Discard"
+        } else {
+            "inventory penuh, pilih Discard"
+        };
+        if choice == "keep" && self.players[i].inventory.len() >= 3 {
+            return Err("Inventory penuh. Hadiah tetap tersedia; pilih Use Now atau Discard.".into());
+        }
         if choice == "use" && self.item_at_cap(i, &p.item) {
-            return Err("Efek sudah mencapai batas maksimum. Hadiah tetap tersedia; pilih Keep atau Discard.".into());
+            return Err(format!("Efek sudah mencapai batas maksimum. Hadiah tetap tersedia; {fallback}."));
+        }
+        if choice == "use" {
+            if let Some(reason) = self.movement_use_problem(i, &p.item) {
+                return Err(format!("{reason}. Hadiah tetap tersedia; {fallback}."));
+            }
         }
         let before = self.version;
         self.pending = None;
@@ -2017,6 +2054,12 @@ impl Room {
             return;
         }
         if self.item_at_cap(i, item) {
+            return;
+        }
+        if let Some(reason) = self.movement_use_problem(i, item) {
+            // Automatic reward (bot or non-tactical): explicit no-effect cue,
+            // without falsely advertising a Dash/Gravity travel animation.
+            self.effect_note(i, item, "unusable", format!("{}: {reason}", self.players[i].profile.nickname));
             return;
         }
         self.players[i].used += 1;
@@ -4171,7 +4214,9 @@ mod tests {
                 assert!(r.bombs.is_empty() && r.freeze_traps.is_empty());
             }
         }
-        assert_eq!(Tempo::Relaxed.turn_seconds(true), 6);
+        assert_eq!(Tempo::Relaxed.turn_seconds(true), 2);
+        assert_eq!(Tempo::Normal.turn_seconds(true), 1);
+        assert_eq!(Tempo::Fast.turn_seconds(true), 1);
         assert_eq!(Tempo::Relaxed.turn_seconds(false), 30);
         assert!(Tempo::Relaxed.decision_seconds() > Tempo::Fast.decision_seconds());
     }
@@ -4338,4 +4383,102 @@ mod tests {
         r.leave(j);
         assert_eq!(r.human_members(), 0);
     }
+    #[test]
+    fn v20_invalid_dash_remains_sealed_and_keepable() {
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        r.settings.tactical_inventory = true;
+        let i = r.current;
+        let j = (i + 1) % r.players.len();
+        r.players[i].position = 96;
+        let previous_used = r.players[i].used;
+        r.queue.push_back(Reward {player:i,item:"dash".into(),source:"Lucky".into(),number:1});
+        r.phase = "resolving".into();
+        r.process_queue();
+        let version = r.version;
+        let deadline = r.deadline;
+        assert!(r.decide(i,"use").unwrap_err().contains("petak 94"));
+        assert_eq!(r.version,version);
+        assert_eq!(r.deadline,deadline);
+        assert_eq!(r.players[i].position,96);
+        assert_eq!(r.players[i].used,previous_used);
+        assert!(r.snapshot_for(&r.players[j].id)["pending"]["item"].is_null());
+        let receipt = r.decide(i,"keep").unwrap();
+        assert_eq!(receipt.item,"sealed");
+        assert_eq!(r.players[i].inventory,vec!["dash"]);
+        assert!(r.inventory_use_problem(i,"dash").unwrap().contains("tetap tersimpan"));
+        let before = r.players[i].used;
+        assert!(r.use_inventory(i,0).is_err());
+        assert_eq!(r.players[i].inventory.len(),1);
+        assert_eq!(r.players[i].used,before);
+        r.players[i].position = 80;
+        assert!(r.inventory_use_problem(i,"dash").is_none());
+    }
+
+    #[test]
+    fn v20_auto_invalid_dash_has_no_fake_use_cue() {
+        let mut r = room(true, false);
+        clear_timing_fixture(&mut r);
+        let i = r.current;
+        r.players[i].position = 96;
+        let before = r.players[i].used;
+        r.apply_item(i,"dash",None);
+        assert_eq!(r.players[i].position,96);
+        assert_eq!(r.players[i].used,before);
+        let f = r.recent_frames.back().unwrap();
+        assert!(f.text.contains("Dash tidak berefek"));
+        assert_eq!(f.effect_cue.as_ref().unwrap().origin,"unusable");
+        assert!(f.motion.unwrap().duration_ms>0);
+        assert!(f.movement.is_none());
+    }
+
+    #[test]
+    fn v20_finish_cue_follows_landing_and_continue_clock_waits() {
+        let mut r = room(false,false);
+        clear_timing_fixture(&mut r);
+        let i = r.current;
+        r.players[i].position=96;
+        r.roll_inner(i,Some(4));
+        assert_eq!(r.phase,"game_over");
+        let m = r.recent_frames.iter().find(|f| f.movement.as_ref().is_some_and(|m|m.to==100)).unwrap();
+        let f = r.recent_frames.iter().find(|f| f.effect_cue.as_ref().is_some_and(|c|c.origin=="finish")).unwrap();
+        let a=m.motion.unwrap();let b=f.motion.unwrap();
+        assert!(b.start_at_ms>=a.start_at_ms+a.duration_ms);
+        assert_eq!(b.duration_ms,720);
+        let effect=f.effect_state.as_ref().unwrap();
+        assert_eq!(effect["rankings"][0],r.players[i].id);
+        let viewer=effect["players"].as_array().unwrap().iter().find(|p|p["id"]==r.players[i].id).unwrap();
+        assert_eq!(viewer["position"],100);
+        assert_eq!(viewer["rolls"],1);
+        assert_eq!(viewer["wins"],1);
+        assert!(r.continue_deadline>=r.motion_until_ms.div_ceil(1000)+60);
+    }
+
+    #[test]
+    fn v20_full_bag_invalid_dash_does_not_silently_discard() {
+        let mut r = room(true,false);
+        clear_timing_fixture(&mut r);
+        r.settings.tactical_inventory = true;
+        let i = r.current;
+        r.players[i].position=96;
+        r.players[i].inventory=vec!["shield".into(),"anchor".into(),"dash".into()];
+        r.queue.push_back(Reward {player:i,item:"dash".into(),source:"Lucky".into(),number:2});
+        r.phase="resolving".into();
+        r.process_queue();
+        let v=r.version;
+        assert!(r.decide(i,"use").unwrap_err().contains("inventory penuh, pilih Discard"));
+        assert!(r.decide(i,"keep").unwrap_err().contains("Inventory penuh"));
+        assert!(r.pending.is_some());
+        assert_eq!(r.version,v);
+        assert_eq!(r.players[i].inventory.len(),3);
+        assert_eq!(r.players[i].used,0);
+        r.decide(i,"discard").unwrap();
+        assert!(r.pending.is_none());
+        r.current=i;r.phase="pre_roll".into();r.players[i].position=93;
+        r.map.snakes.clear();r.map.ladders.clear();r.boxes.clear();
+        r.use_inventory(i,2).unwrap();
+        assert_eq!(r.players[i].position,94);
+        assert_eq!(r.players[i].inventory.len(),2);
+    }
+
 }
