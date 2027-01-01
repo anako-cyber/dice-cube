@@ -18,25 +18,24 @@ INIT=r"""()=>{
  stopLive();busy=false;
  window.v20setup=(kind)=>{
   busy=false;motionPreference='reduced';syncMotionPreference();const n=structuredClone(state);
-  n.players.forEach((p,i)=>Object.assign(p,{position:i===0?(kind==='chain'?1:96):i===1?100:81,rolls:4,wins:i===1?1:0,winner:i===1&&kind==='finish',forfeited:false,departed:false,locked:false,shield:0,trapShield:0,freeze:0,extra:0,extraNext:0,extraReady:false,inventory:i===0?['dash']:[],profile:{...p.profile,nickname:['Haru','Bima','Cici'][i]}}));
+  n.players.forEach((p,i)=>Object.assign(p,{position:i===0?(kind==='chain'?1:kind==='invalid'?0:kind==='finish-dash'?99:96):i===1?100:81,rolls:4,wins:i===1?1:0,winner:i===1&&kind.startsWith('finish'),forfeited:false,departed:false,locked:i===0&&kind==='invalid',shield:0,trapShield:0,freeze:0,extra:0,extraNext:0,extraReady:false,inventory:i===0?['dash']:[],profile:{...p.profile,nickname:['Haru','Bima','Cici'][i]}}));
   n.players[1].position=kind==='chain'?40:100;
-  n.rankings=kind==='finish'?[n.players[1].id]:[];
-  Object.assign(n,{phase:'pre_roll',currentId:n.players[0].id,openingUntilMs:0,motionUntilMs:0,deadline:Math.floor(Date.now()/1000)+30,continueDeadline:0,boxes:[],bombs:{},freezeTraps:{},friendlyFire:kind==='chain'?4:0,pending:null,inventoryUseProblems:kind==='invalid'?['Dash tidak berefek: maju langsung dibatasi sampai petak 94. Item tetap tersimpan.']:[]});
+  n.rankings=kind.startsWith('finish')?[n.players[1].id]:[];
+  Object.assign(n,{phase:'pre_roll',currentId:n.players[0].id,openingUntilMs:0,motionUntilMs:0,deadline:Math.floor(Date.now()/1000)+30,continueDeadline:0,boxes:[],bombs:{},freezeTraps:{},friendlyFire:kind==='chain'?4:kind==='finish-dash'?2:0,pending:null,inventoryUseProblems:kind==='invalid'?['Dash tidak berefek: Hardcore Lock masih aktif. Item tetap tersimpan.']:[]});
   n.version++;applyState(n);motionPreference='full';syncMotionPreference();window.qaActor=n.players[0].id;
  };
  window.v20inject=(kind)=>{
   const r=boardCache.get($('game-board')),n=structuredClone(state),p=n.players[0],seq0=r.lastSeq+1;let seq=seq0,t=serverNowMs()+300;
   const frames=[],effects=()=>({friendlyFire:n.friendlyFire,rankings:[...n.rankings],players:n.players.map(x=>({id:x.id,position:x.position,rolls:x.rolls,wins:x.wins,winner:x.winner,forfeited:x.forfeited,departed:x.departed,locked:x.locked,shield:x.shield,trapShield:x.trapShield,reverse:x.reverse,breakLadder:x.breakLadder,freeze:x.freeze,extra:x.extra,extraNext:x.extraNext,extraReady:x.extraReady,anchor:x.anchor,charm:x.charm,heavy:x.heavy}))});
   const f=(text,d=0,s=0,extras={})=>{frames.push({seq:seq++,turn:n.turn,currentId:p.id,rollNumber:n.rollNumber,dice:n.dice,text,motion:d||s?{startAtMs:t,durationMs:d,settleMs:s}:null,effectState:effects(),...extras});t+=d+s};
-  n.rollNumber++;n.dice=kind==='chain'?2:4;p.rolls++;
-  f('Haru roll '+n.dice,850);
+  if(kind==='finish-dash'){f('Haru menggunakan dash',270,0,{effectCue:{playerId:p.id,item:'dash',position:99,origin:'inventory'}});p.inventory=[];}else{n.rollNumber++;n.dice=kind==='chain'?2:4;p.rolls++;f('Haru roll '+n.dice,850);}
   if(kind==='chain'){
    p.position=3;n.friendlyFire=3;f('Haru: 1 → 3 (dice)',620,150,{movement:{playerId:p.id,from:1,to:3,source:'dice'}});
    p.position=21;f('Haru: 3 → 21 (Tangga)',850,340,{movement:{playerId:p.id,from:3,to:21,source:'Tangga'}});
    n.currentId=n.players[2].id;
    f('Giliran Cici');n.phase='pre_roll';n.turn++;n.deadline=Math.floor(t/1000)+2;
   }else{
-   p.position=100;f('Haru: 96 → 100 (dice)',850,340,{movement:{playerId:p.id,from:96,to:100,source:'dice'}});
+   const dash=kind==='finish-dash',from=dash?99:96,source=dash?'Dash':'dice';p.position=100;f('Haru: '+from+' → 100 ('+source+')',850,340,{movement:{playerId:p.id,from,to:100,source}});
    p.winner=true;p.wins=1;n.rankings.push(p.id);
    f('🏆 Haru finis #2',720,0,{effectCue:{playerId:p.id,item:'finish',position:100,origin:'finish'}});
    n.rankings.push(n.players[2].id);f('Pertandingan selesai!');
@@ -47,7 +46,7 @@ INIT=r"""()=>{
  window.v20sample=()=>{
   const r=boardCache.get($('game-board')),card=[...$('players').children].find(el=>el.dataset.playerId===qaActor);
   const banner=$('ff'),b=banner.getBoundingClientRect(),m=$('game-board').getBoundingClientRect();
-  return {visual:r.visual.get(qaActor),card:card?.querySelector('.player-status')?.innerText,winner:card?.classList.contains('winner'),timer:$('timer').innerText,live:$('latest-log').innerText,rank:$('ranking').innerText,result:$('result-dialog').open,button:$('match-result-open').classList.contains('hidden'),running:r.running,notice:$('motion-notice').classList.contains('hidden')?'':$('motion-notice').innerText,bannerBottom:b.bottom,mapTop:m.top,bannerVisible:!banner.classList.contains('hidden'),mapNameFull:$('map-name').scrollWidth<=$('map-name').clientWidth+1,badge:$('mobile-inventory-count').textContent};
+  return {visual:r.visual.get(qaActor),card:card?.querySelector('.player-status')?.innerText,winner:card?.classList.contains('winner'),timer:$('timer').innerText,live:$('latest-log').innerText,rank:$('ranking').innerText,result:$('result-dialog').open,button:$('match-result-open').classList.contains('hidden'),running:r.running,notice:$('motion-notice').classList.contains('hidden')?'':$('motion-notice').innerText,bannerBottom:b.bottom,mapTop:m.top,bannerVisible:!banner.classList.contains('hidden'),mapNameFull:$('map-name').scrollWidth<=$('map-name').clientWidth+1,badge:$('mobile-inventory-count').textContent,ff:banner.dataset.rolls};
  };
 }"""
 report=[]
@@ -56,15 +55,15 @@ with sync_playwright() as pw:
  for width,height in [(320,800),(390,844),(1440,900)]:
   p=b.new_page(viewport={'width':width,'height':height},has_touch=width<900,reduced_motion='no-preference');errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
   p.goto(BASE);p.wait_for_selector('#home-board .cell');p.locator('#nickname').fill('Haru');p.locator('#mode-powerups').click();setup_players(p).locator('#max-players').select_option('3');p.locator('#bots').select_option('2');p.locator('#turn-order-select').select_option('join');p.locator('#create').click();wait(p,"state?.phase==='lobby'");p.locator('#start').click();wait(p,"state?.phase==='pre_roll'");p.evaluate(INIT);wait(p,"$('toast').classList.contains('hidden')")
-  for kind in ('chain','finish'):
-   p.evaluate('v20setup',kind);p.wait_for_timeout(150)
+  for kind in ('chain','finish','finish-dash'):
+   p.evaluate("()=>$('result-dialog').close()");p.evaluate('v20setup',kind);p.wait_for_timeout(150)
    p.evaluate('v20inject',kind);trace=[];images=[]
    start=time.monotonic()
    while time.monotonic()-start<10:
     v=p.evaluate('v20sample()');trace.append(v)
     if width==390:images.append(Image.open(io.BytesIO(p.screenshot())).convert('RGB'))
     if kind=='chain' and v['visual']==3 and not (OUT/f'V20-banner-{width}.png').exists():p.screenshot(path=str(OUT/f'V20-banner-{width}.png'))
-    if not v['running'] and (kind=='chain' and v['visual']==21 or kind=='finish' and v['result']):break
+    if not v['running'] and (kind=='chain' and v['visual']==21 or kind.startswith('finish') and v['result']):break
     p.wait_for_timeout(75)
    assert trace[-1]['visual']==(21 if kind=='chain' else 100),trace[-1]
    for x in trace:
@@ -81,6 +80,9 @@ with sync_playwright() as pw:
     assert all(v['button'] and not v['result'] and 'Haru' not in v['rank'] for v in trace if v['visual']<100),trace[0]
     assert any('Finis #2' in v['notice'] and v['visual']==100 and not v['result'] for v in trace)
     assert trace[-1]['result'] and not trace[-1]['button']
+    if kind=='finish-dash':
+     assert any(v['visual']==99 and 'Petak 99 · 4 roll' in v['card'] for v in trace)
+     assert all(v['ff']=='2' for v in trace),trace
    if width==390:gif(images,'Dice-Cube-V20-'+kind+'.gif')
    report.append({'width':width,'scene':kind,'samples':len(trace)});print('PASS',width,kind,len(trace),flush=True)
   # Inventory invalid-use view: source snapshot supplied by server; rejected
@@ -90,21 +92,21 @@ with sync_playwright() as pw:
   p.locator('#inventory-slots .inventory-slot').first.click()
   wait(p,"$('item-dialog').open")
   assert p.locator('#item-use').is_disabled()
-  assert 'petak 94' in p.locator('#item-use-help').inner_text()
-  if width==390:p.screenshot(path=str(OUT/'Dice-Cube-V20-invalid-inventory.png'))
+  assert 'Hardcore Lock' in p.locator('#item-use-help').inner_text()
+  if width==390:p.wait_for_timeout(300);p.screenshot(path=str(OUT/'Dice-Cube-V20-invalid-inventory.png'))
   p.locator('#item-close').click()
   p.evaluate("""()=>{let n=structuredClone(state);n.phase='decision';n.pending={kind:'reward',playerId:session.playerId,item:null,source:'Lucky',number:2,remaining:0};n.deadline=Math.floor(Date.now()/1000)+30;n.version++;applyState(n)}""")
-  p.route('**/api/action/**',lambda route: route.fulfill(status=400,json={'error':'Dash tidak berefek: maju langsung dibatasi sampai petak 94. Hadiah tetap tersedia; pilih Keep atau Discard.'}))
+  p.route('**/api/action/**',lambda route: route.fulfill(status=400,json={'error':'Dash tidak berefek: Hardcore Lock masih aktif. Hadiah tetap tersedia; pilih Keep atau Discard.'}))
   p.locator('#reward-actions [data-choice=use]').click();wait(p,"$('reward-actions').querySelector('[data-choice=use]').disabled&&!busy")
   assert p.locator('#reward-actions [data-choice=keep]').is_enabled()
   assert 'primary' in p.locator('#reward-actions [data-choice=keep]').get_attribute('class')
-  assert p.locator('#reward-dialog .action-error').inner_text().find('petak 94')>=0
+  assert p.locator('#reward-dialog .action-error').inner_text().find('Hardcore Lock')>=0
   assert p.locator('#reward-icon').inner_text()=='🎁'
   if width==390:p.wait_for_timeout(220);p.screenshot(path=str(OUT/'Dice-Cube-V20-invalid-blind-gift.png'))
   # Full bag must keep a failed Use intact, but never offer an impossible Keep.
   p.unroute('**/api/action/**')
   p.evaluate("()=>{let n=structuredClone(state);n.players.find(x=>x.id===session.playerId).inventory=['sealed','sealed','sealed'];n.pending.number++;n.version++;applyState(n)}")
-  p.route('**/api/action/**',lambda route: route.fulfill(status=400,json={'error':'Dash tidak berefek: maju langsung dibatasi sampai petak 94. Hadiah tetap tersedia; inventory penuh, pilih Discard.'}))
+  p.route('**/api/action/**',lambda route: route.fulfill(status=400,json={'error':'Dash tidak berefek: Hardcore Lock masih aktif. Hadiah tetap tersedia; inventory penuh, pilih Discard.'}))
   assert p.locator('#reward-actions [data-choice=keep]').is_disabled()
   p.locator('#reward-actions [data-choice=use]').click();wait(p,"$('reward-actions').querySelector('[data-choice=use]').disabled&&!busy")
   assert p.locator('#reward-actions [data-choice=discard]').is_enabled()

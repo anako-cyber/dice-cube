@@ -20,6 +20,7 @@
         2
       ],
       "charges": [1, 2],
+      "chargeOutcome": "position_biased_two_charges",
       "maxCharges": 2,
       "id": "shield",
       "scope": "all_landings_once_per_roll_or_independent_block",
@@ -32,6 +33,7 @@
         2
       ],
       "charges": [1, 2],
+      "chargeOutcome": "position_biased_two_charges",
       "maxCharges": 2,
       "id": "shield-trap",
       "scope": "all_landings_once_per_roll_or_independent_block",
@@ -57,6 +59,7 @@
       "id": "freeze",
       "invalidTrapFallback": "self-freeze",
       "selfFreezeChance": 0.5,
+      "outcomeBias": "position_biased_trap_vs_self; probabilities at 41–59 are 0.5",
       "skipPerActivation": 1,
       "maxPendingSkips": 2,
       "trapChance": 0.5,
@@ -104,11 +107,37 @@
     {
       "id": "dash",
       "lockedWeight": 0,
-      "maxDirectPosition": 94,
+      "maxDirectPosition": 100,
       "maxForward": 8,
-      "minForward": 3,
+      "minForward": 1,
       "type": "instant-movement",
-      "weight": 6
+      "weight": 6,
+      "positionRanges": [
+        {
+          "minPosition": 0,
+          "maxPosition": 79,
+          "minForward": 3,
+          "maxForward": 8
+        },
+        {
+          "minPosition": 80,
+          "maxPosition": 89,
+          "minForward": 3,
+          "maxForward": 6
+        },
+        {
+          "minPosition": 90,
+          "maxPosition": 94,
+          "minForward": 2,
+          "maxForward": 4
+        },
+        {
+          "minPosition": 95,
+          "maxPosition": 99,
+          "minForward": 1,
+          "maxForward": 3
+        }
+      ]
     },
     {
       "blocks": [

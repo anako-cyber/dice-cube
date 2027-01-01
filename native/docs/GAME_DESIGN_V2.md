@@ -1301,7 +1301,7 @@ Kelompokkan pertanyaan berdasarkan prioritas dan berikan rekomendasi yang konsis
 | Reverse Dice | Diri | 2 roll; Hardcore unlock die=1 prioritas |
 | Double Dice | Diri | Extra roll independent; Lucky per roll; cancel jika win |
 | Land Mine | Trap board | Armed setelah owner pergi; −10; durability/overwrite sesuai mode |
-| Dash | Diri | Direct cap 94; tidak membuka lock; resolve landing |
+| Dash | Diri | Maju 3–8, 80+ diperkecil bertahap, cap 100 (boleh finis); tidak membuka lock; resolve landing |
 | Anchor | Diri | Hanya proteksi menjadi target Swap |
 | Lucky Charm | Diri | +10pp temporary; dua roll, max chance sebelum locked multiplier |
 | Heavy Dice | Diri | 1 roll weighted; tetap 1–6 |
@@ -1432,7 +1432,7 @@ Minimal mencakup:
 - Kapasitas 2 dan 6 diterima, 1/7/non-integer ditolak; host start pada 2–6 active ready, pemain ketujuh ditolak, reconnect pemilik slot saat room penuh berhasil.
 - Profil unik, validasi nickname, token stacking 2–6, profil tidak dapat diubah sesudah match dimulai, reconnect tidak menambah slot, settings dan map immutable.
 - Setiap map: source unik, arah benar, tidak ada cycle, legal bounds, exact 100 dapat dicapai dari seluruh posisi. Uji finishing dari tangga 88→100 di Frozen Peaks, dan overshoot tidak meroll landing.
-- Dash max 94, tidak membuka lock, chains diproses; Anchor mengecualikan target Swap namun bukan Friendly Fire; Lucky Charm dua roll dan cap chance; Heavy Dice distribution dan satu roll; Cleanse hanya relevant debuff serta tidak mengembalikan skipped roll.
+- Dash 3–8 petak (80+ bertahap lebih pendek), max 100, tidak membuka lock, chains diproses; Anchor mengecualikan target Swap namun bukan Friendly Fire; Lucky Charm dua roll dan cap chance; Heavy Dice distribution dan satu roll; Cleanse hanya relevant debuff serta tidak mengembalikan skipped roll.
 - V2 reward table 16 item, total bobot 100, Classic pool kosong di empat map; locked Swap/Teleport bobot setara, Dash tidak tersedia.
 - Deadline keputusan, disconnect/reconnect, host migration, `actionId` idempotency, no duplicate item effect, no client-authored RNG, 2–6 player simultaneous join/roll. Uji browser pada dua client terpisah minimal, ulangi 6 koneksi.
 

@@ -3,17 +3,17 @@ const $=id=>document.getElementById(id);
 const E=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
 const names={
  'friendly-fire':['🔥','Friendly Fire','Global 5–16 roll (termasuk roll bonus): mendarat dari roll pada pemain lain mengirim mereka ke 0.'],
- 'shield':['🛡️','Shield','Lindungi dari ular: 1–2 charge. Berkurang setiap roll atau saat efek gerak terpisah menahan ular.'],
- 'shield-trap':['⚙️','Shield Trap','Lindungi dari Land Mine dan Freeze Trap: 1–2 charge. Berkurang setiap roll atau saat efek gerak terpisah menahan trap.'],
+ 'shield':['🛡️','Shield','Lindungi dari ular: 1–2 charge. Peluang 2 charge lebih besar di bawah. Berkurang setiap roll atau saat efek gerak terpisah menahan ular.'],
+ 'shield-trap':['⚙️','Shield Trap','Lindungi dari Land Mine dan Freeze Trap: 1–2 charge. Peluang 2 charge lebih besar di bawah. Berkurang setiap roll atau saat efek gerak terpisah menahan trap.'],
  'swap-place':['🔀','Swap Place','Tukar posisi dengan target acak yang sah. Peluang arah mengikuti petak: bawah cenderung maju, atas mundur. Winner dan Anchor tidak dipilih.'],
  'teleport':['🌀','Teleport','Maju maksimal 30 atau mundur maksimal 50; tujuan maksimum 90. Peluang arah mengikuti posisi.'],
- 'freeze':['🧊','Freeze','50:50 acak setelah dipakai: Self Freeze (skip giliran pribadi berikutnya) atau pasang Freeze Trap. Jika petak tidak sah, Self Freeze. Di kaki tangga, trap hanya kena jika pemain gagal naik.'],
+ 'freeze':['🧊','Freeze','Acak setelah dipakai: bawah lebih mungkin Freeze Trap, tengah 50:50, atas lebih mungkin Self Freeze (skip giliran pribadi berikutnya). Jika petak tidak sah, Self Freeze. Di kaki tangga, trap hanya kena jika pemain gagal naik.'],
  'break-ladders':['🪜','Break Ladders','Langsung memblokir tangga. Jatah 2: berkurang setiap roll atau bila gerak item terpisah memblokir tangga; sekali per rangkaian.'],
  'gravity':['↕️','Gravity','Arah dan jarak (1–35 petak) diacak saat dipakai: bawah cenderung maju, 41–59 seimbang, atas cenderung mundur.'],
  'reverse-dice':['↩️','Reverse Dice','Dadu bergerak mundur selama 2 roll.'],
  'double-dice':['🎲','Double Dice','Satu roll tambahan setelah roll utama dan seluruh event selesai. Sebelum roll pertama pada giliran sendiri: siapkan bonus untuk giliran ini. Setelah roll atau di luar giliran: tunggu giliran pribadi berikutnya yang bisa dimainkan.'],
  'land-mine':['💣','Land Mine','Pasang bom di petak saat ini; siap untuk lawan setelah dadu berhenti atau lawan mendarat. Pemilik aman sampai roll sah atau meninggalkan petak; korban mundur 10. Kepala ular, START/FINISH tidak sah. Di kaki tangga, bom hanya kena jika pemain gagal naik.'],
- 'dash':['⚡','Dash','Maju 3–8 petak, maksimum langsung 94. Tidak membuka Hardcore Lock.'],
+ 'dash':['⚡','Dash','Maju 3–8 petak, makin pendek di atas 80 (3–6, 2–4, 1–3). Bisa mencapai FINISH. Tidak membuka Hardcore Lock.'],
  'anchor':['⚓','Anchor','Cegah menjadi target Swap sampai awal giliran sendiri berikutnya.'],
  'lucky-charm':['🍀','Lucky Charm','Tambahan 10 poin persentase Lucky Mystery Box untuk 2 roll berikutnya.'],
  'heavy-dice':['🧱','Heavy Dice','75% peluang dadu 1–3 untuk satu roll berikutnya.'],
@@ -1399,6 +1399,7 @@ function publishMotionEvent(record,event){
 }
 function renderFriendlyFire(global){
  const banner=$('ff');if(!banner)return;const value=Number(global)||0,previous=Number(banner.dataset.rolls)||0;
+ banner.closest('.board-shell')?.classList.toggle('ff-active',value>0);
  if(banner.dataset.rolls===String(value))return;
  banner.dataset.rolls=String(value);banner.getAnimations().forEach(a=>a.cancel());
  let counter=banner.querySelector('.ff-count');if(!counter){counter=E('span','ff-count');counter.style.display='inline-block';counter.style.fontVariantNumeric='tabular-nums';banner.replaceChildren(document.createTextNode('🔥 Friendly Fire'),E('span','ff-active-word',' aktif'),document.createTextNode(' · '),counter,document.createTextNode(' roll tersisa'))}

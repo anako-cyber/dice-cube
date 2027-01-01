@@ -60,6 +60,28 @@ fn upward_chance(position: u8) -> u8 {
     }
 }
 
+// Only the outcome of an already-drawn item is biased. The gift pool,
+// weights, and fixed-duration effects are untouched.
+fn favorable_outcome(position: u8, draw: u8) -> bool {
+    draw < upward_chance(position)
+}
+fn protection_charges(position: u8, draw: u8) -> u8 {
+    if favorable_outcome(position, draw) { 2 } else { 1 }
+}
+fn random_freeze_choice(position: u8, draw: u8) -> &'static str {
+    if favorable_outcome(position, draw) { "trap" } else { "self" }
+}
+
+// Dash keeps its original range low on the board, tapering near FINISH.
+fn dash_steps(position: u8) -> (u8, u8) {
+    match position {
+        0..=79 => (3, 8),
+        80..=89 => (3, 6),
+        90..=94 => (2, 4),
+        _ => (1, 3),
+    }
+}
+
 // Return a legal direction only. An unavailable direction never turns a
 // power-up into a no-op if the other direction has a valid target.
 fn biased_direction(position: u8, can_up: bool, can_down: bool, draw: u8) -> Option<bool> {
@@ -1826,7 +1848,9 @@ impl Room {
                         ));
                     } else if r.item == "freeze" {
                         if self.players[r.player].position > 0 {
-                            self.apply_item(r.player, &r.item, Some("trap"));
+                            // A bot may decide to use the gift, but its random
+                            // outcome is identical to that of a human player.
+                            self.apply_item(r.player, &r.item, None);
                         }
                     } else {
                         self.apply_item(r.player, &r.item, None);
@@ -1911,7 +1935,7 @@ impl Room {
         let p = &self.players[i];
         match item {
             "dash" if p.locked => Some("Dash tidak berefek: Hardcore Lock masih aktif"),
-            "dash" if p.position >= 94 => Some("Dash tidak berefek: maju langsung dibatasi sampai petak 94"),
+            "dash" if p.position >= 100 => Some("Dash tidak berefek: sudah mencapai FINISH"),
             "gravity" if p.locked => Some("Gravity tidak berefek: Hardcore Lock masih aktif"),
             _ => None,
         }
@@ -2158,10 +2182,10 @@ impl Room {
         match item {
             "friendly-fire" => self.friendly_fire = self.friendly_fire.max(rng(5, 16)),
             "shield" => {
-                self.players[i].shield = self.players[i].shield.saturating_add(rng(1, 2)).min(2);
+                self.players[i].shield = self.players[i].shield.saturating_add(protection_charges(p, rng(0, 99))).min(2);
             }
             "shield-trap" => {
-                self.players[i].trap_shield = self.players[i].trap_shield.saturating_add(rng(1, 2)).min(2);
+                self.players[i].trap_shield = self.players[i].trap_shield.saturating_add(protection_charges(p, rng(0, 99))).min(2);
             }
             "swap-place" => {
                 let targets: Vec<usize> = (0..self.players.len())
@@ -2228,7 +2252,7 @@ impl Room {
             "freeze" => {
                 let choice =
                     freeze_choice
-                        .unwrap_or_else(|| if OsRng.gen_bool(0.5) { "trap" } else { "self" });
+                        .unwrap_or_else(|| random_freeze_choice(p, rng(0, 99)));
                 self.resolve_freeze(i, choice);
             }
             "break-ladders" => self.players[i].break_ladder = self.players[i].break_ladder.max(2),
@@ -2251,9 +2275,10 @@ impl Room {
                 self.note(format!("Land Mine di {p}, durability {hits} (belum armed){}", self.ladder_foot_hint(p)));
             }
             "dash" => {
-                if !self.players[i].locked && p < 94 {
-                    let room = 94 - p;
-                    let q = p + rng(3.min(room), 8.min(room));
+                if !self.players[i].locked && p < 100 {
+                    let room = 100 - p;
+                    let (lo, hi) = dash_steps(p);
+                    let q = p + rng(lo.min(room), hi.min(room));
                     self.move_to(i, q, "Dash")
                 }
             }
@@ -3192,9 +3217,10 @@ mod tests {
         let mut r = room(true, false);
         let i = r.current;
         let j = (i + 1) % 2;
+        clear_timing_fixture(&mut r);
         r.players[i].position = 90;
         r.apply_item(i, "dash", None);
-        assert!(r.players[i].position <= 94);
+        assert!((92..=94).contains(&r.players[i].position));
         r.players[j].position = 50;
         r.players[j].anchor = true;
         let before = r.players[i].position;
@@ -3344,10 +3370,13 @@ mod tests {
         let mut r = room(true, false);
         clear_timing_fixture(&mut r);
         let i = r.current;
-        r.players[i].position = 91; r.boxes = vec![94];
+        r.players[i].position = 91; r.boxes = vec![93, 94, 95];
         r.players[i].inventory.push("dash".into());
         r.use_inventory(i, 0).unwrap();
-        assert_eq!(r.players[i].position, 94);
+        let landed = r.players[i].position;
+        assert!((93..=95).contains(&landed));
+        assert_eq!(r.boxes.len(),2);
+        assert!(!r.boxes.contains(&landed));
         assert_eq!(r.pending.as_ref().unwrap().source, "Board");
         assert!(!r.acted && r.roll_number == 0);
         // Pin the RNG reward in this private engine-only fixture.
@@ -4431,17 +4460,18 @@ mod tests {
         r.settings.tactical_inventory = true;
         let i = r.current;
         let j = (i + 1) % r.players.len();
-        r.players[i].position = 96;
+        r.players[i].position = 0;
+        r.players[i].locked = true;
         let previous_used = r.players[i].used;
         r.queue.push_back(Reward {player:i,item:"dash".into(),source:"Lucky".into(),number:1});
         r.phase = "resolving".into();
         r.process_queue();
         let version = r.version;
         let deadline = r.deadline;
-        assert!(r.decide(i,"use").unwrap_err().contains("petak 94"));
+        assert!(r.decide(i,"use").unwrap_err().contains("Hardcore Lock"));
         assert_eq!(r.version,version);
         assert_eq!(r.deadline,deadline);
-        assert_eq!(r.players[i].position,96);
+        assert_eq!(r.players[i].position,0);
         assert_eq!(r.players[i].used,previous_used);
         assert!(r.snapshot_for(&r.players[j].id)["pending"]["item"].is_null());
         let receipt = r.decide(i,"keep").unwrap();
@@ -4453,6 +4483,7 @@ mod tests {
         assert_eq!(r.players[i].inventory.len(),1);
         assert_eq!(r.players[i].used,before);
         r.players[i].position = 80;
+        r.players[i].locked = false;
         assert!(r.inventory_use_problem(i,"dash").is_none());
     }
 
@@ -4461,10 +4492,11 @@ mod tests {
         let mut r = room(true, false);
         clear_timing_fixture(&mut r);
         let i = r.current;
-        r.players[i].position = 96;
+        r.players[i].position = 0;
+        r.players[i].locked=true;
         let before = r.players[i].used;
         r.apply_item(i,"dash",None);
-        assert_eq!(r.players[i].position,96);
+        assert_eq!(r.players[i].position,0);
         assert_eq!(r.players[i].used,before);
         let f = r.recent_frames.back().unwrap();
         assert!(f.text.contains("Dash tidak berefek"));
@@ -4501,7 +4533,8 @@ mod tests {
         clear_timing_fixture(&mut r);
         r.settings.tactical_inventory = true;
         let i = r.current;
-        r.players[i].position=96;
+        r.players[i].position=0;
+        r.players[i].locked=true;
         r.players[i].inventory=vec!["shield".into(),"anchor".into(),"dash".into()];
         r.queue.push_back(Reward {player:i,item:"dash".into(),source:"Lucky".into(),number:2});
         r.phase="resolving".into();
@@ -4515,11 +4548,84 @@ mod tests {
         assert_eq!(r.players[i].used,0);
         r.decide(i,"discard").unwrap();
         assert!(r.pending.is_none());
-        r.current=i;r.phase="pre_roll".into();r.players[i].position=93;
+        r.current=i;r.phase="pre_roll".into();r.players[i].position=99;r.players[i].locked=false;
         r.map.snakes.clear();r.map.ladders.clear();r.boxes.clear();
         r.use_inventory(i,2).unwrap();
-        assert_eq!(r.players[i].position,94);
+        assert_eq!(r.players[i].position,100);
+        assert!(r.players[i].winner);
         assert_eq!(r.players[i].inventory.len(),2);
+    }
+
+
+    #[test]
+    fn v20_dash_tapers_near_finish_and_can_win() {
+        for (pos,lo,hi) in [(0,3,8),(1,3,8),(35,3,8),(79,3,8),(80,3,6),(89,3,6),(90,2,4),(94,2,4),(95,1,3),(96,1,3),(97,1,3),(98,1,3),(99,1,3)] {
+            assert_eq!(dash_steps(pos),(lo,hi));
+            for _ in 0..8 {
+                let mut r=room(true,false);
+                clear_timing_fixture(&mut r);
+                let i=r.current;
+                r.players[i].position=pos;r.players[i].locked=false;
+                r.friendly_fire=5;
+                let rolls=r.players[i].rolls;
+                r.apply_item(i,"dash",None);
+                let dest=r.players[i].position;
+                assert!((pos+(100-pos).min(lo)..=pos+(100-pos).min(hi)).contains(&dest));
+                assert_eq!(r.players[i].winner,dest==100);
+                assert_eq!(r.players[i].rolls,rolls);
+                assert_eq!(r.friendly_fire,5);
+                assert_eq!(r.players[i].used,1);
+                if dest==100 {
+                    let m=r.recent_frames.iter().find(|f|f.movement.as_ref().is_some_and(|m|m.source=="Dash"&&m.to==100)).unwrap();
+                    let f=r.recent_frames.iter().find(|f|f.effect_cue.as_ref().is_some_and(|c|c.origin=="finish")).unwrap();
+                    let a=m.motion.unwrap();let b=f.motion.unwrap();
+                    assert!(b.start_at_ms>=a.start_at_ms+a.duration_ms);
+                }
+            }
+        }
+        let mut r=room(true,false);
+        clear_timing_fixture(&mut r);
+        r.settings.tactical_inventory=true;
+        let i=r.current;
+        r.players[i].position=99;
+        r.queue.push_back(Reward{player:i,item:"dash".into(),source:"Board".into(),number:1});
+        r.phase="resolving".into();
+        r.process_queue();
+        let receipt=r.decide(i,"use").unwrap();
+        assert_eq!(receipt.outcome,"used");
+        assert_eq!(receipt.item,"dash");
+        assert_eq!(r.players[i].position,100);
+        assert!(r.players[i].winner);
+    }
+
+
+    #[test]
+    fn v20_effect_strength_bias_does_not_filter_reward_types() {
+        let (mut low, mut middle, mut high) = (0,0,0);
+        for pos in 0..100 {
+            let n=(0..100).filter(|&draw| protection_charges(pos,draw)==2).count();
+            let t=(0..100).filter(|&draw| random_freeze_choice(pos,draw)=="trap").count();
+            assert_eq!(n,usize::from(upward_chance(pos)));
+            assert_eq!(t,n);
+            if pos==10 {low=n;} if pos==50 {middle=n;} if pos==90 {high=n;}
+        }
+        assert_eq!((low,middle,high),(90,50,10));
+        // The original configured item weights and hardcore draw pool remain.
+        assert_eq!(WEIGHTS,[6,8,7,5,6,8,6,7,7,6,7,6,4,6,6,5]);
+        let mut r=room(true,false);
+        clear_timing_fixture(&mut r);
+        let i=r.current;
+        for pos in [10,50,90] {
+            r.players[i].position=pos;
+            r.players[i].shield=0;r.players[i].trap_shield=0;
+            r.apply_item(i,"shield",None);r.apply_item(i,"shield-trap",None);
+            assert!((1..=2).contains(&r.players[i].shield));
+            assert!((1..=2).contains(&r.players[i].trap_shield));
+            // An explicit tactical / fixture freeze outcome still works.
+            r.players[i].freeze=0;
+            r.apply_item(i,"freeze",Some("self"));
+            assert_eq!(r.players[i].freeze,1);
+        }
     }
 
 }
