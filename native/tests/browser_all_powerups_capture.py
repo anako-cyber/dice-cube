@@ -321,19 +321,27 @@ def main():
       if os.environ.get("QA_ONLY") and sc["key"] not in os.environ["QA_ONLY"].split(","):continue
       page.evaluate("qaSetup",sc);page.wait_for_timeout(180)
       page.locator("#game-board").scroll_into_view_if_needed()
-      page.evaluate("qaInject",sc)
-      all_marks=set();images=[];selected=None;selected_composite=None
-      start=time.monotonic();done_at=None;sample_interval=.12
+      # Browser-side frame sampling is independent of screenshot encoding /
+      # Python composition latency. Brief animations (such as Gravity's
+      # 260ms collapse) must still be observed in actual computed styles.
+      page.evaluate("""(scene)=>{window.qaFrameMarks=new Set();window.qaSampling=true;
+        const sample=()=>{if(!window.qaSampling)return;for(const mark of qaSample().marks)qaFrameMarks.add(mark);requestAnimationFrame(sample)};
+        requestAnimationFrame(sample);qaInject(scene)}""",sc)
+      all_marks=set();captures=[];selected=None;selected_state=None
+      start=time.monotonic();done_at=None
       while time.monotonic()-start<13:
         st=page.evaluate("qaSample()");all_marks.update(st["marks"])
-        raw=page.screenshot();image=compose(raw,sc,st,num);images.append(image)
+        raw=page.screenshot();captures.append((raw,st))
         if sc["capture"] in st["marks"] and selected is None:
-          selected=raw;selected_composite=image
+          selected=raw;selected_state=st
         if not st["running"]:
           done_at=done_at or time.monotonic()
           if time.monotonic()-done_at>=.6:break
         else:done_at=None
-        page.wait_for_timeout(max(0,int(sample_interval*1000-25)))
+        # Defer image compositing until the animation completes; capture
+        # the next real screenshot immediately rather than missing short
+        # cues while Python processes the previous frame.
+      all_marks.update(page.evaluate("()=>{window.qaSampling=false;return [...qaFrameMarks]}"))
       missing=set(sc["checks"])-all_marks
       if missing:
         print("FAIL",sc["key"],"missing",sorted(missing),"marks",sorted(all_marks),flush=True)
@@ -348,7 +356,8 @@ def main():
           assert page.evaluate("qaDoubleActivationTrace")==[dict(position=landed,pending="true")], (sc["key"],page.evaluate("qaDoubleActivationTrace"))
       assert selected is not None,sc["key"]
       (OUT/(sc["key"]+".png")).write_bytes(selected)
-      selected_composite.save(OUT/(sc["key"]+"-detail.png"))
+      compose(selected,sc,selected_state,num).save(OUT/(sc["key"]+"-detail.png"))
+      images=[compose(raw,sc,st,num) for raw,st in captures]
       save_gif(images,OUT/(sc["key"]+".gif"))
       # A short still pause between scenes gives the reader the heading.
       g=groups[min((num-1)//5,3)];g.extend([images[0]]*3+images+[images[-1]]*2)
