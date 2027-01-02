@@ -134,3 +134,18 @@ const rig={...cfg.maps[0],id:'custom-draft',name:'Emerald Meadow',ladders:Object
 await api('/api/map/validate',{map:rig},undefined,400);
 await api('/api/rooms',{profile:prof(0),settings,mapId:'emerald-meadow',customMap:rig},undefined,400);
 console.log('PASS Edge: rigged custom map rejected by validation and creation');
+
+ const portalGroup=(groups,n=6)=>Object.fromEntries(groups.flatMap(([start,end])=>Array.from({length:n},(_,i)=>[start+i+1,end])));
+ const forced={...cfg.maps[0],id:'custom-draft',name:'Emerald Meadow',difficulty:'custom',startingMines:[],startingFreezeTraps:[],ladders:portalGroup([[0,41],[41,82],[82,100]]),snakes:{}};
+ const almost={...forced,ladders:portalGroup([[0,30],[30,60],[60,100]],5)};
+ const late={...forced,ladders:portalGroup([[0,40],[40,81],[60,100]]),snakes:portalGroup([[81,74],[74,67],[67,60]])};
+ for(const [map,message] of [[forced,'kemenangan cepat'],[almost,'kemenangan cepat'],[late,'terlalu terkunci']]){
+  const denied=await api('/api/map/validate',{map},undefined,400);
+  assert(denied.error.includes(message),JSON.stringify(denied));
+  const createDenied=await api('/api/rooms',{profile:prof(0),settings,mapId:'emerald-meadow',customMap:map},undefined,400);
+  assert(createDenied.error.includes(message),JSON.stringify(createDenied));
+ }
+ const fair={...forced,ladders:{6:36,42:70,76:100}};
+ const valid=await api('/api/map/validate',{map:fair});
+ assert(valid.map.id.startsWith('custom-'));
+ console.log('PASS: exact and near funnels denied by preview and direct Create; rare shortcut accepted');

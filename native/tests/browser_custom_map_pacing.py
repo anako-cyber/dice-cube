@@ -21,6 +21,16 @@ with sync_playwright() as pw:
         # API Create cannot bypass validation by substituting a raw customMap.
         create=p.evaluate("""async()=>{const m=editorMap();try{await api('/api/rooms','POST',{profile:getProfile(),settings:settings(),mapId:m.id,customMap:m});return 'accepted'}catch(e){return e.message}}""")
         assert '1 roll' in create,create
+        # Minimum three rolls alone is not enough: all faces converge.
+        funnel='\n'.join(f'{start+d}>{end}' for start,end in [(0,41),(41,82),(82,100)] for d in range(1,7))
+        p.locator('#custom-ladders').fill(funnel)
+        p.locator('#editor-preview').click()
+        p.wait_for_function("()=>$('editor-result').innerText.includes('kemenangan cepat')")
+        p.locator('#editor-save').click()
+        p.wait_for_function("()=>$('editor-result').innerText.includes('kemenangan cepat')&&!$('editor-save').disabled")
+        assert p.evaluate("customMaps.length===0")
+        create=p.evaluate("""async()=>{const m=editorMap();try{await api('/api/rooms','POST',{profile:getProfile(),settings:settings(),mapId:'emerald-meadow',customMap:m});return 'accepted'}catch(e){return e.message}}""")
+        assert 'kemenangan cepat' in create,create
         p.locator('#custom-ladders').fill('6>36\n42>70\n76>100')
         p.locator('#editor-save').click()
         p.wait_for_function("()=>customMaps.length===1")

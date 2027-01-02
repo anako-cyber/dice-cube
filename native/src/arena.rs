@@ -135,9 +135,10 @@ pub fn random_arena(request: &ArenaRequest) -> Result<Map, String> {
     Err("Belum menemukan layout yang valid; klik acak lagi".into())
 }
 
-// Custom maps may still be unusual, but must not turn the first
-// one or two ordinary dice throws into a guaranteed or lucky instant win.
-// The structural validator has already established valid, acyclic portals.
+// Custom maps may still be unusual, but a race must not collapse into a
+// predetermined finish order. The structural validator has already
+// established valid, acyclic portals. Use the same exact-finish and
+// portal rules as a regular Classic roll; do not sample random dice.
 fn validate_custom_pacing(map: &Map) -> Result<(), String> {
     const MAX_LADDER_ADVANCE: u8 = 40;
     if let Some((&a, &b)) = map.ladders.iter().find(|&(&a, &b)| b - a > MAX_LADDER_ADVANCE) {
@@ -168,6 +169,58 @@ fn validate_custom_pacing(map: &Map) -> Result<(), String> {
             }
         }
         reachable = next;
+    }
+
+    // Bounded probability propagation over all 101 positions. A shortest
+    // path alone cannot distinguish a lucky shortcut from a forced funnel:
+    // different die faces can converge through several portal chains.
+    // Independent Classic racers with finish-time distribution F have
+    // P(tie) = sum F(t)^2; in a two-player join-order race the first
+    // player wins all such ties. Reject severe finish-time concentration
+    // and overwhelmingly fast maps, while preserving rare shortcuts,
+    // shared portal endpoints, and ordinary short or difficult layouts.
+    const ANALYSIS_ROLLS: usize = 256;
+    const FAST_ROLLS: usize = 5;
+    const MAX_FAST_FINISH: f64 = 0.50;
+    const MAX_TIE_MASS: f64 = 0.25;
+    const EPSILON: f64 = 1e-10;
+    let mut transitions = [[0usize; 6]; 100];
+    for p in 0..100 {
+        for d in 1..=6 {
+            transitions[p][d - 1] = if p + d <= 100 {
+                resolved[p + d] as usize
+            } else {
+                p
+            };
+        }
+    }
+    let mut live = [0.0f64; 100];
+    live[0] = 1.0;
+    let mut fast_finish = 0.0;
+    let mut tie_mass = 0.0;
+    for roll in 1..=ANALYSIS_ROLLS {
+        let mut next = [0.0f64; 100];
+        let mut finished = 0.0;
+        for (p, mass) in live.iter().copied().enumerate() {
+            if mass == 0.0 { continue; }
+            let face_mass = mass / 6.0;
+            for &q in &transitions[p] {
+                if q == 100 { finished += face_mass; }
+                else { next[q] += face_mass; }
+            }
+        }
+        if roll <= FAST_ROLLS {
+            fast_finish += finished;
+            if fast_finish > MAX_FAST_FINISH + EPSILON {
+                return Err("Jalur map terlalu mengarah ke kemenangan cepat. Buat lebih banyak variasi jalur ular dan tangga.".into());
+            }
+        }
+        tie_mass += finished * finished;
+        if tie_mass > MAX_TIE_MASS + EPSILON {
+            return Err("Jalur map terlalu terkunci: pemain terlalu sering finis pada jumlah roll yang sama. Buat jalur yang lebih bervariasi.".into());
+        }
+        if next.iter().sum::<f64>() < EPSILON { break; }
+        live = next;
     }
     Ok(())
 }
@@ -257,6 +310,45 @@ mod tests {
         for mut standard in maps() {
             prepare_custom_map(&mut standard).unwrap();
         }
+    }
+    #[test]
+    fn custom_pacing_rejects_forced_and_highly_concentrated_races() {
+        let mut m = maps()[0].clone();
+        m.snakes.clear();
+        m.ladders.clear();
+        // Reported exploit: all 216 three-roll sequences finish together.
+        for (start, end) in [(0, 41), (41, 82), (82, 100)] {
+            for d in 1..=6 { m.ladders.insert(start + d, end); }
+        }
+        assert!(prepare_custom_map(&mut m).unwrap_err().contains("kemenangan cepat"));
+        // A near-funnel rather than a perfectly forced map; keep one
+        // escape face at every stage. Most players still finish in 3 rolls.
+        m.ladders.clear();
+        for (start, end) in [(0, 30), (30, 60), (60, 100)] {
+            for d in 1..=5 { m.ladders.insert(start + d, end); }
+        }
+        assert!(prepare_custom_map(&mut m).unwrap_err().contains("kemenangan cepat"));
+        // A fairer quick layout uses the same shared endpoints but
+        // allows enough genuinely different outcomes. Do not ban the
+        // editor's shared endpoints or rare three-roll finishes outright.
+        m.ladders.retain(|&a, _| ![5, 35, 65].contains(&a));
+        prepare_custom_map(&mut m).unwrap();
+        // Six-roll funnel uses both portal types and fits all structural
+        // limits; it never finishes in the first five rolls, so only the
+        // finish-time concentration check catches it.
+        m.ladders.clear();
+        for (start, end) in [(0, 40), (40, 81), (60, 100)] {
+            for d in 1..=6 { m.ladders.insert(start + d, end); }
+        }
+        for (start, end) in [(81, 74), (74, 67), (67, 60)] {
+            for d in 1..=6 { m.snakes.insert(start + d, end); }
+        }
+        assert!(prepare_custom_map(&mut m).unwrap_err().contains("terlalu terkunci"));
+        // A deterministic final stretch alone is not grounds to reject
+        // an otherwise varied race.
+        m.snakes.clear();
+        m.ladders = (81..=86).map(|a| (a, 100)).collect();
+        prepare_custom_map(&mut m).unwrap();
     }
     #[test]
     fn all_levels_are_exact_and_varied() {

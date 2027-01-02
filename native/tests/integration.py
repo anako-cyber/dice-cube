@@ -109,6 +109,21 @@ try:
  valid=http('/api/map/validate',{'map':custom})['map'];assert valid['id'].startswith('custom-')
  custom['ladders']['1']=2;custom['snakes']['2']=1
  http('/api/map/validate',{'map':custom},expected=400)
+ # Reject both the reported map and nontrivial variants at both real HTTP
+ # entry points, even with a forged official map identifier.
+ def portals(groups,n=6):
+  return {str(start+d):end for start,end in groups for d in range(1,n+1)}
+ forced={**valid,'id':'emerald-meadow','difficulty':'custom','ladders':portals([(0,41),(41,82),(82,100)]),'snakes':{}}
+ almost={**forced,'ladders':portals([(0,30),(30,60),(60,100)],5)}
+ late={**forced,'ladders':portals([(0,40),(40,81),(60,100)]),'snakes':portals([(81,74),(74,67),(67,60)])}
+ for bad_map,reason in [(forced,'kemenangan cepat'),(almost,'kemenangan cepat'),(late,'terlalu terkunci')]:
+  error=json.loads(http('/api/map/validate',{'map':bad_map},expected=400))
+  assert reason in error['error'],error
+  error=json.loads(http('/api/rooms',{'profile':profile(3),'settings':{'mode':'classic','maxPlayers':2,'bots':1,'hardcore':False,'tacticalInventory':False,'bombLanding':False,'bombLandingLimit':20,'turnOrder':'join'},'mapId':'emerald-meadow','customMap':bad_map},expected=400))
+  assert reason in error['error'],error
+ fair={**forced,'ladders':{'6':36,'42':70,'76':100}}
+ assert http('/api/map/validate',{'map':fair})['map']['id'].startswith('custom-')
+ print('PASS: forced, near-forced and six-roll funnels rejected; rare shortcut allowed.')
  # Separate two-player Power Ups room with a bot; rooms share no records.
  solo=create(profile(3,'Practice'),2,'powerups',1,valid)
  assert len(state(solo)['players'])==2 and state(solo)['players'][1]['bot']

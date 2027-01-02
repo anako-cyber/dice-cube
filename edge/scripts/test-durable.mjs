@@ -28,6 +28,21 @@ try{
  assert.equal(cfg.realtime,'polling-v1');assert.equal(cfg.maps.length,5);assert.equal(cfg.powerups.items.length,16);
  const profile=i=>({nickname:i<2?'Same name':'DO QA '+i,avatar:cfg.avatars[i],color:cfg.colors[i],shape:cfg.shapes[i]});
  const settings={mode:'powerups',maxPlayers:6,hardcore:false,tacticalInventory:true,bombLanding:false,bombLandingLimit:20,bots:0,tempo:'relaxed',turnOrder:'join'};
+
+ const portalGroup=(groups,n=6)=>Object.fromEntries(groups.flatMap(([start,end])=>Array.from({length:n},(_,i)=>[start+i+1,end])));
+ const forced={...cfg.maps[0],id:'custom-draft',name:'Emerald Meadow',difficulty:'custom',startingMines:[],startingFreezeTraps:[],ladders:portalGroup([[0,41],[41,82],[82,100]]),snakes:{}};
+ const almost={...forced,ladders:portalGroup([[0,30],[30,60],[60,100]],5)};
+ const late={...forced,ladders:portalGroup([[0,40],[40,81],[60,100]]),snakes:portalGroup([[81,74],[74,67],[67,60]])};
+ for(const [map,message] of [[forced,'kemenangan cepat'],[almost,'kemenangan cepat'],[late,'terlalu terkunci']]){
+  const denied=await request('/api/map/validate',{map},undefined,400);
+  assert(denied.error.includes(message),JSON.stringify(denied));
+  const createDenied=await request('/api/rooms',{profile:profile(0),settings,mapId:'emerald-meadow',customMap:map},undefined,400);
+  assert(createDenied.error.includes(message),JSON.stringify(createDenied));
+ }
+ const fair={...forced,ladders:{6:36,42:70,76:100}};
+ const valid=await request('/api/map/validate',{map:fair});
+ assert(valid.map.id.startsWith('custom-'));
+ console.log('PASS: exact and near funnels denied by preview and direct Create; rare shortcut accepted');
  const random=await request('/api/map/random',{difficulty:'extreme',themeId:'frozen-peaks'});
  const host=await request('/api/rooms',{profile:profile(0),settings,mapId:random.map.id,customMap:null});
  const code=host.code,players=[host];
